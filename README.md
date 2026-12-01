@@ -20,7 +20,7 @@ sudo bash install.sh                      # files stored in /srv/picloud
 sudo bash install.sh /mnt/usb/picloud
 ```
 The installer adds php-gd / php-zip / ffmpeg (for photo and video thumbnails, and for folder zip downloads), sets up Apache on **port 4045**, and asks you to create the first user.
-Test it on your network at `http://192.168.10.250:4045`.
+Test it on your network at `http://192.168.10.250:4046`.
 
 Manage users:
 ```bash
@@ -82,7 +82,7 @@ During uploads, downloads, copies, moves and deletes, a strip shows the transfer
 - Google Docs/Sheets/Slides are saved as .docx/.xlsx/.pptx. Google Photos is not part of Drive.
 
 ## Home network mode (faster, no Cloudflare)
-App → Server → **Home network address** = `http://192.168.10.250:4045`. On the home Wi-Fi the app talks to the server directly (🏠 icon). Away from home it switches to `cloud.thepetals.cc` automatically (☁ icon). On a computer at home, just open `http://192.168.10.250:4045`.
+App → Server → **Home network address** = `http://192.168.10.250:4046`. On the home Wi-Fi the app talks to the server directly (🏠 icon). Away from home it switches to `cloud.thepetals.cc` automatically (☁ icon). On a computer at home, open `http://192.168.10.250:4046`. Browsers block port 4045, which stays for Cloudflare only.
 
 ## 2. Cloudflare
 In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:

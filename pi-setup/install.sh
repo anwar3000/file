@@ -57,7 +57,7 @@ sudo -u www-data php "$WEB/users.php" ensure-admin
 
 IP=$(hostname -I | awk '{print $1}')
 echo
-echo "Done. Open http://$IP:4045 on your network."
+echo "Done. Open http://$IP:4046 on your network (browsers block port 4045)."
 echo "Cloudflare Tunnel: add a public hostname (e.g. cloud.llct.ae) -> http://localhost:4045"
 echo "Add users later:  sudo -u www-data php $WEB/users.php add <name> <password> [own-folder]"
 echo "Add another folder / disk:  sudo bash $HERE/add-drive.sh \"USB Disk\" /mnt/usb/picloud"

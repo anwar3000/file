@@ -111,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(controller: pwd, style: white, obscureText: true, onSubmitted: (_) => _login(), decoration: _dec('Password', Icons.lock_rounded)),
                   const SizedBox(height: 12),
                   TextField(controller: local, style: white, keyboardType: TextInputType.url,
-                      decoration: _dec('Home network address (optional)', Icons.home_rounded).copyWith(hintText: 'http://192.168.10.250:4045', hintStyle: const TextStyle(color: Colors.white38))),
+                      decoration: _dec('Home network address (optional)', Icons.home_rounded).copyWith(hintText: 'http://192.168.10.250:4046', hintStyle: const TextStyle(color: Colors.white38))),
                   const SizedBox(height: 20),
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, minimumSize: const Size.fromHeight(54),

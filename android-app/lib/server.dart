@@ -179,7 +179,7 @@ class _ServerScreenState extends State<ServerScreen> {
             subtitle: Text(local ? Api.I.localServer : (Api.I.localServer.isEmpty ? 'Tap to set your home address for faster transfers at home' : 'Home address: ${Api.I.localServer} (not reachable now)')),
             trailing: const Icon(Icons.edit_rounded),
             onTap: () async {
-              final c = TextEditingController(text: Api.I.localServer.isEmpty ? 'http://192.168.10.250:4045' : Api.I.localServer);
+              final c = TextEditingController(text: Api.I.localServer.isEmpty ? 'http://192.168.10.250:4046' : Api.I.localServer);
               final v = await showDialog<String>(
                 context: context,
                 builder: (ctx) => AlertDialog(
