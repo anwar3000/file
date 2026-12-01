@@ -95,8 +95,8 @@ class _LoginScreenState extends State<LoginScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const Center(child: O2Logo(size: 96)),
-                  const SizedBox(height: 14),
+                  const Center(child: O2Logo(size: 170, tile: false)),
+                  const SizedBox(height: 10),
                   const Text('Pi Cloud', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
                   const Text('by Oxygen IoT', textAlign: TextAlign.center, style: TextStyle(color: Brand.gold, fontSize: 15, letterSpacing: 2)),
                   const SizedBox(height: 32),
@@ -117,7 +117,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (err.isNotEmpty)
                     Padding(padding: const EdgeInsets.only(top: 14), child: Text(err, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFCA5A5)))),
                   const SizedBox(height: 30),
-                  const Text('A product of Oxygen IoT · Leaders Line (LLCT) · v$appVersion', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  const Text('A product of Oxygen IoT · o2iot.ae · v$appVersion', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)),
                 ]),
               ),
             ),

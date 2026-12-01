@@ -1,4 +1,4 @@
-# Pi Cloud v1.2.0 — file manager, cloud storage and photo backup on your Raspberry Pi
+# Pi Cloud v1.3.0 — a product of Oxygen IoT — file manager, cloud storage and photo backup on your Raspberry Pi
 
 Repo: https://github.com/anwar3000/file
 
@@ -65,6 +65,14 @@ UUID=xxxx-xxxx  /mnt/usb  ext4  defaults,nofail  0  2
 4. Formats Silk can't play: **VLC** → Browsing → New stream → `https://cloud.thepetals.cc/api.php?action=tv_m3u&u=USER&p=PIN`
 
 The TV login can only see the TV list, never your other files. Changing the TV PIN signs out all TVs.
+
+## No duplicates
+- Uploads (app, website, phone backup) check each file's **content** first. If the same file is already anywhere on the cloud, even renamed or in another folder, it is skipped and shown as "Already on cloud".
+- To let older files count too, index them once on the Pi: `sudo -u www-data php /var/www/html/picloud/fpscan.php`
+- **Duplicate finder:** app → Server → *Find duplicate files* (or a folder's ⋯ menu), or ⋮ → *Find duplicates* on the website. It keeps the oldest copy and asks before deleting the rest.
+
+## Live server load
+During uploads, downloads, copies, moves and deletes, a strip shows the transfer speed and the server's **CPU, RAM and temperature**.
 
 ## 2. Cloudflare
 In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:

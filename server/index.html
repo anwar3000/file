@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f172a">
 <title>Pi Cloud</title>
-<link rel="stylesheet" href="style.css?v=1.2.0">
+<link rel="stylesheet" href="style.css?v=1.3.0">
 </head>
 <body>
 
 <!-- Login -->
 <section id="login" class="login hidden">
   <form id="loginForm" class="card">
-    <div class="logo">☁️</div>
+    <img src="logo_full.png" class="logo-img" alt="O2 Monitor &amp; Control">
     <h1>Pi Cloud</h1>
-    <p class="muted">Your files, on your Raspberry Pi</p>
+    <p class="brandline">by Oxygen IoT</p>
     <input id="lUser" placeholder="Username" autocomplete="username" required>
     <input id="lPass" type="password" placeholder="Password" autocomplete="current-password" required>
     <button class="btn primary" type="submit">Sign in</button>
@@ -25,7 +25,7 @@
 <!-- App -->
 <section id="app" class="hidden">
   <header class="top">
-    <div class="brand" id="homeBtn">☁️ <b>Pi Cloud</b></div>
+    <div class="brand" id="homeBtn"><img src="logo.png" alt=""> <b>Pi Cloud</b></div>
     <input id="search" type="search" placeholder="Search in this folder…">
     <div class="top-actions">
       <button class="btn" id="viewBtn" title="Grid / list">▦</button>
@@ -34,6 +34,7 @@
     <div id="menu" class="menu hidden">
       <button data-m="server">🖥 Server &amp; drives</button>
       <button data-m="tv">📺 TV videos</button>
+      <button data-m="dups">🧹 Find duplicates</button>
       <button data-m="shares">🔗 My share links</button>
       <button data-m="password">🔑 Change password</button>
       <button data-m="logout">↩ Sign out</button>
@@ -64,7 +65,7 @@
 
   <footer class="foot">
     <span id="disk"></span>
-    <span class="ver">Pi Cloud v<span id="ver">1.2.0</span></span>
+    <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.3.0</span></span>
   </footer>
 </section>
 
@@ -100,9 +101,17 @@
   </div>
 </section>
 
+<!-- Duplicates -->
+<section id="dupp" class="panel hidden">
+  <header class="phead"><button class="btn" id="dupBack">← Back</button><h2>🧹 Duplicate files</h2><span id="dupScope" class="muted"></span></header>
+  <div class="pbody"><div id="dupBody"></div></div>
+  <div id="dupBar" class="dupbar hidden"><button class="btn danger solid" id="dupDel"></button></div>
+</section>
+
 <!-- Upload panel -->
 <div id="upPanel" class="uppanel hidden">
   <div class="uphead"><b id="upTitle">Uploads</b><button class="btn sm" id="upClose">✕</button></div>
+  <div id="loadStrip" class="loadstrip hidden"></div>
   <div id="upList" class="uplist"></div>
 </div>
 
@@ -124,6 +133,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.2.0"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>

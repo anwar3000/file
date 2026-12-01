@@ -172,6 +172,7 @@ async function itemMenu(it) {
       <div data-a="download">⬇ Download${isFile ? '' : ' as zip'}</div>
       <div data-a="share">🔗 Share link</div>
       ${it.kind === 'video' ? '<div data-a="tv">📺 Add to TV</div>' : ''}
+      ${isFile ? '' : '<div data-a="dups">🧹 Find duplicates here</div>'}
       <div data-a="rename">✏️ Rename</div>
       <div data-a="move">➜ Move</div>
       <div data-a="copy">⧉ Copy</div>
@@ -185,6 +186,7 @@ async function itemMenu(it) {
   if (v === 'share') share(it.path);
   if (v === 'tv') addToTV([it.path]);
   if (v === 'rename') rename(it);
+  if (v === 'dups') openDups(it.path);
   if (v === 'move' || v === 'copy') moveCopy([it.path], v);
   if (v === 'delete') del([it.path]);
 }
@@ -199,7 +201,7 @@ async function del(paths) {
     'This permanently deletes ' + (paths.length > 1 ? 'these items' : 'it') + ' from the Pi. Folders are deleted with everything inside. This cannot be undone.',
     'Delete', true);
   if (!ok) return;
-  try { const j = await api('delete', { paths }); toast('Deleted ' + j.deleted); load(); } catch (e) { toast(e.message); }
+  try { const j = await busy('Deleting…', () => api('delete', { paths })); toast('Deleted ' + j.deleted); load(); } catch (e) { toast(e.message); }
 }
 async function pickFolder(title) {
   let at = cwd;
@@ -219,7 +221,7 @@ async function pickFolder(title) {
 async function moveCopy(paths, mode) {
   const dest = await pickFolder((mode === 'move' ? 'Move' : 'Copy') + ' ' + paths.length + ' item(s) to…');
   if (dest === null || dest === undefined) return;
-  try { await api(mode, { paths, dest }); toast(mode === 'move' ? 'Moved' : 'Copied'); load(); } catch (e) { toast(e.message); }
+  try { await busy(mode === 'move' ? 'Moving…' : 'Copying…', () => api(mode, { paths, dest })); toast(mode === 'move' ? 'Moved' : 'Copied'); load(); } catch (e) { toast(e.message); }
 }
 async function download(path) {
   try {
@@ -283,6 +285,52 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') stepViewer(1);
 });
 
+// ---------- live server load while transferring ----------
+let lsTimer = null, busyN = 0, bytesWin = [];
+function busyStart(label) {
+  busyN++;
+  $('#upPanel').classList.remove('hidden');
+  $('#loadStrip').classList.remove('hidden');
+  if (label) $('#upTitle').textContent = label;
+  if (!lsTimer) { pollLoad(); lsTimer = setInterval(pollLoad, 3000); }
+}
+function busyEnd() {
+  busyN = Math.max(0, busyN - 1);
+  if (busyN) return;
+  clearInterval(lsTimer); lsTimer = null; bytesWin = [];
+  $('#loadStrip').classList.add('hidden');
+  updateUpTitle();
+  if (!$('#upList').children.length) $('#upPanel').classList.add('hidden');
+}
+async function busy(label, fn) { busyStart(label); try { return await fn(); } finally { busyEnd(); } }
+function addBytes(n) {
+  const now = Date.now(); bytesWin.push([now, n]);
+  bytesWin = bytesWin.filter(x => now - x[0] < 3000);
+}
+function speed() {
+  if (!bytesWin.length) return 0;
+  const span = Math.max(500, Date.now() - bytesWin[0][0]);
+  return bytesWin.reduce((a, x) => a + x[1], 0) * 1000 / span;
+}
+async function pollLoad() {
+  let j; try { j = await api('load', null, 'GET'); } catch (e) { return; }
+  const m = (lbl, v, unit, max) => `<div>${lbl} <b>${v === null ? '–' : v + unit}</b>${bar(v === null ? 0 : Math.min(100, Math.round(v / max * 100)))}</div>`;
+  const sp = speed();
+  $('#loadStrip').innerHTML = m('CPU', j.cpu, '%', 100) + m('RAM', j.mem, '%', 100) + m('Temp', j.temp, '°C', 85) +
+    (sp > 0 ? `<span class="spd">${fmtSize(Math.round(sp))}/s</span>` : '');
+}
+
+// ---------- duplicate-safe upload: same content already on the cloud? skip ----------
+async function fingerprint(f) {
+  if (!(window.crypto && crypto.subtle)) return null; // needs https
+  const headLen = Math.min(65536, f.size), tailLen = Math.min(65536, f.size - headLen);
+  const head = await f.slice(0, headLen).arrayBuffer();
+  const tail = tailLen > 0 ? await f.slice(f.size - tailLen).arrayBuffer() : new ArrayBuffer(0);
+  const both = new Uint8Array(headLen + tailLen); both.set(new Uint8Array(head), 0); both.set(new Uint8Array(tail), headLen);
+  const h = await crypto.subtle.digest('SHA-1', both);
+  return f.size + '-' + [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 // ---------- uploads (resumable, 3 at a time) ----------
 const queue = []; let active = 0; const MAX_PAR = 3;
 function fileId(f, rel) {
@@ -302,9 +350,17 @@ function addUploads(files, baseDir) {
   $('#upPanel').classList.remove('hidden');
   pump();
 }
+let upBusy = false;
 function pump() {
+  if (!upBusy && (queue.length || active)) { upBusy = true; busyStart(); }
   updateUpTitle();
-  while (active < MAX_PAR && queue.length) { active++; const job = queue.shift(); runUpload(job).finally(() => { active--; pump(); if (!active && !queue.length) load(); }); }
+  while (active < MAX_PAR && queue.length) {
+    active++; const job = queue.shift();
+    runUpload(job).finally(() => {
+      active--; pump();
+      if (!active && !queue.length) { load(); if (upBusy) { upBusy = false; busyEnd(); } }
+    });
+  }
 }
 function updateUpTitle() {
   const left = queue.length + active;
@@ -320,7 +376,8 @@ function sendChunk(job, offset, blob) {
     const x = new XMLHttpRequest();
     x.open('POST', API + '?action=upload');
     x.setRequestHeader('Authorization', 'Bearer ' + token);
-    x.upload.onprogress = (e) => setProg(job, offset + e.loaded);
+    let sent = 0;
+    x.upload.onprogress = (e) => { addBytes(e.loaded - sent); sent = e.loaded; setProg(job, offset + e.loaded); };
     x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
       if (x.status === 200) resolve(j); else { const er = new Error(j.error || 'HTTP ' + x.status); er.status = x.status; er.data = j; reject(er); } };
     x.onerror = () => reject(new Error('Network error'));
@@ -335,6 +392,19 @@ function setProg(job, done) {
 async function runUpload(job) {
   const st = job.el.querySelector('.st');
   let offset = 0, tries = 0;
+  // Skip files whose exact content is already on the cloud (anywhere)
+  try {
+    st.textContent = 'Checking…';
+    const fp = await fingerprint(job.f);
+    if (fp) {
+      const r = await api('exists_fp', { fps: [fp] });
+      if (r.found && r.found[fp]) {
+        job.el.classList.add('done'); setProg(job, job.f.size);
+        st.textContent = 'Already on cloud'; st.title = '/' + r.found[fp];
+        return;
+      }
+    }
+  } catch (e) {}
   try { offset = (await api('upload_status', { id: job.id }, 'GET')).received || 0; } catch (e) {}
   if (offset > job.f.size) offset = 0;
   while (true) {
@@ -402,6 +472,7 @@ $('#menu').onclick = async (e) => {
   if (m === 'shares') manageShares();
   if (m === 'server') openServer();
   if (m === 'tv') openTV();
+  if (m === 'dups') openDups(cwd);
 };
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
@@ -567,6 +638,46 @@ $('#tvPin').onclick = async () => {
   const pin = await ask('TV PIN (4–8 digits)', '', 'Save');
   if (!pin) return;
   try { await api('tv_pin', { pin }); toast('TV PIN saved. TVs using the old PIN are signed out.'); openTV(); } catch (e) { toast(e.message); }
+};
+
+// ================= Duplicate finder =================
+let dupDel = new Set(), dupGroups = [], dupPath = '';
+async function openDups(path) {
+  dupPath = path || '';
+  $('#dupp').classList.remove('hidden');
+  $('#dupScope').textContent = dupPath ? '/' + dupPath : 'all drives';
+  $('#dupBar').classList.add('hidden');
+  $('#dupBody').innerHTML = '<p style="text-align:center;padding:40px">⏳ Comparing files… big drives can take a minute.</p>';
+  let j;
+  try { j = await busy('Scanning for duplicates…', () => api('duplicates', { path: dupPath }, 'GET')); }
+  catch (e) { $('#dupBody').innerHTML = '<p>' + esc(e.message) + '</p>'; return; }
+  dupGroups = j.groups; dupDel = new Set();
+  dupGroups.forEach(g => g.files.slice(1).forEach(f => dupDel.add(f.path))); // keep the oldest copy
+  renderDups(j);
+}
+function renderDups(j) {
+  const ok = !dupGroups.length;
+  $('#dupBody').innerHTML = `<div class="dupsum ${ok ? 'ok' : ''}"><b style="font-size:18px">${ok ? '✓ No duplicates found' : dupGroups.length + ' files have copies'}</b><br>
+      ${ok ? 'Checked ' + j.scanned + ' files' : fmtSize(j.wasted) + ' can be freed · checked ' + j.scanned + ' files'}${j.partial ? '<br>Large drive: showing the first part — run again after deleting.' : ''}</div>
+    ${ok ? '' : '<p class="muted small">The oldest copy is kept. Ticked copies will be deleted — click to change.</p>'}` +
+    dupGroups.map((g, gi) => `<div class="dupg"><div class="h">${g.files[0].thumb ? `<img src="${esc(g.files[0].thumb)}" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))">` : '<div class="ph"></div>'}
+      <div><b>${esc(g.files[0].name)}</b><div class="muted small">${g.files.length} copies · ${fmtSize(g.size)} each</div></div></div>
+      ${g.files.map(f => `<label><input type="checkbox" data-dp="${esc(f.path)}" ${dupDel.has(f.path) ? 'checked' : ''}> <span>/${esc(f.path)}</span> <span class="${dupDel.has(f.path) ? 'd' : 'k'}">${dupDel.has(f.path) ? 'Delete' : 'Keep'}</span></label>`).join('')}</div>`).join('');
+  $('#dupBody').querySelectorAll('[data-dp]').forEach(c => c.onchange = () => { c.checked ? dupDel.add(c.dataset.dp) : dupDel.delete(c.dataset.dp); renderDups(j); });
+  const bytes = dupGroups.reduce((a, g) => a + g.files.filter(f => dupDel.has(f.path)).length * g.size, 0);
+  $('#dupBar').classList.toggle('hidden', !dupDel.size);
+  $('#dupDel').textContent = '🗑 Delete ' + dupDel.size + ' selected · ' + fmtSize(bytes);
+}
+$('#dupBack').onclick = () => { $('#dupp').classList.add('hidden'); $('#dupBar').classList.add('hidden'); load(); };
+$('#dupDel').onclick = async () => {
+  if (dupGroups.some(g => g.files.every(f => dupDel.has(f.path)))) return toast('Keep at least one copy in every group');
+  const paths = [...dupDel];
+  const ok = await confirmBox('Delete ' + paths.length + ' duplicate' + (paths.length === 1 ? '' : 's') + '?', 'One copy of every file is kept. Deleted files cannot be recovered.', 'Delete', true);
+  if (!ok) return;
+  try {
+    for (let i = 0; i < paths.length; i += 100) await busy('Deleting duplicates…', () => api('delete', { paths: paths.slice(i, i + 100) }));
+    toast('Deleted ' + paths.length + ' duplicates'); openDups(dupPath);
+  } catch (e) { toast(e.message); }
 };
 
 if (token) start(); else showLogin();

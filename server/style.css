@@ -1,4 +1,4 @@
-:root{--bg:#f6f7f9;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e5e7eb;--pri:#2563eb;--pri2:#1d4ed8;--danger:#dc2626;--sel:#dbeafe}
+:root{--bg:#f4f6fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e5e7eb;--pri:#2563eb;--pri2:#1d4ed8;--danger:#dc2626;--sel:#dbeafe;--llct:#d4af37;--grad:linear-gradient(120deg,#0e1730,#13305a 55%,#0a5c78)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
@@ -21,7 +21,7 @@ input:focus{outline:2px solid #bfdbfe;border-color:var(--pri)}
 .login h1{margin:0}
 .logo{font-size:44px}
 
-.top{position:sticky;top:0;z-index:5;display:flex;gap:12px;align-items:center;padding:10px 16px;background:#0f172a;color:#fff}
+.top{position:sticky;top:0;z-index:5;display:flex;gap:12px;align-items:center;padding:10px 16px;background:var(--grad);color:#fff}
 .brand{cursor:pointer;white-space:nowrap}
 .top input{max-width:420px;flex:1;background:#1e293b;border-color:#334155;color:#fff}
 .top-actions{margin-left:auto;display:flex;gap:6px}
@@ -121,7 +121,7 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 
 /* server + tv panels */
 .panel{position:fixed;inset:0;background:var(--bg);z-index:15;overflow:auto}
-.phead{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:10px 16px;background:#0f172a;color:#fff;z-index:2}
+.phead{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--grad);color:#fff;z-index:2}
 .phead h2{margin:0;font-size:18px}
 .phead .btn{background:#1e293b;border-color:#334155;color:#fff}
 .pbody{padding:16px;max-width:1000px;margin:0 auto 60px}
@@ -147,3 +147,33 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .card2 ol{padding-left:20px;margin:8px 0}.card2 li{margin:6px 0;word-break:break-all}
 .chk{display:flex;gap:8px;align-items:center;margin:4px 0}
 .chk input{width:auto}
+
+/* v1.3 branding */
+.brand{display:flex;align-items:center;gap:8px}
+.brand img{width:30px;height:30px;border-radius:8px}
+.logo-img{width:150px;height:150px;margin:0 auto;background:#0e1730;border-radius:24px;padding:10px}
+.brandline{color:#b8941f;letter-spacing:2px;margin:0;font-weight:600}
+.login{background:var(--grad)}
+.btn.primary{background:var(--llct);border-color:var(--llct);color:#1f2937}
+.btn.primary:hover{background:#c29d2a}
+.row .ic{background:linear-gradient(135deg,#e0e7ff,#f5d0fe)}
+.cardx{border:0;color:#fff;background:linear-gradient(135deg,#6366f1,#8b5cf6)}
+.cardx:nth-child(2){background:linear-gradient(135deg,#06b6d4,#3b82f6)}
+.cardx:nth-child(3){background:linear-gradient(135deg,#10b981,#059669)}
+.cardx:nth-child(4){background:linear-gradient(135deg,#ec4899,#8b5cf6)}
+.cardx:nth-child(5){background:linear-gradient(135deg,#f59e0b,#ef4444)}
+.cardx .lbl,.cardx .sub{color:rgba(255,255,255,.8)}
+.cardx .meter{background:rgba(255,255,255,.25)}.cardx .meter i{background:#fff}
+.loadstrip{display:flex;gap:10px;padding:8px 12px;background:var(--grad);color:#fff;font-size:12px}
+.loadstrip div{flex:1}.loadstrip .meter{height:4px;margin-top:3px;background:rgba(255,255,255,.25)}
+.loadstrip .spd{color:var(--llct);font-weight:700;white-space:nowrap}
+.dupsum{padding:16px;border-radius:18px;color:#fff;background:linear-gradient(120deg,#f59e0b,#ef4444);margin-bottom:12px}
+.dupsum.ok{background:linear-gradient(120deg,#10b981,#059669)}
+.dupg{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px}
+.dupg .h{display:flex;gap:10px;align-items:center;margin-bottom:4px}
+.dupg .h img,.dupg .h .ph{width:44px;height:44px;border-radius:10px;object-fit:cover;background:#eef}
+.dupg label{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px;word-break:break-all}
+.dupg label input{width:auto}
+.dupg .k{font-size:12px;font-weight:600;color:#059669}.dupg .d{font-size:12px;font-weight:600;color:var(--danger)}
+.dupbar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;background:#fff;border-top:1px solid var(--line);text-align:center}
+.dupbar .btn{width:min(520px,100%);justify-content:center;padding:12px}

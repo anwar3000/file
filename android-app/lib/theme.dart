@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// Oxygen IoT / LLCT brand + colourful theme for Pi Cloud.
+/// Oxygen IoT brand (O2 Monitor & Control, gold) + colourful theme for Pi Cloud.
 class Brand {
-  static const gold = Color(0xFFFCB040); // LLCT orange (accent)
-  static const gold2 = Color(0xFFFFD08A);
+  static const gold = Color(0xFFD4AF37);
+  static const gold2 = Color(0xFFF5D76E);
   static const charcoal = Color(0xFF404040);
   static const navy = Color(0xFF0E1730);
   static const teal = Color(0xFF0A5C78);
@@ -56,7 +56,7 @@ class Brand {
   }
 }
 
-/// LLCT logo (orange tile) — assets/logo.png; assets/logo_mark.png is the bare wordmark.
+/// O2 logo: assets/logo.png = app-icon tile, assets/logo_mark.png = full gold "O2 Monitor & Control" (transparent).
 class O2Logo extends StatelessWidget {
   final double size;
   final bool tile; // with the dark gradient app-icon background
@@ -97,7 +97,7 @@ class BrandFooter extends StatelessWidget {
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           const O2Logo(size: 18),
           const SizedBox(width: 6),
-          Text('A product of Oxygen IoT · LLCT · v$version', style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
+          Text('A product of Oxygen IoT · v$version', style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
         ]),
       );
 }
