@@ -164,7 +164,7 @@ class _ServerScreenState extends State<ServerScreen> {
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),
                 ],
-                const BrandFooter('1.4.1'),
+                const BrandFooter('1.4.3'),
               ]),
             ),
     );

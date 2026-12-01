@@ -729,12 +729,15 @@ function gd_start($u, $drive, $folder, $shared, $nightly) {
     if ($dest === null) fail('Drive not found', 404);
     if (!is_dir($dest) && !@mkdir($dest, 0775, true)) fail('Cannot create ' . $rel, 500);
     $log = gd_dir() . '/import.log';
-    $common = ' --config ' . escapeshellarg(gd_conf()) . ' --drive-acknowledge-abuse --transfers 4 --checkers 8'
+    $common = ' --config ' . escapeshellarg(gd_conf()) . ' --drive-acknowledge-abuse --transfers 2 --checkers 4 --buffer-size 8M'
+        . ' --tpslimit 8'
         . ' --use-json-log --log-level INFO --stats 5s --stats-log-level NOTICE --retries 5 --low-level-retries 20';
     foreach (['My Drive', 'Shared with me'] as $sub) { $x = gd_exclude_file($sub); if (!is_file($x)) touch($x); }
-    $cmd = escapeshellarg($rc) . ' copy gdrive: ' . escapeshellarg($dest . '/My Drive') . $common
+    // nice + ionice: the website, tunnel and phone uploads stay responsive while it copies
+    $rc = 'nice -n 15 ionice -c3 ' . escapeshellarg($rc);
+    $cmd = $rc . ' copy gdrive: ' . escapeshellarg($dest . '/My Drive') . $common
         . ' --exclude-from ' . escapeshellarg(gd_exclude_file('My Drive'));
-    if ($shared) $cmd .= ' ; ' . escapeshellarg($rc) . ' copy gdrive,shared_with_me: ' . escapeshellarg($dest . '/Shared with me') . $common
+    if ($shared) $cmd .= ' ; ' . $rc . ' copy gdrive,shared_with_me: ' . escapeshellarg($dest . '/Shared with me') . $common
         . ' --exclude-from ' . escapeshellarg(gd_exclude_file('Shared with me'));
     // afterwards: index the new files so uploads / the duplicate finder know about them
     $cmd .= ' ; php ' . escapeshellarg(__DIR__ . '/fpscan.php') . ' ' . escapeshellarg($dest) . ' >/dev/null 2>&1 ; echo PICLOUD_DONE';

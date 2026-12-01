@@ -23,7 +23,11 @@ if [ -z "$RCV" ] || [ "${RCV:-0}" -lt 160 ]; then
   curl -fsSL https://rclone.org/install.sh | bash || echo "WARNING: rclone install failed (Google Drive import unavailable)"
 fi
 # Nightly Google Drive import (only runs if switched on in the app)
-echo '30 3 * * * www-data php /var/www/html/picloud/gdrive_cron.php >/dev/null 2>&1' > /etc/cron.d/picloud
+install -m 755 -o root -g root "$HERE/picloud-watchdog" /usr/local/bin/picloud-watchdog
+cat > /etc/cron.d/picloud <<'CRON'
+30 3 * * * www-data php /var/www/html/picloud/gdrive_cron.php >/dev/null 2>&1
+*/2 * * * * root /usr/local/bin/picloud-watchdog >/dev/null 2>&1
+CRON
 chmod 644 /etc/cron.d/picloud
 
 mkdir -p "$WEB" "$DATA/files" "$DATA/system"

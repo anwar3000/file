@@ -1,0 +1,10 @@
+#!/bin/sh
+# Pi Cloud watchdog (runs every 2 minutes from /etc/cron.d/picloud):
+# restarts the Cloudflare tunnel if it has stopped, so cloud.<domain> comes back by itself.
+for svc in cloudflared cloudflared-update; do
+  if systemctl list-unit-files 2>/dev/null | grep -q "^$svc.service"; then
+    systemctl is-active --quiet "$svc" || systemctl restart "$svc"
+  fi
+done
+# Apache too (serves Pi Cloud and the websites)
+systemctl is-active --quiet apache2 || systemctl restart apache2

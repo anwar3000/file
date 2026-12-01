@@ -112,6 +112,12 @@ class Api {
     } catch (_) {
       j = {'error': 'Server error (${r.statusCode})'};
     }
+    if (r.statusCode >= 520 && r.statusCode <= 530) {
+      // Cloudflare can't reach the server: try the home address in case we're at home
+      if (!onLocal.value && localServer.isNotEmpty) detectLocal();
+      throw ApiError('Can\'t reach the server through Cloudflare (${r.statusCode}). The Pi or its tunnel is offline — '
+          'it usually comes back by itself in a minute. At home it works through the home address.', r.statusCode, j);
+    }
     if (r.statusCode >= 400) throw ApiError(j['error']?.toString() ?? 'Error ${r.statusCode}', r.statusCode, j);
     return j;
   }
