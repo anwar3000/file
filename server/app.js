@@ -25,6 +25,7 @@ function fmtSize(b) {
 }
 function fmtDate(t) { return new Date(t * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}); }
 function icon(it) {
+  if (it.type === 'drive') return it.ok === false ? '⚠️' : '💽';
   if (it.type === 'dir') return '📁';
   const e = it.name.split('.').pop().toLowerCase();
   if (it.kind === 'image') return '🖼️';
@@ -92,7 +93,9 @@ async function start() {
     const me = await api('me');
     chunk = me.chunk || chunk;
     $('#ver').textContent = me.version;
-    $('#disk').textContent = me.user + ' · ' + fmtSize(me.disk.free) + ' free of ' + fmtSize(me.disk.total);
+    $('#disk').textContent = me.user + ' · ' + (me.drives ? me.drives.length + ' drive' + (me.drives.length === 1 ? '' : 's') + ' · ' : '') + fmtSize(me.disk.free) + ' free';
+    // One drive only: open it straight away
+    if (!location.hash && me.drives && me.drives.length === 1) location.hash = encodeURIComponent(me.drives[0].path);
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
     go(decodeURIComponent(location.hash.slice(1)) || '');
   } catch (e) { showLogin(); }
@@ -111,6 +114,7 @@ async function load() {
     // Auto grid view for photo folders
     const media = items.filter(i => i.kind).length;
     if (localStorage.getItem('pc_grid') === null) grid = media > 0 && media >= items.length / 2;
+    if (cwd === '' && !searchQ) grid = false;
     render();
   } catch (e) {
     if (e.status === 404 && cwd) { toast('Folder not found'); go(''); } else toast(e.message);
@@ -119,7 +123,7 @@ async function load() {
 function render() {
   // breadcrumbs
   const parts = cwd ? cwd.split('/') : [];
-  let html = '<a data-p="">Home</a>', acc = '';
+  let html = '<a data-p="">Drives</a>', acc = '';
   parts.forEach(p => { acc += (acc ? '/' : '') + p; html += '<span>›</span><a data-p="' + esc(acc) + '">' + esc(p) + '</a>'; });
   if (searchQ) html += '<span>›</span><span>Search “' + esc(searchQ) + '”</span>';
   $('#crumbs').innerHTML = html;
@@ -135,17 +139,19 @@ function render() {
       <div class="ic">${it.thumb ? `<img loading="lazy" src="${esc(it.thumb)}" onerror="this.replaceWith(document.createTextNode('${icon(it)}'))">` : icon(it)}</div>
       ${it.kind === 'video' && grid ? '<span class="badge">▶</span>' : ''}
       <div class="nm"><b title="${esc(it.name)}">${esc(it.name)}</b>
-        <small>${it.type === 'dir' ? 'Folder' : fmtSize(it.size)} · ${fmtDate(it.mtime)}${searchQ ? ' · /' + esc(it.path.split('/').slice(0, -1).join('/')) : ''}</small></div>
-      <button class="more" title="More">⋯</button>
+        <small>${it.type === 'drive' ? (it.ok === false ? 'Not available — check the disk' : fmtSize(it.free) + ' free of ' + fmtSize(it.total) + (it.backup ? ' · 📷 photo backup' : '')) : (it.type === 'dir' ? 'Folder' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)}${searchQ ? ' · /' + esc(it.path.split('/').slice(0, -1).join('/')) : ''}</small></div>
+      ${it.type === 'drive' ? '' : '<button class="more" title="More">⋯</button>'}
     </div>`).join('');
   list.querySelectorAll('.row').forEach(row => {
     const it = items[+row.dataset.i];
     row.querySelector('.ck').onclick = (e) => { e.stopPropagation(); toggleSel(it); };
+    if (it.type === 'drive') { row.querySelector('.ck').remove(); row.onclick = () => go(it.path); return; }
     row.querySelector('.more').onclick = (e) => { e.stopPropagation(); itemMenu(it); };
     row.onclick = () => { if (selected.size) toggleSel(it); else open(it); };
     row.oncontextmenu = (e) => { e.preventDefault(); itemMenu(it); };
   });
   updateSelBar();
+  document.querySelector('.bar-actions').classList.toggle('hidden', cwd === '' || !!searchQ);
 }
 function toggleSel(it) {
   selected.has(it.path) ? selected.delete(it.path) : selected.add(it.path);
@@ -196,12 +202,12 @@ async function pickFolder(title) {
   let at = cwd;
   return dialog(`<h3>${esc(title)}</h3><div id="pkPath" class="muted"></div><div class="picker" id="pk"></div>
     <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Here</button></div>`,
-    { value: () => at, init: async function initPk() {
+    { value: () => (at ? at : null), init: async function initPk() {
       const fill = async () => {
         $('#pkPath').textContent = '/' + at;
         const j = await api('list', { path: at }, 'GET');
-        const dirs = j.items.filter(i => i.type === 'dir');
-        $('#pk').innerHTML = (at ? '<div data-p="..">⬆ Up</div>' : '') + dirs.map(d => `<div data-p="${esc(d.path)}">📁 ${esc(d.name)}</div>`).join('') || '<div class="muted">No sub-folders</div>';
+        const dirs = j.items.filter(i => i.type !== 'file');
+        $('#pk').innerHTML = (at ? '<div data-p="..">⬆ Up</div>' : '') + (dirs.map(d => `<div data-p="${esc(d.path)}">${d.type === 'drive' ? '💽' : '📁'} ${esc(d.name)}</div>`).join('') || '<div class="muted">No sub-folders</div>');
         $('#pk').querySelectorAll('[data-p]').forEach(d => d.onclick = () => { at = d.dataset.p === '..' ? at.split('/').slice(0, -1).join('/') : d.dataset.p; fill(); });
       };
       fill();
@@ -235,7 +241,7 @@ function copyText(t) {
 // ---------- viewer ----------
 let vIndex = -1;
 function open(it) {
-  if (it.type === 'dir') return go(it.path);
+  if (it.type !== 'file') return go(it.path);
   vIndex = items.indexOf(it);
   showViewer();
 }
@@ -361,6 +367,7 @@ document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', async (e) => {
   e.preventDefault(); dragN = 0; $('#drop').classList.add('hidden');
   if (!token) return;
+  if (!cwd) return toast('Open a drive first, then drop files');
   const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
   if (!entries.length) return addUploads([...e.dataTransfer.files], cwd);
   const files = [];

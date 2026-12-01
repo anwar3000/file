@@ -1,4 +1,4 @@
-# Pi Cloud v1.0.0 — file manager, cloud storage and photo backup on your Raspberry Pi
+# Pi Cloud v1.1.0 — file manager, cloud storage and photo backup on your Raspberry Pi
 
 Repo: https://github.com/anwar3000/file
 
@@ -31,6 +31,25 @@ sudo -u www-data php /var/www/html/picloud/users.php list
 A user without a folder name sees the whole storage. A user with a folder name sees only that folder.
 
 To update later: `cd pi-cloud && git pull && sudo bash pi-setup/install.sh` (users and files are kept).
+
+## Drives — multiple folders or disks
+Each drive shows up on the app's first screen, with its free space.
+```bash
+sudo bash pi-setup/add-drive.sh "USB Disk"   /mnt/usb/picloud
+sudo bash pi-setup/add-drive.sh "Photos HDD" /mnt/hdd/photos backup    # phone backups go here
+sudo -u www-data php /var/www/html/picloud/users.php drives             # list drives + free space
+sudo -u www-data php /var/www/html/picloud/users.php drive-backup "USB Disk"
+sudo -u www-data php /var/www/html/picloud/users.php drive-rename "Main" "SD Card"
+sudo -u www-data php /var/www/html/picloud/users.php drive-del "USB Disk"   # removed from app, files kept
+sudo -u www-data php /var/www/html/picloud/users.php access shafi "Photos HDD"   # limit a user (or: all)
+```
+Moving files between drives works from the app (Move / Copy). If a disk is unplugged, it shows "Not available".
+In the Android backup screen you can choose which drive this phone backs up to.
+
+USB / external disk: format it as **ext4**, then mount it at boot by adding this line to `/etc/fstab` (`sudo blkid` shows the UUID), and test with `sudo mount -a`:
+```
+UUID=xxxx-xxxx  /mnt/usb  ext4  defaults,nofail  0  2
+```
 
 ## 2. Cloudflare
 In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:

@@ -19,15 +19,22 @@ class CloudItem {
   final String name, path, type;
   final int size, mtime;
   final String? kind, thumb;
+  final int free, total;
+  final bool backup, ok;
   CloudItem.fromJson(Map<String, dynamic> j)
-      : name = j['name'],
+      : free = (j['free'] ?? 0) as int,
+        total = (j['total'] ?? 0) as int,
+        backup = j['backup'] == true,
+        ok = j['ok'] != false,
+        name = j['name'],
         path = j['path'],
         type = j['type'],
         size = (j['size'] ?? 0) as int,
         mtime = (j['mtime'] ?? 0) as int,
         kind = j['kind'],
         thumb = j['thumb'];
-  bool get isDir => type == 'dir';
+  bool get isDir => type != 'file';
+  bool get isDrive => type == 'drive';
 }
 
 /// Talks to the Pi Cloud server (api.php) on the Raspberry Pi.
@@ -114,9 +121,12 @@ class Api {
     await _save();
   }
 
+  List<CloudItem> drives = [];
+
   Future<Map<String, dynamic>> me() async {
     final j = await get('me');
     chunk = (j['chunk'] ?? chunk) as int;
+    drives = ((j['drives'] ?? []) as List).map((e) => CloudItem.fromJson(e)).toList();
     return j;
   }
 

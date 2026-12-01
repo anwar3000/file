@@ -155,23 +155,69 @@ function clean_name($n) {
     if (strlen($n) > 240) fail('Name too long');
     return $n;
 }
-function user_root($u) {
-    $root = rtrim(STORAGE_ROOT, '/');
+// ---------- drives (multiple storage folders / disks) ----------
+// SYS_DIR/drives.json: [{"name":"Main","path":"/srv/picloud/files","backup":true}, ...]
+// Every path in the API starts with the drive name: "Main/Camera Backup/...".
+function all_drives() {
+    $d = load_json('drives.json');
+    if (!$d) $d = [['name' => 'Main', 'path' => STORAGE_ROOT, 'backup' => true]];
+    return $d;
+}
+function user_drives($u) {
+    $out = [];
+    $allow = isset($u['drives']) && is_array($u['drives']) && $u['drives'] ? $u['drives'] : null;
+    foreach (all_drives() as $d) {
+        if ($allow !== null && !in_array($d['name'], $allow, true)) continue;
+        $out[$d['name']] = $d;
+    }
+    return $out;
+}
+function drive_root($u, $d) {
+    $root = rtrim($d['path'], '/');
     if (!empty($u['home'])) $root .= '/' . clean_rel($u['home']);
     if (!is_dir($root)) @mkdir($root, 0775, true);
     return $root;
 }
-function abs_path($u, $rel) {
-    $root = user_root($u);
-    $p = $rel === '' ? $root : $root . '/' . $rel;
-    // Guard against symlinks pointing outside the user's root
+function split_rel($rel) {
+    $p = strpos($rel, '/');
+    return $p === false ? [$rel, ''] : [substr($rel, 0, $p), substr($rel, $p + 1)];
+}
+// Resolve "Drive/sub/path" to a real path inside that drive, or null.
+function resolve($u, $rel) {
+    if ($rel === '') return null;
+    list($dn, $rest) = split_rel($rel);
+    $drives = user_drives($u);
+    if (!isset($drives[$dn])) return null;
+    $root = drive_root($u, $drives[$dn]);
+    $p = $rest === '' ? $root : $root . '/' . $rest;
+    // Guard against symlinks pointing outside the drive
     $check = $p;
     while (!file_exists($check) && strlen($check) > strlen($root)) $check = dirname($check);
     $real = realpath($check);
     $realRoot = realpath($root);
-    if ($real === false || ($real !== $realRoot && strpos($real . '/', $realRoot . '/') !== 0)) fail('Not found', 404);
+    if ($real === false || $realRoot === false) return null;
+    if ($real !== $realRoot && strpos($real . '/', $realRoot . '/') !== 0) return null;
     return $p;
 }
+function abs_path($u, $rel) {
+    if ($rel === '') fail('Open a drive first');
+    $p = resolve($u, $rel);
+    if ($p === null) fail('Not found', 404);
+    return $p;
+}
+function is_drive_root($rel) { return $rel !== '' && strpos($rel, '/') === false; }
+function drive_items($u) {
+    $out = [];
+    foreach (user_drives($u) as $name => $d) {
+        $root = drive_root($u, $d);
+        $ok = is_dir($root) && is_writable($root);
+        $out[] = ['name' => $name, 'path' => $name, 'type' => 'drive', 'size' => 0,
+            'mtime' => (int)@filemtime($root), 'free' => (int)@disk_free_space($root),
+            'total' => (int)@disk_total_space($root), 'backup' => !empty($d['backup']), 'ok' => $ok];
+    }
+    return $out;
+}
+
 function unique_path($p) {
     if (!file_exists($p)) return $p;
     $dir = dirname($p); $base = basename($p);
@@ -194,7 +240,7 @@ function item_info($abs, $name, $parentRel) {
     ];
 }
 function sort_items($a, $b) {
-    if ($a['type'] !== $b['type']) return $a['type'] === 'dir' ? -1 : 1;
+    if ($a['type'] !== $b['type']) return $a['type'] === 'file' ? 1 : -1;
     return strnatcasecmp($a['name'], $b['name']);
 }
 function delete_any($p) {
@@ -220,8 +266,13 @@ function dir_size($p) {
     return $s;
 }
 function disk_info($u) {
-    $root = user_root($u);
-    return ['free' => (int)@disk_free_space($root), 'total' => (int)@disk_total_space($root)];
+    $free = 0; $total = 0; $seen = [];
+    foreach (drive_items($u) as $d) {
+        $k = $d['total'] . ':' . $d['free']; // same disk listed twice counts once
+        if (isset($seen[$k])) continue;
+        $seen[$k] = 1; $free += $d['free']; $total += $d['total'];
+    }
+    return ['free' => $free, 'total' => $total];
 }
 function clean_tmp($dir) {
     foreach (glob($dir . '/*.part') as $f) if (filemtime($f) < time() - 3 * 86400) @unlink($f);
@@ -231,7 +282,8 @@ function remove_dead_shares() {
     $changed = false;
     foreach ($shares as $tok => $s) {
         $u = user_record($s['user']);
-        if (!$u || !file_exists(user_root($u) . '/' . $s['path'])) { unset($shares[$tok]); $changed = true; }
+        $p = $u ? resolve($u, $s['path']) : null;
+        if ($p === null || !file_exists($p)) { unset($shares[$tok]); $changed = true; }
     }
     if ($changed) save_json('shares.json', $shares);
 }

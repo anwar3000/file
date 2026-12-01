@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'backup.dart';
 
-const appVersion = '1.0.0';
+const appVersion = '1.1.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -131,7 +131,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _loadDisk() async {
     try {
       final m = await Api.I.me();
-      if (mounted) setState(() => disk = '${fmtSize(m['disk']['free'])} free of ${fmtSize(m['disk']['total'])}');
+      if (mounted) setState(() => disk = '${Api.I.drives.length} drive(s) · ${fmtSize(m['disk']['free'])} free');
+      // Only one drive: open it straight away
+      if (mounted && path.isEmpty && query.isEmpty && Api.I.drives.length == 1) _go(Api.I.drives.first.path);
     } on ApiError catch (e) {
       if (e.status == 401) _signOut();
     } catch (_) {}
@@ -145,7 +147,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       setState(() {
         items = l;
         selected.clear();
-        grid = media > 0 && media >= l.length / 2;
+        grid = path.isNotEmpty && media > 0 && media >= l.length / 2;
       });
     } on ApiError catch (e) {
       if (e.status == 401) return _signOut();
@@ -331,10 +333,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.upload_file), title: const Text('Upload files'),
-              onTap: () { Navigator.pop(c); _pickAndUpload(); }),
-          ListTile(leading: const Icon(Icons.create_new_folder), title: const Text('New folder'),
-              onTap: () { Navigator.pop(c); _newFolder(); }),
+          if (path.isNotEmpty && query.isEmpty) ...[
+            ListTile(leading: const Icon(Icons.upload_file), title: const Text('Upload files'),
+                onTap: () { Navigator.pop(c); _pickAndUpload(); }),
+            ListTile(leading: const Icon(Icons.create_new_folder), title: const Text('New folder'),
+                onTap: () { Navigator.pop(c); _newFolder(); }),
+          ] else
+            const ListTile(leading: Icon(Icons.info_outline), title: Text('Open a drive to upload files or make folders')),
           ListTile(leading: const Icon(Icons.photo_library), title: const Text('Back up photos & videos'),
               onTap: () { Navigator.pop(c); Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())); }),
         ]),
@@ -356,7 +361,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     IconData ic = Icons.insert_drive_file_outlined;
     Color col = Colors.blueGrey;
     final e = it.name.split('.').last.toLowerCase();
-    if (it.isDir) { ic = Icons.folder; col = const Color(0xFFF59E0B); }
+    if (it.isDrive) { ic = it.ok ? Icons.storage : Icons.warning_amber; col = Colors.indigo; }
+    else if (it.isDir) { ic = Icons.folder; col = const Color(0xFFF59E0B); }
     else if (it.kind == 'image') { ic = Icons.image; col = Colors.teal; }
     else if (it.kind == 'video') { ic = Icons.movie; col = Colors.deepPurple; }
     else if (e == 'pdf') { ic = Icons.picture_as_pdf; col = Colors.red; }
@@ -366,6 +372,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _tap(CloudItem it) {
+    if (it.isDrive) return _go(it.path);
     if (selected.isNotEmpty) {
       setState(() => selected.contains(it.path) ? selected.remove(it.path) : selected.add(it.path));
     } else {
@@ -373,7 +380,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _long(CloudItem it) => setState(() => selected.add(it.path));
+  void _long(CloudItem it) { if (!it.isDrive) setState(() => selected.add(it.path)); }
 
   @override
   Widget build(BuildContext context) {
@@ -432,7 +439,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return SizedBox(
       height: 40,
       child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-        TextButton(onPressed: () => _go(''), child: const Text('Home')),
+        TextButton(onPressed: () => _go(''), child: const Text('Drives')),
         for (var i = 0; i < parts.length; i++) ...[
           const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
           TextButton(onPressed: () => _go(parts.sublist(0, i + 1).join('/')), child: Text(parts[i])),
@@ -489,8 +496,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
           selectedTileColor: const Color(0xFFDBEAFE),
           leading: ClipRRect(borderRadius: BorderRadius.circular(6), child: _thumb(it)),
           title: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${it.isDir ? 'Folder' : fmtSize(it.size)} · ${d.toString().substring(0, 16)}'),
-          trailing: IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _itemMenu(it)),
+          subtitle: Text(it.isDrive
+              ? (it.ok ? '${fmtSize(it.free)} free of ${fmtSize(it.total)}${it.backup ? ' · 📷 photo backup' : ''}' : 'Not available — check the disk')
+              : '${it.isDir ? 'Folder' : fmtSize(it.size)} · ${d.toString().substring(0, 16)}'),
+          trailing: it.isDrive ? const Icon(Icons.chevron_right) : IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _itemMenu(it)),
           onTap: () => _tap(it),
           onLongPress: () => _long(it),
         );
@@ -506,11 +515,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 subtitle: Text('${Api.I.user}\n${Api.I.server}'), isThreeLine: true),
             if (disk.isNotEmpty) ListTile(leading: const Icon(Icons.storage), title: Text(disk)),
             const Divider(),
-            ListTile(leading: const Icon(Icons.home), title: const Text('Home'), onTap: () { Navigator.pop(context); _go(''); }),
+            ListTile(leading: const Icon(Icons.storage), title: const Text('Drives'), onTap: () { Navigator.pop(context); _go(''); }),
             ListTile(leading: const Icon(Icons.photo_library), title: const Text('Photos & Videos backup'),
                 onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())); }),
             ListTile(leading: const Icon(Icons.camera_alt), title: const Text('Open Camera Backup folder'),
-                onTap: () { Navigator.pop(context); _go('Camera Backup'); }),
+                onTap: () {
+                  Navigator.pop(context);
+                  final ds = Api.I.drives;
+                  if (ds.isEmpty) return _go('');
+                  final b = BackupService.I.drive;
+                  final d = ds.firstWhere((x) => x.name == b, orElse: () => ds.firstWhere((x) => x.backup, orElse: () => ds.first));
+                  _go('${d.name}/Camera Backup');
+                }),
             const Spacer(),
             ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signOut),
             const Padding(padding: EdgeInsets.all(12), child: Text('Pi Cloud v$appVersion', style: TextStyle(color: Colors.grey, fontSize: 12))),
@@ -559,7 +575,8 @@ class _FolderPickerState extends State<FolderPicker> {
                       _load();
                     }),
                     for (final d in dirs)
-                      ListTile(leading: const Icon(Icons.folder, color: Color(0xFFF59E0B)), title: Text(d.name), onTap: () { at = d.path; _load(); }),
+                      ListTile(leading: Icon(d.isDrive ? Icons.storage : Icons.folder, color: d.isDrive ? Colors.indigo : const Color(0xFFF59E0B)),
+                          title: Text(d.name), onTap: () { at = d.path; _load(); }),
                     if (dirs.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No sub-folders', style: TextStyle(color: Colors.grey))),
                   ]),
           ),
@@ -567,7 +584,7 @@ class _FolderPickerState extends State<FolderPicker> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, at), child: const Text('Here')),
+        FilledButton(onPressed: at.isEmpty ? null : () => Navigator.pop(context, at), child: const Text('Here')),
       ],
     );
   }

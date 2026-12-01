@@ -23,6 +23,7 @@ class BackupService extends ChangeNotifier {
   bool wifiOnly = true;
   bool videos = true;
   String phoneName = 'My Phone';
+  String drive = ''; // empty = the drive marked for photo backup on the server
 
   // state
   bool running = false;
@@ -43,6 +44,7 @@ class BackupService extends ChangeNotifier {
     wifiOnly = p.getBool('bk_wifi') ?? true;
     videos = p.getBool('bk_videos') ?? true;
     phoneName = p.getString('bk_name') ?? 'My Phone';
+    drive = p.getString('bk_drive') ?? '';
     final lr = p.getInt('bk_last');
     lastRun = lr == null ? null : DateTime.fromMillisecondsSinceEpoch(lr);
     try {
@@ -58,6 +60,7 @@ class BackupService extends ChangeNotifier {
     await p.setBool('bk_wifi', wifiOnly);
     await p.setBool('bk_videos', videos);
     await p.setString('bk_name', phoneName.trim().isEmpty ? 'My Phone' : phoneName.trim());
+    await p.setString('bk_drive', drive);
     notifyListeners();
   }
 
@@ -105,6 +108,15 @@ class BackupService extends ChangeNotifier {
         _set('Waiting for Wi-Fi (Wi-Fi only is on).');
         return;
       }
+      // Which drive to back up to
+      try { await Api.I.me(); } catch (_) {}
+      final ds = Api.I.drives.where((d) => d.ok).toList();
+      if (ds.isEmpty) {
+        _set('No drive available on the server.');
+        return;
+      }
+      final target = ds.firstWhere((d) => d.name == drive,
+          orElse: () => ds.firstWhere((d) => d.backup, orElse: () => ds.first));
       await WakelockPlus.enable();
 
       final albums = await PhotoManager.getAssetPathList(
@@ -153,7 +165,7 @@ class BackupService extends ChangeNotifier {
           final t = (await a.titleAsync).trim();
           final name = t.isEmpty ? '${a.id}.${a.type == AssetType.video ? 'mp4' : 'jpg'}' : t;
           final d = a.createDateTime;
-          final folder = 'Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
+          final folder = '${target.name}/Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
           infos.add(_Item(a, f, name, await f.length(), folder));
         }
         final byFolder = <String, List<_Item>>{};
@@ -346,6 +358,27 @@ class _BackupScreenState extends State<BackupScreen> {
                 b.saveSettings();
               },
             ),
+            if (Api.I.drives.length > 1)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: DropdownButtonFormField<String>(
+                  value: Api.I.drives.any((d) => d.name == b.drive) ? b.drive : '',
+                  decoration: const InputDecoration(labelText: 'Back up to drive', border: OutlineInputBorder()),
+                  items: [
+                    DropdownMenuItem(
+                        value: '',
+                        child: Text('Default (${Api.I.drives.firstWhere((d) => d.backup, orElse: () => Api.I.drives.first).name})')),
+                    for (final d in Api.I.drives)
+                      DropdownMenuItem(value: d.name, child: Text('${d.name}  ·  ${fmtSize(d.free)} free')),
+                  ],
+                  onChanged: b.running
+                      ? null
+                      : (v) {
+                          b.drive = v ?? '';
+                          b.saveSettings();
+                        },
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: TextField(
@@ -353,7 +386,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 enabled: !b.running,
                 decoration: const InputDecoration(
                     labelText: 'Phone name (backup folder)',
-                    helperText: 'Saved to: Camera Backup / <phone name> / YYYY-MM',
+                    helperText: 'Saved to: <drive> / Camera Backup / <phone name> / YYYY-MM',
                     border: OutlineInputBorder()),
                 onSubmitted: (v) {
                   b.phoneName = v;

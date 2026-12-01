@@ -31,11 +31,13 @@ try {
 
     case 'me':
         $u = require_user();
-        json_out(['user' => $u['name'], 'version' => APP_VERSION, 'chunk' => CHUNK_SIZE, 'disk' => disk_info($u)]);
+        json_out(['user' => $u['name'], 'version' => APP_VERSION, 'chunk' => CHUNK_SIZE,
+                  'disk' => disk_info($u), 'drives' => drive_items($u)]);
 
     case 'list':
         $u = require_user();
         $rel = clean_rel(param('path'));
+        if ($rel === '') json_out(['path' => '', 'items' => drive_items($u)]);
         $dir = abs_path($u, $rel);
         if (!is_dir($dir)) fail('Folder not found', 404);
         $items = [];
@@ -51,18 +53,23 @@ try {
         $rel = clean_rel(param('path'));
         $q = mb_strtolower(trim(param('q')));
         if ($q === '') fail('Enter something to search');
-        $base = abs_path($u, $rel);
+        $roots = [];
+        if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
+        else $roots[$rel] = abs_path($u, $rel);
         $out = [];
-        $it = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST);
-        foreach ($it as $f) {
-            if (count($out) >= 300) break;
-            $name = $f->getFilename();
-            if (mb_strpos(mb_strtolower($name), $q) === false) continue;
-            $sub = substr($f->getPath(), strlen($base));
-            $parent = clean_rel($rel . '/' . $sub);
-            $out[] = item_info($f->getPathname(), $name, $parent);
+        foreach ($roots as $baseRel => $base) {
+            if (!is_dir($base)) continue;
+            $it = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach ($it as $f) {
+                if (count($out) >= 300) break 2;
+                $name = $f->getFilename();
+                if (mb_strpos(mb_strtolower($name), $q) === false) continue;
+                $sub = substr($f->getPath(), strlen($base));
+                $parent = clean_rel($baseRel . '/' . $sub);
+                $out[] = item_info($f->getPathname(), $name, $parent);
+            }
         }
         usort($out, 'sort_items');
         json_out(['path' => $rel, 'q' => $q, 'items' => add_urls($u, $out)]);
@@ -79,7 +86,7 @@ try {
     case 'rename':
         $u = require_user();
         $rel = clean_rel(param('path'));
-        if ($rel === '') fail('Cannot rename the root folder');
+        if ($rel === '' || is_drive_root($rel)) fail('Drives are renamed on the Pi (users.php drive-rename)');
         $src = abs_path($u, $rel);
         if (!file_exists($src)) fail('Not found', 404);
         $name = clean_name(param('name'));
@@ -96,12 +103,14 @@ try {
         $paths = param_list('paths');
         foreach ($paths as $p) {
             $rel = clean_rel($p);
-            if ($rel === '') continue;
+            if ($rel === '' || is_drive_root($rel)) fail('A whole drive cannot be moved or copied');
             $src = abs_path($u, $rel);
             if (!file_exists($src)) continue;
             if (is_dir($src) && strpos($dest . '/', $src . '/') === 0) fail('Cannot put a folder inside itself');
             $dst = unique_path($dest . '/' . basename($src));
-            if ($action === 'move') { if (!@rename($src, $dst)) fail('Move failed: ' . basename($src), 500); }
+            if ($action === 'move') {
+                if (!@rename($src, $dst)) { copy_any($src, $dst); delete_any($src); } // between different disks
+            }
             else copy_any($src, $dst);
         }
         json_out(['ok' => true]);
@@ -112,7 +121,7 @@ try {
         $n = 0;
         foreach (param_list('paths') as $p) {
             $rel = clean_rel($p);
-            if ($rel === '') fail('Cannot delete the root folder');
+            if ($rel === '' || is_drive_root($rel)) fail('A whole drive cannot be deleted');
             $t = abs_path($u, $rel);
             if (file_exists($t) || is_link($t)) { delete_any($t); $n++; }
         }

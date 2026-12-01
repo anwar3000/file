@@ -43,3 +43,4 @@ echo
 echo "Done. Open http://$IP:4045 on your network."
 echo "Cloudflare Tunnel: add a public hostname (e.g. cloud.llct.ae) -> http://localhost:4045"
 echo "Add users later:  sudo -u www-data php $WEB/users.php add <name> <password> [own-folder]"
+echo "Add another folder / disk:  sudo bash $HERE/add-drive.sh \"USB Disk\" /mnt/usb/picloud"
