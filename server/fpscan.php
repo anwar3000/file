@@ -6,6 +6,8 @@ require __DIR__ . '/lib.php';
 @set_time_limit(0);
 $u = ['name' => '_scan', 'home' => ''];
 $n = 0; $t = time();
+// Optional: index just one folder (used after a Google Drive import)
+if (isset($argv[1]) && is_dir($argv[1])) { index_tree(rtrim($argv[1], '/')); echo "Indexed {$argv[1]}\n"; exit; }
 foreach (user_drives($u) as $name => $d) {
     $root = rtrim($d['path'], '/');
     if (!is_dir($root)) { echo "skip $name (not available)\n"; continue; }

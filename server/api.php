@@ -93,6 +93,7 @@ try {
         $name = clean_name(param('name'));
         $dst = dirname($src) . '/' . $name;
         if (file_exists($dst)) fail('A file or folder with that name already exists');
+        gd_note_removed($src, is_dir($src));
         if (!@rename($src, $dst)) fail('Rename failed', 500);
         json_out(['ok' => true]);
 
@@ -110,6 +111,7 @@ try {
             if (is_dir($src) && strpos($dest . '/', $src . '/') === 0) fail('Cannot put a folder inside itself');
             $dst = unique_path($dest . '/' . basename($src));
             if ($action === 'move') {
+                gd_note_removed($src, is_dir($src));
                 if (!@rename($src, $dst)) { copy_any($src, $dst); delete_any($src); } // between different disks
             }
             else copy_any($src, $dst);
@@ -125,7 +127,7 @@ try {
             $rel = clean_rel($p);
             if ($rel === '' || is_drive_root($rel)) fail('A whole drive cannot be deleted');
             $t = abs_path($u, $rel);
-            if (file_exists($t) || is_link($t)) { delete_any($t); $n++; }
+            if (file_exists($t) || is_link($t)) { gd_note_removed($t, is_dir($t)); delete_any($t); $n++; }
         }
         remove_dead_shares();
         json_out(['ok' => true, 'deleted' => $n]);
@@ -533,6 +535,95 @@ try {
     case 'load':
         require_user();
         json_out(quick_load());
+
+    // ================= Google Drive import (admin) =================
+    case 'gdrive_status':
+        require_admin();
+        json_out(gd_status());
+
+    case 'gdrive_auth_start':
+        // Runs "rclone authorize drive" on the server and returns Google's sign-in link
+        require_admin();
+        $rc = gd_rclone();
+        if ($rc === '') fail('rclone is not installed. On the server run: sudo bash pi-setup/install.sh', 500);
+        $old = load_json('gdrive/auth.json');
+        if (!empty($old['pid']) && pid_alive($old['pid'])) @posix_kill((int)$old['pid'], 15) || @shell_exec('kill ' . (int)$old['pid']);
+        usleep(300000);
+        $log = gd_dir() . '/auth.log';
+        @unlink($log);
+        $pid = gd_spawn(escapeshellarg($rc) . ' authorize drive --auth-no-open-browser', $log);
+        save_json('gdrive/auth.json', ['pid' => $pid, 'started' => time()]);
+        $local = '';
+        for ($i = 0; $i < 40 && $local === ''; $i++) {
+            usleep(250000);
+            if (preg_match('#http://127\.0\.0\.1:53682/auth\?state=[A-Za-z0-9_-]+#', (string)@file_get_contents($log), $m)) $local = $m[0];
+        }
+        if ($local === '') fail('Could not start Google sign-in: ' . trim((string)@file_get_contents($log)), 500);
+        // rclone's local page redirects to Google: read that redirect
+        $ctx = stream_context_create(['http' => ['follow_location' => 0, 'ignore_errors' => true, 'timeout' => 10]]);
+        @file_get_contents($local, false, $ctx);
+        $google = '';
+        foreach (isset($http_response_header) ? $http_response_header : [] as $hdr) {
+            if (stripos($hdr, 'Location:') === 0) $google = trim(substr($hdr, 9));
+        }
+        if ($google === '') fail('Could not get the Google sign-in link', 500);
+        json_out(['url' => $google]);
+
+    case 'gdrive_auth_finish':
+        // The user pastes the address Google sent them to (http://127.0.0.1:53682/?state=..&code=..)
+        require_admin();
+        $pasted = trim(param('code'));
+        $q = parse_url($pasted, PHP_URL_QUERY);
+        if (!$q || strpos($q, 'code=') === false) fail('Paste the whole address from the browser (it starts with http://127.0.0.1:53682/?state=...)');
+        $auth = load_json('gdrive/auth.json');
+        if (empty($auth['pid']) || !pid_alive($auth['pid'])) fail('Sign-in expired. Press Connect again.');
+        $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 30]]);
+        @file_get_contents('http://127.0.0.1:53682/?' . $q, false, $ctx);
+        $log = gd_dir() . '/auth.log'; $token = null;
+        for ($i = 0; $i < 60 && $token === null; $i++) {
+            usleep(250000);
+            $t = (string)@file_get_contents($log);
+            if (preg_match('/--->\s*(.+?)\s*<---End paste/s', $t, $m)) {
+                $blob = trim($m[1]);
+                $j = json_decode($blob, true);
+                if (!is_array($j)) $j = json_decode((string)base64_decode(strtr($blob, '-_', '+/')), true); // newer rclone: base64
+                if (is_array($j) && isset($j['token'])) $token = is_string($j['token']) ? $j['token'] : json_encode($j['token']);
+                elseif (is_array($j) && isset($j['access_token'])) $token = json_encode($j);
+                else fail('Unexpected answer from rclone', 500);
+            }
+        }
+        if ($token === null) fail('Google did not confirm. Press Connect and try again. ' . trim(substr((string)@file_get_contents($log), -300)), 500);
+        file_put_contents(gd_conf(), "[gdrive]\ntype = drive\nscope = drive\ntoken = " . str_replace("\n", '', $token) . "\n");
+        @chmod(gd_conf(), 0600);
+        // quick test
+        $test = (string)shell_exec(gd_env() . escapeshellarg(gd_rclone()) . ' about gdrive: --json --config ' . escapeshellarg(gd_conf()) . ' 2>&1');
+        json_out(['ok' => true, 'about' => json_decode($test, true)]);
+
+    case 'gdrive_start':
+        $u = require_admin();
+        $pid = gd_start($u, param('drive'), param('folder'), param('shared') === '1', param('nightly') === '1');
+        json_out(['ok' => true, 'pid' => $pid]);
+
+    case 'gdrive_stop':
+        require_admin();
+        $job = gd_job();
+        if (!empty($job['pid']) && pid_alive($job['pid'])) {
+            @shell_exec('pkill -TERM -s ' . (int)$job['pid'] . ' 2>/dev/null; kill -TERM -' . (int)$job['pid'] . ' 2>/dev/null; kill ' . (int)$job['pid'] . ' 2>/dev/null');
+        }
+        $job['stopped'] = time(); gd_save_job($job);
+        json_out(['ok' => true]);
+
+    case 'gdrive_nightly':
+        require_admin();
+        $job = gd_job(); $job['nightly'] = param('on') === '1'; gd_save_job($job);
+        json_out(['ok' => true]);
+
+    case 'gdrive_disconnect':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        @unlink(gd_conf());
+        $job = gd_job(); $job['nightly'] = false; gd_save_job($job);
+        json_out(['ok' => true]); // imported files are kept
 
     default:
         fail('Unknown action', 404);

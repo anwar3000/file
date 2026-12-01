@@ -10,6 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'backup.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'dart:async';
 import 'duplicates.dart';
 import 'photos.dart';
 import 'server.dart';
@@ -17,7 +19,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.3.0';
+const appVersion = '1.4.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -56,6 +58,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final srv = TextEditingController(text: Api.I.server.isEmpty ? 'https://' : Api.I.server);
   final usr = TextEditingController(text: Api.I.user);
   final pwd = TextEditingController();
+  final local = TextEditingController(text: Api.I.localServer);
   bool busy = false;
   String err = '';
 
@@ -63,6 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() { busy = true; err = ''; });
     try {
       await Api.I.login(srv.text, usr.text.trim(), pwd.text);
+      await Api.I.setLocalServer(local.text);
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeShell()));
     } catch (e) {
@@ -105,6 +109,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(controller: usr, style: white, decoration: _dec('Username', Icons.person_rounded)),
                   const SizedBox(height: 12),
                   TextField(controller: pwd, style: white, obscureText: true, onSubmitted: (_) => _login(), decoration: _dec('Password', Icons.lock_rounded)),
+                  const SizedBox(height: 12),
+                  TextField(controller: local, style: white, keyboardType: TextInputType.url,
+                      decoration: _dec('Home network address (optional)', Icons.home_rounded).copyWith(hintText: 'http://192.168.10.250:4045', hintStyle: const TextStyle(color: Colors.white38))),
                   const SizedBox(height: 20),
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, minimumSize: const Size.fromHeight(54),
@@ -135,15 +142,32 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int tab = 0;
   final filesKey = GlobalKey<FilesPageState>();
+  StreamSubscription? _net;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Home Wi-Fi? use the direct address; re-check whenever the network changes
+    Api.I.detectLocal();
+    _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
     if (BackupService.I.auto) Future.delayed(const Duration(seconds: 3), () => BackupService.I.run(fromAuto: true));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) Api.I.detectLocal();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _net?.cancel();
+    super.dispose();
   }
 
   Future<void> _check() async {
@@ -576,6 +600,13 @@ class FilesPageState extends State<FilesPage> {
                   )
                 : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'My Drives' : parts.last),
                     style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: Api.I.onLocal,
+            builder: (_, local, __) => Tooltip(
+              message: local ? 'Home network (direct)' : 'Internet (Cloudflare)',
+              child: Icon(local ? Icons.home_rounded : Icons.cloud_rounded, color: local ? Brand.gold : Colors.white54, size: 20),
+            ),
           ),
           IconButton(
             icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),

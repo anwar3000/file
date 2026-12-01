@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f172a">
 <title>Pi Cloud</title>
-<link rel="stylesheet" href="style.css?v=1.3.0">
+<link rel="stylesheet" href="style.css?v=1.4.0">
 </head>
 <body>
 
@@ -35,6 +35,7 @@
       <button data-m="server">🖥 Server &amp; drives</button>
       <button data-m="tv">📺 TV videos</button>
       <button data-m="dups">🧹 Find duplicates</button>
+      <button data-m="gdrive" class="admin-menu">☁ Google Drive import</button>
       <button data-m="shares">🔗 My share links</button>
       <button data-m="password">🔑 Change password</button>
       <button data-m="logout">↩ Sign out</button>
@@ -65,7 +66,7 @@
 
   <footer class="foot">
     <span id="disk"></span>
-    <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.3.0</span></span>
+    <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.4.0</span></span>
   </footer>
 </section>
 
@@ -101,6 +102,12 @@
   </div>
 </section>
 
+<!-- Google Drive import -->
+<section id="gdp" class="panel hidden">
+  <header class="phead"><button class="btn" id="gdBack">← Back</button><h2>☁ Google Drive import</h2></header>
+  <div class="pbody" id="gdBody"></div>
+</section>
+
 <!-- Duplicates -->
 <section id="dupp" class="panel hidden">
   <header class="phead"><button class="btn" id="dupBack">← Back</button><h2>🧹 Duplicate files</h2><span id="dupScope" class="muted"></span></header>
@@ -133,6 +140,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.3.0"></script>
+<script src="app.js?v=1.4.0"></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -46,7 +47,32 @@ class Api {
   Api._();
 
   final http.Client _client = http.Client();
-  String server = ''; // e.g. https://cloud.llct.ae
+  String server = ''; // e.g. https://cloud.thepetals.cc (through Cloudflare)
+  // Home network: talk to the server directly (e.g. http://192.168.10.250:4045) — faster, no Cloudflare
+  String localServer = '';
+  final ValueNotifier<bool> onLocal = ValueNotifier(false);
+  String get base => onLocal.value && localServer.isNotEmpty ? localServer : server;
+
+  /// Checks if the home address answers (call on start, resume and Wi-Fi changes).
+  Future<bool> detectLocal() async {
+    if (localServer.isEmpty) return onLocal.value = false;
+    try {
+      final r = await _client.get(Uri.parse('$localServer/api.php?action=info')).timeout(const Duration(milliseconds: 1500));
+      onLocal.value = r.statusCode == 200 && r.body.contains('Pi Cloud');
+    } catch (_) {
+      onLocal.value = false;
+    }
+    return onLocal.value;
+  }
+
+  Future<void> setLocalServer(String v) async {
+    v = v.trim().replaceAll(RegExp(r'/+$'), '');
+    if (v.isNotEmpty && !v.startsWith('http')) v = 'http://$v';
+    localServer = v;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('local', v);
+    await detectLocal();
+  }
   String token = '';
   String user = '';
   bool admin = false;
@@ -57,6 +83,7 @@ class Api {
     server = p.getString('server') ?? '';
     token = p.getString('token') ?? '';
     user = p.getString('user') ?? '';
+    localServer = p.getString('local') ?? '';
     return server.isNotEmpty && token.isNotEmpty;
   }
 
@@ -73,9 +100,9 @@ class Api {
     await p.remove('token');
   }
 
-  String url(String rel) => '$server/$rel';
+  String url(String rel) => '$base/$rel';
   Uri _u(String action, [Map<String, String>? q]) =>
-      Uri.parse('$server/api.php').replace(queryParameters: {'action': action, ...?q});
+      Uri.parse('$base/api.php').replace(queryParameters: {'action': action, ...?q});
   Map<String, String> get _h => {if (token.isNotEmpty) 'Authorization': 'Bearer $token'};
 
   Future<Map<String, dynamic>> _handle(http.Response r) async {
@@ -109,6 +136,8 @@ class Api {
       } on ApiError {
         rethrow;
       } catch (e) {
+        // Left home? fall back to the internet address straight away
+        if (onLocal.value) { onLocal.value = false; i--; continue; }
         if (i + 1 >= tries) throw ApiError('Cannot reach server. Check your connection.', 0);
         await Future.delayed(Duration(seconds: 1 << i));
       }
@@ -244,7 +273,8 @@ class Api {
           if (++fails > 6) rethrow;
           await Future.delayed(Duration(seconds: min(30, 1 << fails)));
         } catch (e) {
-          // network drop / timeout: back off and resume
+          // network drop / timeout: back off and resume (switch to the internet address if we left home)
+          if (onLocal.value) { onLocal.value = false; continue; }
           if (++fails > 6) throw ApiError('Upload interrupted. It will resume next time.', 0);
           await Future.delayed(Duration(seconds: min(30, 1 << fails)));
         }

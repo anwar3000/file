@@ -693,3 +693,99 @@ function quick_load() {
     $l = function_exists('sys_getloadavg') ? sys_getloadavg() : [0];
     return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2)];
 }
+
+// ================= Google Drive import (rclone, runs on the server) =================
+// Files go Google -> server directly over the internet: not through Cloudflare or the phone.
+// rclone "copy" never deletes anything here, so files stay even if removed from Google Drive.
+function gd_dir() { $d = SYS_DIR . '/gdrive'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function gd_conf() { return gd_dir() . '/rclone.conf'; }
+function gd_rclone() {
+    foreach (['/usr/bin/rclone', '/usr/local/bin/rclone'] as $p) if (is_executable($p)) return $p;
+    return '';
+}
+function gd_env() {
+    $d = gd_dir();
+    return 'HOME=' . escapeshellarg($d) . ' XDG_CACHE_HOME=' . escapeshellarg($d . '/cache') . ' XDG_CONFIG_HOME=' . escapeshellarg($d) . ' ';
+}
+function gd_connected() { return is_file(gd_conf()) && strpos((string)file_get_contents(gd_conf()), 'token') !== false; }
+function gd_job() { return load_json('gdrive/job.json'); }
+function gd_save_job($j) { gd_dir(); save_json('gdrive/job.json', $j); }
+function pid_alive($pid) { return $pid > 0 && file_exists('/proc/' . (int)$pid); }
+function gd_spawn($cmd, $log) {
+    $full = 'cd ' . escapeshellarg(gd_dir()) . ' && ' . gd_env() . 'setsid nohup sh -c ' . escapeshellarg($cmd)
+        . ' > ' . escapeshellarg($log) . ' 2>&1 < /dev/null & echo $!';
+    return (int)trim((string)shell_exec($full));
+}
+// Start (or restart) an import. $u = admin user record.
+function gd_start($u, $drive, $folder, $shared, $nightly) {
+    $rc = gd_rclone();
+    if ($rc === '') fail('rclone is not installed. On the server run: sudo bash pi-setup/install.sh', 500);
+    if (!gd_connected()) fail('Connect a Google account first');
+    $job = gd_job();
+    if (!empty($job['pid']) && pid_alive($job['pid'])) fail('An import is already running');
+    $folder = clean_name($folder ?: 'Google Drive');
+    $rel = clean_rel($drive . '/' . $folder);
+    $dest = resolve($u, $rel);
+    if ($dest === null) fail('Drive not found', 404);
+    if (!is_dir($dest) && !@mkdir($dest, 0775, true)) fail('Cannot create ' . $rel, 500);
+    $log = gd_dir() . '/import.log';
+    $common = ' --config ' . escapeshellarg(gd_conf()) . ' --drive-acknowledge-abuse --transfers 4 --checkers 8'
+        . ' --use-json-log --log-level INFO --stats 5s --stats-log-level NOTICE --retries 5 --low-level-retries 20';
+    foreach (['My Drive', 'Shared with me'] as $sub) { $x = gd_exclude_file($sub); if (!is_file($x)) touch($x); }
+    $cmd = escapeshellarg($rc) . ' copy gdrive: ' . escapeshellarg($dest . '/My Drive') . $common
+        . ' --exclude-from ' . escapeshellarg(gd_exclude_file('My Drive'));
+    if ($shared) $cmd .= ' ; ' . escapeshellarg($rc) . ' copy gdrive,shared_with_me: ' . escapeshellarg($dest . '/Shared with me') . $common
+        . ' --exclude-from ' . escapeshellarg(gd_exclude_file('Shared with me'));
+    // afterwards: index the new files so uploads / the duplicate finder know about them
+    $cmd .= ' ; php ' . escapeshellarg(__DIR__ . '/fpscan.php') . ' ' . escapeshellarg($dest) . ' >/dev/null 2>&1 ; echo PICLOUD_DONE';
+    $pid = gd_spawn($cmd, $log);
+    gd_save_job(['pid' => $pid, 'started' => time(), 'user' => $u['name'], 'drive' => $drive, 'folder' => $folder,
+        'rel' => $rel, 'shared' => (bool)$shared, 'nightly' => (bool)$nightly, 'finished' => 0]);
+    return $pid;
+}
+function gd_status() {
+    $job = gd_job();
+    $running = !empty($job['pid']) && pid_alive($job['pid']);
+    $log = gd_dir() . '/import.log';
+    $stats = null; $errors = []; $done = false;
+    if (is_file($log)) {
+        $sz = fsize($log);
+        $h = fopen($log, 'rb');
+        if ($sz > 262144 && !big32($sz)) fseek($h, (int)($sz - 262144));
+        $tail = stream_get_contents($h); fclose($h);
+        foreach (explode("\n", $tail) as $line) {
+            if ($line === '') continue;
+            if (strpos($line, 'PICLOUD_DONE') !== false) { $done = true; continue; }
+            $j = json_decode($line, true);
+            if (!is_array($j)) continue;
+            if (isset($j['stats'])) $stats = $j['stats'];
+            if (isset($j['level']) && $j['level'] === 'error') $errors[] = (isset($j['object']) ? $j['object'] . ': ' : '') . $j['msg'];
+        }
+    }
+    if (!$running && $done && !empty($job['pid']) && empty($job['finished'])) {
+        $job['finished'] = time(); gd_save_job($job);
+    }
+    return ['installed' => gd_rclone() !== '', 'connected' => gd_connected(), 'running' => $running, 'job' => $job,
+        'stats' => $stats, 'errors' => array_slice($errors, -8), 'error_count' => count($errors)];
+}
+// Remember files removed / renamed / moved inside the Google Drive import folder,
+// so the next import does not bring them back from Google (Google itself is never touched).
+function gd_exclude_file($sub) { return gd_dir() . '/removed-' . ($sub === 'Shared with me' ? 'shared' : 'mydrive') . '.txt'; }
+function gd_glob_escape($s) { return preg_replace('/([\\\\*?\[\]{}])/', '\\\\$1', $s); }
+function gd_note_removed($abs, $isDir) {
+    $job = gd_job();
+    if (empty($job['rel']) || empty($job['user'])) return;
+    $owner = user_record($job['user']);
+    if (!$owner) return;
+    $dest = resolve($owner, $job['rel']);
+    $real = realpath($abs);
+    if ($dest === null || $real === false) return;
+    foreach (['My Drive', 'Shared with me'] as $sub) {
+        $base = realpath($dest . '/' . $sub);
+        if ($base === false || strpos($real . '/', $base . '/') !== 0 || $real === $base) continue;
+        $line = '/' . gd_glob_escape(substr($real, strlen($base) + 1)) . ($isDir ? '/**' : '');
+        $f = gd_exclude_file($sub);
+        $have = is_file($f) ? file($f, FILE_IGNORE_NEW_LINES) : [];
+        if (!in_array($line, $have, true)) file_put_contents($f, $line . "\n", FILE_APPEND | LOCK_EX);
+    }
+}

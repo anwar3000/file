@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'duplicates.dart';
+import 'gdrive.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -134,7 +135,20 @@ class _ServerScreenState extends State<ServerScreen> {
                     padding: EdgeInsets.all(4),
                     child: Text('⚠ The Pi is being throttled (power supply or heat).', style: TextStyle(color: Colors.orange)),
                   ),
+                _connectionCard(),
                 const _Header('Tools'),
+                if (admin)
+                  Card(
+                    child: ListTile(
+                      leading: Container(width: 40, height: 40,
+                          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF4285F4), Color(0xFF34A853)]), borderRadius: BorderRadius.circular(11)),
+                          child: const Icon(Icons.add_to_drive_rounded, color: Colors.white)),
+                      title: const Text('Google Drive import'),
+                      subtitle: const Text('Copy everything from Google Drive and keep it'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GDriveScreen())),
+                    ),
+                  ),
                 Card(
                   child: ListTile(
                     leading: const FileTypeIcon(name: 'dup', type: 'drive', size: 40),
@@ -150,11 +164,47 @@ class _ServerScreenState extends State<ServerScreen> {
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),
                 ],
-                const BrandFooter('1.3.0'),
+                const BrandFooter('1.4.0'),
               ]),
             ),
     );
   }
+
+  Widget _connectionCard() => ValueListenableBuilder<bool>(
+        valueListenable: Api.I.onLocal,
+        builder: (context, local, _) => Card(
+          child: ListTile(
+            leading: Icon(local ? Icons.home_rounded : Icons.cloud_rounded, color: local ? Brand.green : Brand.blue, size: 30),
+            title: Text(local ? 'Home network: direct, fastest' : 'Internet via Cloudflare'),
+            subtitle: Text(local ? Api.I.localServer : (Api.I.localServer.isEmpty ? 'Tap to set your home address for faster transfers at home' : 'Home address: ${Api.I.localServer} (not reachable now)')),
+            trailing: const Icon(Icons.edit_rounded),
+            onTap: () async {
+              final c = TextEditingController(text: Api.I.localServer.isEmpty ? 'http://192.168.10.250:4045' : Api.I.localServer);
+              final v = await showDialog<String>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Home network address'),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Text('When your phone is on the home Wi-Fi, the app talks to the server directly at this address. That is faster and skips Cloudflare. Away from home it switches back to the internet address automatically.',
+                        style: TextStyle(fontSize: 13)),
+                    const SizedBox(height: 10),
+                    TextField(controller: c, keyboardType: TextInputType.url, decoration: const InputDecoration(border: OutlineInputBorder())),
+                  ]),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Turn off')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+                  ],
+                ),
+              );
+              if (v == null) return;
+              await Api.I.setLocalServer(v);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(v.isEmpty ? 'Home address off' : Api.I.onLocal.value ? 'Connected directly on home network' : 'Saved, not reachable right now')));
+              }
+            },
+          ),
+        ),
+      );
 
   List<Widget> _cards(Map<String, dynamic> s) {
     final cpu = (s['cpu'] as num?)?.toDouble();

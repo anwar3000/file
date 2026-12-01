@@ -92,6 +92,7 @@ $('#loginForm').onsubmit = async (e) => {
 async function start() {
   try {
     const me = await api('me'); ME = me;
+    document.querySelectorAll('.admin-menu').forEach(e => e.classList.toggle('hidden', !me.admin));
     chunk = me.chunk || chunk;
     $('#ver').textContent = me.version;
     $('#disk').textContent = me.user + ' · ' + (me.drives ? me.drives.length + ' drive' + (me.drives.length === 1 ? '' : 's') + ' · ' : '') + fmtSize(me.disk.free) + ' free';
@@ -473,6 +474,7 @@ $('#menu').onclick = async (e) => {
   if (m === 'server') openServer();
   if (m === 'tv') openTV();
   if (m === 'dups') openDups(cwd);
+  if (m === 'gdrive') openGDrive();
 };
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
@@ -679,6 +681,83 @@ $('#dupDel').onclick = async () => {
     toast('Deleted ' + paths.length + ' duplicates'); openDups(dupPath);
   } catch (e) { toast(e.message); }
 };
+
+// ================= Google Drive import =================
+let gdTimer = null;
+async function openGDrive() {
+  $('#gdp').classList.remove('hidden');
+  await renderGD();
+  clearInterval(gdTimer); gdTimer = setInterval(() => { if (!$('#gdp').classList.contains('hidden')) renderGD(true); }, 3000);
+}
+$('#gdBack').onclick = () => { $('#gdp').classList.add('hidden'); clearInterval(gdTimer); load(); };
+async function renderGD(quiet) {
+  let st; try { st = await api('gdrive_status', null, 'GET'); } catch (e) { if (!quiet) toast(e.message); return; }
+  if (quiet) {
+    updateGDProgress(st);
+    if ($('#gdStart')) $('#gdStart').disabled = !st.connected || st.running;
+    if ($('#gdStop')) $('#gdStop').disabled = !st.running;
+    return;
+  }
+  const drives = (await api('me')).drives || [];
+  const job = st.job || {};
+  const def = job.drive || (drives.find(d => d.backup && !d.sd) || drives.find(d => !d.sd) || drives[0] || {}).name;
+  let h = '';
+  if (!st.installed) h += `<div class="card2"><b>⚠ rclone is not installed on the server.</b><br>On the Pi run: <code>cd ~/pi-cloud && git pull && sudo bash pi-setup/install.sh</code></div>`;
+  h += `<div class="card2"><b>1 · Google account</b><br>`;
+  if (st.connected) {
+    h += `<p>✅ Connected. <button class="btn sm danger" id="gdDisc">Disconnect</button></p>`;
+  } else {
+    h += `<p class="muted small">Sign in once. The server downloads your files straight from Google, not through your phone or Cloudflare.</p>
+      <ol class="small"><li><button class="btn primary sm" id="gdConnect">Connect Google account</button> opens Google's sign-in in a new tab.</li>
+      <li>Sign in and allow access. The page then shows <b>"This site can't be reached"</b>. That's expected.</li>
+      <li>Copy the <b>whole address</b> from that tab (it starts with <code>http://127.0.0.1:53682/?state=</code>) and paste it here:</li></ol>
+      <div class="chk"><input id="gdCode" placeholder="http://127.0.0.1:53682/?state=...&code=..." style="flex:1"><button class="btn primary" id="gdFinish">Finish</button></div>`;
+  }
+  h += `</div><div class="card2"><b>2 · Copy everything to the server</b>
+    <p class="muted small">Copies all of <b>My Drive</b> (Google Docs/Sheets/Slides are saved as Word/Excel/PowerPoint). Nothing is ever deleted here, even if you delete it on Google. Running it again only fetches new or changed files.</p>
+    <div class="chk">Drive: <select id="gdDrive">${drives.map(d => `<option ${d.name === def ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
+      Folder: <input id="gdFolder" value="${esc(job.folder || 'Google Drive')}" style="flex:1"></div>
+    <label class="chk"><input type="checkbox" id="gdShared" ${job.shared ? 'checked' : ''}> Also copy "Shared with me"</label>
+    <label class="chk"><input type="checkbox" id="gdNightly" ${job.nightly ? 'checked' : ''}> Repeat every night at 3:30 (new files only)</label>
+    <div id="gdProg"></div>
+    <div class="acts" style="justify-content:flex-start;margin-top:8px">
+      <button class="btn primary" id="gdStart" ${st.connected && !st.running ? '' : 'disabled'}>▶ Start copy</button>
+      <button class="btn danger" id="gdStop" ${st.running ? '' : 'disabled'}>■ Stop</button>
+    </div></div>
+    <p class="muted small">Google Photos is not part of Google Drive. To bring photos from Google Photos, use Google Takeout and upload the zip files, or keep backing up from the phone.</p>`;
+  $('#gdBody').innerHTML = h;
+  updateGDProgress(st);
+  const c = $('#gdConnect'); if (c) c.onclick = async () => {
+    const w = window.open('about:blank', '_blank');
+    try { const j = await api('gdrive_auth_start', null, 'GET'); if (w) w.location = j.url; else location.href = j.url; }
+    catch (e) { if (w) w.close(); toast(e.message); }
+  };
+  const f = $('#gdFinish'); if (f) f.onclick = async () => {
+    try { await api('gdrive_auth_finish', { code: $('#gdCode').value.trim() }); toast('Google Drive connected'); renderGD(); } catch (e) { toast(e.message); }
+  };
+  const d = $('#gdDisc'); if (d) d.onclick = async () => {
+    if (!await confirmBox('Disconnect Google account?', 'Pi Cloud forgets the Google sign-in. <b>Files already copied are kept.</b>', 'Disconnect', true)) return;
+    await api('gdrive_disconnect', {}); renderGD();
+  };
+  $('#gdStart').onclick = async () => {
+    try { await api('gdrive_start', { drive: $('#gdDrive').value, folder: $('#gdFolder').value, shared: $('#gdShared').checked ? '1' : '0', nightly: $('#gdNightly').checked ? '1' : '0' }); toast('Copy started'); renderGD(); } catch (e) { toast(e.message); }
+  };
+  $('#gdStop').onclick = async () => {
+    if (!await confirmBox('Stop the copy?', 'Files copied so far are kept. Start again later to continue where it stopped.', 'Stop', true)) return;
+    await api('gdrive_stop', {}); renderGD();
+  };
+  $('#gdNightly').onchange = () => api('gdrive_nightly', { on: $('#gdNightly').checked ? '1' : '0' });
+}
+function updateGDProgress(st) {
+  const el = $('#gdProg'); if (!el) return;
+  const s = st.stats, job = st.job || {};
+  if (!s && !st.running) { el.innerHTML = job.finished ? `<p class="small">✅ Last copy finished ${new Date(job.finished * 1000).toLocaleString()}</p>` : ''; return; }
+  const pb = s && s.totalBytes ? Math.round(s.bytes / s.totalBytes * 100) : 0;
+  const eta = s && s.eta ? (s.eta > 3600 ? Math.floor(s.eta / 3600) + 'h ' : '') + Math.floor(s.eta % 3600 / 60) + 'm' : '–';
+  el.innerHTML = `<div class="drow" style="margin-top:10px"><div class="t"><b>${st.running ? '⏳ Copying…' : (job.finished ? '✅ Finished' : '⏸ Stopped')}</b><span class="muted small">${s ? fmtSize(s.speed || 0) + '/s · ETA ' + eta : ''}</span></div>
+    <div class="meta">${s ? fmtSize(s.bytes) + ' of ' + fmtSize(s.totalBytes) + ' · ' + s.transfers + ' of ' + s.totalTransfers + ' files' + (s.errors ? ' · ⚠ ' + s.errors + ' errors' : '') : 'Starting…'}</div>${bar(pb)}
+    ${st.errors && st.errors.length ? '<div class="small" style="color:var(--danger);margin-top:6px">' + st.errors.map(esc).join('<br>') + '</div>' : ''}</div>`;
+}
 
 if (token) start(); else showLogin();
 })();

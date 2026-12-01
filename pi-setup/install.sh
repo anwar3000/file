@@ -14,6 +14,15 @@ PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true
 a2enmod headers >/dev/null || true
 
+# rclone: Google Drive import (downloads straight to this server, not through Cloudflare)
+if ! command -v rclone >/dev/null 2>&1; then
+  apt-get install -y curl unzip >/dev/null 2>&1 || true
+  curl -fsSL https://rclone.org/install.sh | bash || echo "WARNING: rclone install failed (Google Drive import unavailable)"
+fi
+# Nightly Google Drive import (only runs if switched on in the app)
+echo '30 3 * * * www-data php /var/www/html/picloud/gdrive_cron.php >/dev/null 2>&1' > /etc/cron.d/picloud
+chmod 644 /etc/cron.d/picloud
+
 mkdir -p "$WEB" "$DATA/files" "$DATA/system"
 cp -r "$HERE/../server/"* "$WEB/"
 # Keep existing local settings on re-install

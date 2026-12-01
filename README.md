@@ -1,4 +1,4 @@
-# Pi Cloud v1.3.0 — a product of Oxygen IoT — file manager, cloud storage and photo backup on your Raspberry Pi
+# Pi Cloud v1.4.0 — a product of Oxygen IoT — file manager, cloud storage and photo backup on your Raspberry Pi
 
 Repo: https://github.com/anwar3000/file
 
@@ -73,6 +73,16 @@ The TV login can only see the TV list, never your other files. Changing the TV P
 
 ## Live server load
 During uploads, downloads, copies, moves and deletes, a strip shows the transfer speed and the server's **CPU, RAM and temperature**.
+
+## Google Drive import (app → Server → Google Drive import, admins)
+1. **Connect Google account** → sign in → the browser then shows "can't be reached" → copy that address (`http://127.0.0.1:53682/?state=…`) and paste it into Pi Cloud → **Finish**.
+2. Choose the drive + folder → **Start copy**. Optional: "Shared with me", and **Repeat every night** (3:30 AM, new files only).
+- Files go **Google → server directly** (rclone on the server), not through the phone or Cloudflare.
+- **Deleting on Google never deletes here.** **Deleting, renaming or moving in Pi Cloud only changes Pi Cloud.** Google is never modified, and the nightly copy won't bring removed files back.
+- Google Docs/Sheets/Slides are saved as .docx/.xlsx/.pptx. Google Photos is not part of Drive.
+
+## Home network mode (faster, no Cloudflare)
+App → Server → **Home network address** = `http://192.168.10.250:4045`. On the home Wi-Fi the app talks to the server directly (🏠 icon). Away from home it switches to `cloud.thepetals.cc` automatically (☁ icon). On a computer at home, just open `http://192.168.10.250:4045`.
 
 ## 2. Cloudflare
 In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:
