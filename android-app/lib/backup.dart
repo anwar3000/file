@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
+import 'uploads.dart';
 
 /// Backs up the phone's photos & videos to the Pi:
 ///   Camera Backup/<phone name>/YYYY-MM/<original file name>
@@ -36,6 +38,8 @@ class BackupService extends ChangeNotifier {
   String currentName = '';
   DateTime? lastRun;
   bool _stop = false;
+  bool _transfer = false;
+  int _last = 0;
   Set<String> _done = {};
 
   Future<void> load() async {
@@ -86,6 +90,32 @@ class BackupService extends ChangeNotifier {
 
   String _key(AssetEntity a) => '${a.id}|${a.createDateSecond}';
 
+  /// Already backed up (by this app's backup or a manual upload)?
+  bool isDone(AssetEntity a) => _done.contains(_key(a)) || _done.contains(a.id);
+  void markDone(String assetId) {
+    _done.add(assetId);
+    _saveDoneSoon();
+  }
+
+  Timer? _saveT;
+  void _saveDoneSoon() {
+    _saveT?.cancel();
+    _saveT = Timer(const Duration(seconds: 2), _saveDone);
+  }
+
+  /// Drive used for backups (the user's choice, else the server's backup drive)
+  Future<String?> targetDrive() async {
+    try { await Api.I.me(); } catch (_) {}
+    final ds = Api.I.drives.where((d) => d.ok).toList();
+    if (ds.isEmpty) return null;
+    return ds.firstWhere((d) => d.name == drive, orElse: () => ds.firstWhere((d) => d.backup, orElse: () => ds.first)).name;
+  }
+
+  String folderFor(String driveName, AssetEntity a) {
+    final d = a.createDateTime;
+    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
+  }
+
   Future<void> run({bool fromAuto = false}) async {
     if (running) return;
     running = true;
@@ -118,6 +148,8 @@ class BackupService extends ChangeNotifier {
       final target = ds.firstWhere((d) => d.name == drive,
           orElse: () => ds.firstWhere((d) => d.backup, orElse: () => ds.first));
       await WakelockPlus.enable();
+      Transfer.I.begin('Backing up photos & videos');
+      _transfer = true;
 
       final albums = await PhotoManager.getAssetPathList(
         type: videos ? RequestType.common : RequestType.image,
@@ -136,7 +168,7 @@ class BackupService extends ChangeNotifier {
         final list = await all.getAssetListPaged(page: page, size: 500);
         for (final a in list) {
           if (a.type != AssetType.image && a.type != AssetType.video) continue;
-          if (!_done.contains(_key(a))) todo.add(a);
+          if (!isDone(a)) todo.add(a);
         }
       }
       pending = todo.length;
@@ -185,6 +217,24 @@ class BackupService extends ChangeNotifier {
             }
           } catch (_) {}
         }
+        // Same content anywhere on the server (even renamed / in another folder)? Skip it.
+        try {
+          final fps = <String, _Item>{};
+          for (final x in infos.where((x) => !x.skip)) {
+            fps[await fingerprint(x.file)] = x;
+          }
+          if (fps.isNotEmpty) {
+            final found = ((await Api.I.post('exists_fp', {'fps': fps.keys.toList()}))['found'] as Map);
+            for (final e in fps.entries) {
+              if (found.containsKey(e.key)) {
+                _done.add(_key(e.value.asset));
+                e.value.skip = true;
+                doneCount++;
+                pending--;
+              }
+            }
+          }
+        } catch (_) {}
         await _saveDone();
         notifyListeners();
 
@@ -193,6 +243,7 @@ class BackupService extends ChangeNotifier {
           if (it.skip) continue;
           currentName = it.name;
           fileProgress = 0;
+          _last = 0;
           _set('Backing up ${doneCount + 1} of ${doneCount + pending}');
           try {
             await Api.I.upload(
@@ -204,6 +255,9 @@ class BackupService extends ChangeNotifier {
               mtime: it.asset.createDateSecond,
               cancelled: () => _stop,
               onProgress: (s, t) {
+                Transfer.I.addBytes(s - _last > 0 ? s - _last : 0);
+                _last = s;
+                Transfer.I.label = 'Backing up ${it.name}';
                 fileProgress = t == 0 ? 1 : s / t;
                 notifyListeners();
               },
@@ -242,6 +296,7 @@ class BackupService extends ChangeNotifier {
       _set('Backup error: $e');
     } finally {
       running = false;
+      if (_transfer) { _transfer = false; Transfer.I.end(); }
       currentName = '';
       fileProgress = 0;
       await WakelockPlus.disable();

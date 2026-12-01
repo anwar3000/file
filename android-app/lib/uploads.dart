@@ -1,0 +1,536 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import 'api.dart';
+import 'theme.dart';
+
+/// Quick content fingerprint, identical to the server's:
+/// "<size>-<sha1(first 64 KB + last 64 KB)>"
+Future<String> fingerprint(File f) async {
+  final size = await f.length();
+  final raf = await f.open();
+  try {
+    final headLen = min(65536, size);
+    final head = await raf.read(headLen);
+    final tailLen = min(65536, size - headLen);
+    Uint8List tail = Uint8List(0);
+    if (tailLen > 0) {
+      await raf.setPosition(size - tailLen);
+      tail = await raf.read(tailLen);
+    }
+    final b = BytesBuilder(copy: false)..add(head)..add(tail);
+    return '$size-${sha1.convert(b.takeBytes())}';
+  } finally {
+    await raf.close();
+  }
+}
+
+// ============================================================
+// Transfer activity + live Pi load (CPU / RAM / temperature)
+// ============================================================
+class Transfer extends ChangeNotifier {
+  static final Transfer I = Transfer._();
+  Transfer._();
+
+  int _active = 0;
+  String label = '';
+  double speed = 0; // bytes / second
+  int? cpu, mem, temp;
+  double? load;
+  final List<(DateTime, int)> _samples = [];
+  Timer? _poll;
+
+  bool get active => _active > 0;
+
+  void begin(String what) {
+    _active++;
+    label = what;
+    _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _fetchLoad());
+    _fetchLoad();
+    notifyListeners();
+  }
+
+  void end() {
+    _active = max(0, _active - 1);
+    if (_active == 0) {
+      _poll?.cancel();
+      _poll = null;
+      speed = 0;
+      _samples.clear();
+    }
+    notifyListeners();
+  }
+
+  void addBytes(int n) {
+    final now = DateTime.now();
+    _samples.add((now, n));
+    _samples.removeWhere((s) => now.difference(s.$1).inMilliseconds > 3000);
+    final total = _samples.fold<int>(0, (a, s) => a + s.$2);
+    final span = max(500, now.difference(_samples.first.$1).inMilliseconds);
+    speed = total * 1000 / span;
+    notifyListeners();
+  }
+
+  Future<void> _fetchLoad() async {
+    try {
+      final j = await Api.I.get('load');
+      cpu = (j['cpu'] as num?)?.toInt();
+      mem = (j['mem'] as num?)?.toInt();
+      temp = (j['temp'] as num?)?.toInt();
+      load = (j['load'] as num?)?.toDouble();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Wraps a server-side job (copy / move / delete) so the load strip shows while it runs.
+  static Future<T> track<T>(String what, Future<T> Function() job) async {
+    I.begin(what);
+    try {
+      return await job();
+    } finally {
+      I.end();
+    }
+  }
+}
+
+/// Strip shown while anything transfers: speed + Pi CPU / memory / temperature.
+class LoadStrip extends StatelessWidget {
+  const LoadStrip({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Transfer.I,
+      builder: (context, _) {
+        final t = Transfer.I;
+        if (!t.active) return const SizedBox.shrink();
+        Widget chip(IconData ic, String label, int? v, {String unit = '%', double maxV = 100}) {
+          final p = v == null ? 0.0 : v / maxV * 100;
+          return Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  Icon(ic, size: 13, color: Colors.white70),
+                  const SizedBox(width: 3),
+                  Flexible(child: Text('$label ${v == null ? '–' : '$v$unit'}',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)),
+                ]),
+                const SizedBox(height: 3),
+                Meter(p, height: 4),
+              ]),
+            ),
+          );
+        }
+
+        return Container(
+          margin: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          decoration: BoxDecoration(gradient: Brand.headerGradient, borderRadius: BorderRadius.circular(14)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Brand.gold)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(t.label, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (t.speed > 0) Text('${fmtSize(t.speed.round())}/s', style: const TextStyle(color: Brand.gold2, fontSize: 12, fontWeight: FontWeight.bold)),
+            ]),
+            const SizedBox(height: 6),
+            Row(children: [
+              chip(Icons.memory, 'CPU', t.cpu),
+              chip(Icons.storage, 'RAM', t.mem),
+              chip(Icons.thermostat, 'Temp', t.temp, unit: '°C', maxV: 85),
+            ]),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+// ============================================================
+// Upload centre: queue, duplicate check, progress
+// ============================================================
+class UpItem {
+  final File file;
+  final String name;
+  final String folder;
+  final int? mtime;
+  final String? assetId;
+  int size = 0;
+  double progress = 0;
+  String status = 'Waiting';
+  bool done = false, skipped = false, failed = false;
+  UpItem(this.file, this.name, this.folder, {this.mtime, this.assetId});
+}
+
+class UploadCenter extends ChangeNotifier {
+  static final UploadCenter I = UploadCenter._();
+  UploadCenter._();
+
+  final List<UpItem> items = [];
+  bool running = false;
+  int get pending => items.where((i) => !i.done && !i.failed).length;
+  int get uploaded => items.where((i) => i.done && !i.skipped).length;
+  int get skipped => items.where((i) => i.skipped).length;
+  int get failed => items.where((i) => i.failed).length;
+  void Function(String folder)? onFolderChanged;
+  void Function(String assetId)? onAssetDone;
+
+  void clearFinished() {
+    items.removeWhere((i) => i.done || i.failed);
+    notifyListeners();
+  }
+
+  void addFiles(List<UpItem> list) {
+    items.addAll(list);
+    notifyListeners();
+    _run();
+  }
+
+  Future<void> _run() async {
+    if (running) return;
+    running = true;
+    Transfer.I.begin('Uploading…');
+    try {
+      while (true) {
+        final batch = items.where((i) => !i.done && !i.failed && i.status == 'Waiting').take(40).toList();
+        if (batch.isEmpty) break;
+        // 1) fingerprint + ask the server which files it already has (anywhere) → skip those
+        final fps = <String, UpItem>{};
+        for (final it in batch) {
+          it.status = 'Checking';
+          try {
+            it.size = await it.file.length();
+            fps[await fingerprint(it.file)] = it;
+          } catch (_) {}
+        }
+        notifyListeners();
+        Map<String, dynamic> found = {};
+        try {
+          found = ((await Api.I.post('exists_fp', {'fps': fps.keys.toList()}))['found'] as Map).cast<String, dynamic>();
+        } catch (_) {}
+        for (final e in fps.entries) {
+          if (found.containsKey(e.key)) {
+            if (e.value.assetId != null) onAssetDone?.call(e.value.assetId!);
+            e.value
+              ..done = true
+              ..skipped = true
+              ..progress = 1
+              ..status = 'Already on cloud · ${found[e.key]}';
+          }
+        }
+        notifyListeners();
+        // 2) upload the rest
+        for (final it in batch) {
+          if (it.done || it.failed) continue;
+          it.status = 'Uploading';
+          Transfer.I.label = 'Uploading ${it.name}';
+          int last = 0;
+          try {
+            await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime,
+                id: Api.hashId('${it.folder}|${it.name}|${it.size}'), onProgress: (s, t) {
+              Transfer.I.addBytes(max(0, s - last));
+              last = s;
+              it.progress = t == 0 ? 1 : s / t;
+              notifyListeners();
+            });
+            it
+              ..done = true
+              ..progress = 1
+              ..status = 'Uploaded';
+            onFolderChanged?.call(it.folder);
+            if (it.assetId != null) onAssetDone?.call(it.assetId!);
+          } catch (e) {
+            it
+              ..failed = true
+              ..status = '$e';
+          }
+          notifyListeners();
+        }
+      }
+    } finally {
+      running = false;
+      Transfer.I.end();
+      notifyListeners();
+    }
+  }
+
+  void retryFailed() {
+    for (final i in items.where((i) => i.failed)) {
+      i
+        ..failed = false
+        ..status = 'Waiting'
+        ..progress = 0;
+    }
+    notifyListeners();
+    _run();
+  }
+}
+
+/// Compact upload progress bar shown at the bottom of the app.
+class UploadBar extends StatelessWidget {
+  const UploadBar({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: UploadCenter.I,
+      builder: (context, _) {
+        final u = UploadCenter.I;
+        if (u.items.isEmpty) return const SizedBox.shrink();
+        final total = u.items.length;
+        final finished = total - u.pending;
+        final cs = Theme.of(context).colorScheme;
+        return Material(
+          color: cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => const UploadSheet()),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              child: Row(children: [
+                Icon(u.running ? Icons.cloud_upload_rounded : Icons.cloud_done_rounded, color: u.running ? cs.primary : Brand.green),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(u.running ? 'Uploading $finished of $total' : 'Uploads finished',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    Text('${u.uploaded} uploaded · ${u.skipped} skipped (already there)${u.failed > 0 ? ' · ${u.failed} failed' : ''}',
+                        style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)),
+                    const SizedBox(height: 4),
+                    Meter(total == 0 ? 0 : finished / total * 100, height: 4, color: cs.primary),
+                  ]),
+                ),
+                if (!u.running) IconButton(icon: const Icon(Icons.close), onPressed: u.clearFinished),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class UploadSheet extends StatelessWidget {
+  const UploadSheet({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: UploadCenter.I,
+      builder: (context, _) {
+        final u = UploadCenter.I;
+        return SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.7,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+              child: Row(children: [
+                const Expanded(child: Text('Uploads', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                if (u.failed > 0) TextButton(onPressed: u.retryFailed, child: const Text('Retry failed')),
+                if (!u.running) TextButton(onPressed: () { u.clearFinished(); Navigator.pop(context); }, child: const Text('Clear')),
+              ]),
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: u.items.length,
+                itemBuilder: (_, i) {
+                  final it = u.items[u.items.length - 1 - i];
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(
+                      it.skipped ? Icons.copy_all_rounded : it.done ? Icons.check_circle : it.failed ? Icons.error : Icons.upload,
+                      color: it.skipped ? Brand.orange : it.done ? Brand.green : it.failed ? Colors.red : null,
+                    ),
+                    title: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(it.status, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      if (!it.done && !it.failed && it.progress > 0) Meter(it.progress * 100, height: 3, color: Brand.blue),
+                    ]),
+                  );
+                },
+              ),
+            ),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+// ============================================================
+// Gallery picker (no copying: uploads the original files)
+// ============================================================
+class MediaPicker extends StatefulWidget {
+  final String title;
+  final bool Function(AssetEntity a)? isOnCloud;
+  const MediaPicker({super.key, this.title = 'Choose photos & videos', this.isOnCloud});
+  @override
+  State<MediaPicker> createState() => _MediaPickerState();
+}
+
+class _MediaPickerState extends State<MediaPicker> {
+  List<AssetPathEntity> albums = [];
+  AssetPathEntity? album;
+  final List<AssetEntity> assets = [];
+  final Set<String> sel = {};
+  bool loading = true, more = true;
+  int page = 0;
+  String? error;
+  final _thumbs = <String, Future<Uint8List?>>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final p = await PhotoManager.requestPermissionExtend();
+    if (!p.hasAccess) {
+      setState(() { error = 'Allow access to photos & videos'; loading = false; });
+      return;
+    }
+    albums = await PhotoManager.getAssetPathList(type: RequestType.common);
+    if (albums.isEmpty) {
+      setState(() { loading = false; more = false; });
+      return;
+    }
+    album = albums.first;
+    await _more();
+  }
+
+  Future<void> _more() async {
+    if (album == null) return;
+    final list = await album!.getAssetListPaged(page: page, size: 120);
+    page++;
+    setState(() {
+      assets.addAll(list);
+      more = list.length == 120;
+      loading = false;
+    });
+  }
+
+  Future<void> _switch(AssetPathEntity a) async {
+    setState(() { album = a; assets.clear(); page = 0; loading = true; });
+    await _more();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(sel.isEmpty ? widget.title : '${sel.length} selected'),
+        actions: [
+          if (assets.isNotEmpty)
+            TextButton(
+              onPressed: () => setState(() {
+                final notOnCloud = assets.where((a) => !(widget.isOnCloud?.call(a) ?? false)).map((a) => a.id);
+                if (sel.length >= notOnCloud.length) {
+                  sel.clear();
+                } else {
+                  sel.addAll(notOnCloud);
+                }
+              }),
+              child: const Text('Select new'),
+            ),
+        ],
+        bottom: albums.length > 1
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: SizedBox(
+                  height: 48,
+                  child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
+                    for (final a in albums)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                        child: ChoiceChip(label: Text(a.name), selected: a.id == album?.id, onSelected: (_) => _switch(a)),
+                      ),
+                  ]),
+                ),
+              )
+            : null,
+      ),
+      floatingActionButton: sel.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => Navigator.pop(context, assets.where((a) => sel.contains(a.id)).toList()),
+              icon: const Icon(Icons.cloud_upload_rounded),
+              label: Text('Upload ${sel.length}'),
+            ),
+      body: error != null
+          ? Center(child: Text(error!))
+          : loading && assets.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (more && !loading && n.metrics.pixels > n.metrics.maxScrollExtent - 600) {
+                      loading = true;
+                      _more();
+                    }
+                    return false;
+                  },
+                  child: GridView.builder(
+                    padding: const EdgeInsets.all(3),
+                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 120, mainAxisSpacing: 3, crossAxisSpacing: 3),
+                    itemCount: assets.length,
+                    itemBuilder: (_, i) {
+                      final a = assets[i];
+                      final on = widget.isOnCloud?.call(a) ?? false;
+                      final s = sel.contains(a.id);
+                      return GestureDetector(
+                        onTap: () => setState(() => s ? sel.remove(a.id) : sel.add(a.id)),
+                        child: Stack(fit: StackFit.expand, children: [
+                          FutureBuilder<Uint8List?>(
+                            future: _thumbs[a.id] ??= a.thumbnailDataWithSize(const ThumbnailSize(240, 240)),
+                            builder: (_, snap) => snap.data == null
+                                ? Container(color: cs.surfaceContainerHighest)
+                                : Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true),
+                          ),
+                          if (a.type == AssetType.video)
+                            Positioned(
+                              left: 4,
+                              bottom: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                                child: Text(_dur(a.videoDuration), style: const TextStyle(color: Colors.white, fontSize: 11)),
+                              ),
+                            ),
+                          if (on)
+                            const Positioned(right: 4, bottom: 4, child: Icon(Icons.cloud_done_rounded, color: Colors.white, size: 18, shadows: [Shadow(blurRadius: 4)])),
+                          if (s) Container(color: Brand.blue.withOpacity(0.35)),
+                          Positioned(
+                            right: 4,
+                            top: 4,
+                            child: Icon(s ? Icons.check_circle : Icons.radio_button_unchecked,
+                                color: s ? Brand.gold : Colors.white, shadows: const [Shadow(blurRadius: 4)]),
+                          ),
+                        ]),
+                      );
+                    },
+                  ),
+                ),
+    );
+  }
+
+  String _dur(Duration d) => '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+}
+
+/// Turns picked gallery items into upload jobs (uses the original files, no copies).
+Future<List<UpItem>> itemsFromAssets(List<AssetEntity> list, String Function(AssetEntity a) folderFor) async {
+  final out = <UpItem>[];
+  for (final a in list) {
+    final f = await a.originFile;
+    if (f == null) continue;
+    final t = (await a.titleAsync).trim();
+    final name = t.isEmpty ? '${a.id}.${a.type == AssetType.video ? 'mp4' : 'jpg'}' : t;
+    out.add(UpItem(f, name, folderFor(a), mtime: a.createDateSecond, assetId: a.id));
+  }
+  return out;
+}

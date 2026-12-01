@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'duplicates.dart';
+import 'theme.dart';
+import 'uploads.dart';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -22,7 +25,8 @@ class _ServerScreenState extends State<ServerScreen> {
   void initState() {
     super.initState();
     _load(full: true);
-    timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+    // refresh every 5 s, only while this screen is visible
+    timer = Timer.periodic(const Duration(seconds: 5), (_) { if (mounted && TickerMode.of(context)) _load(); });
   }
 
   @override
@@ -63,27 +67,33 @@ class _ServerScreenState extends State<ServerScreen> {
       true;
 
   // ---------- UI helpers ----------
-  Widget _meter(double p) {
-    final c = p >= 90 ? Colors.red : (p >= 75 ? Colors.orange : Theme.of(context).colorScheme.primary);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 8, color: c, backgroundColor: const Color(0xFFE2E8F0)),
-    );
-  }
+  Widget _meter(double p) => Meter(p);
 
-  Widget _card(String label, String value, double? p, String sub) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: const TextStyle(color: Colors.grey, fontSize: 12)),
-            const SizedBox(height: 2),
-            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            if (p != null) _meter(p),
-            const SizedBox(height: 4),
-            Text(sub, style: const TextStyle(color: Colors.grey, fontSize: 11), maxLines: 2, overflow: TextOverflow.ellipsis),
-          ]),
+  Widget _card(String label, String value, double? p, String sub, IconData ic, List<Color> g) => Container(
+        margin: const EdgeInsets.all(4),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [BoxShadow(color: g.last.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4))],
         ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(ic, color: Colors.white, size: 18),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
+          ]),
+          const Spacer(),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          if (p != null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 5, color: Colors.white, backgroundColor: Colors.white24),
+            ),
+          const SizedBox(height: 4),
+          Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ]),
       );
 
   String _uptime(int s) {
@@ -111,7 +121,7 @@ class _ServerScreenState extends State<ServerScreen> {
                   crossAxisCount: MediaQuery.of(context).size.width > 600 ? 4 : 2,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  childAspectRatio: 1.55,
+                  childAspectRatio: 1.45,
                   children: _cards(s),
                 ),
                 Padding(
@@ -124,12 +134,23 @@ class _ServerScreenState extends State<ServerScreen> {
                     padding: EdgeInsets.all(4),
                     child: Text('⚠ The Pi is being throttled (power supply or heat).', style: TextStyle(color: Colors.orange)),
                   ),
+                const _Header('Tools'),
+                Card(
+                  child: ListTile(
+                    leading: const FileTypeIcon(name: 'dup', type: 'drive', size: 40),
+                    title: const Text('Find duplicate files'),
+                    subtitle: const Text('Free space by deleting extra copies'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DuplicatesScreen())).then((_) => _load()),
+                  ),
+                ),
                 const _Header('Drives'),
                 for (final d in (s['drives'] as List)) _driveTile(d as Map<String, dynamic>, admin),
                 if (admin) ...[
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),
                 ],
+                const BrandFooter('1.3.0'),
               ]),
             ),
     );
@@ -143,11 +164,14 @@ class _ServerScreenState extends State<ServerScreen> {
     final mem = s['mem'] as Map<String, dynamic>;
     final memP = _pct(mem['used'], mem['total']);
     return [
-      _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores'),
-      _card('Load', load[0].toStringAsFixed(2), (load[0] / cores * 100).clamp(0.0, 100.0).toDouble(), load.map((e) => e.toStringAsFixed(2)).join(' / ')),
+      _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores', Icons.memory_rounded, const [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+      _card('Load', load[0].toStringAsFixed(2), (load[0] / cores * 100).clamp(0.0, 100.0).toDouble(), load.map((e) => e.toStringAsFixed(2)).join(' / '),
+          Icons.speed_rounded, const [Color(0xFF06B6D4), Color(0xFF3B82F6)]),
       _card('Temperature', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : temp / 85 * 100,
-          temp == null ? 'no sensor' : (temp >= 80 ? '🔥 Too hot' : temp >= 70 ? 'Warm' : 'OK')),
-      _card('Memory', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}'),
+          temp == null ? 'no sensor' : (temp >= 80 ? '🔥 Too hot' : temp >= 70 ? 'Warm' : 'OK'), Icons.thermostat_rounded,
+          temp != null && temp >= 70 ? const [Color(0xFFF59E0B), Color(0xFFEF4444)] : const [Color(0xFF10B981), Color(0xFF059669)]),
+      _card('Memory', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}', Icons.developer_board_rounded,
+          const [Color(0xFFEC4899), Color(0xFF8B5CF6)]),
     ];
   }
 

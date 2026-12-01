@@ -578,3 +578,75 @@ function tv_items($u) {
     }
     return $out;
 }
+
+// ---------- duplicate detection: quick content fingerprint ----------
+// fp = "<size>-<sha1(first 64 KB + last 64 KB)>"  (the Android app computes the same)
+function read_n($h, $n) {
+    $s = '';
+    while ($n > 0 && !feof($h)) { $b = fread($h, min($n, 65536)); if ($b === false || $b === '') break; $s .= $b; $n -= strlen($b); }
+    return $s;
+}
+function file_fp($f) {
+    $size = @filesize($f);
+    if ($size === false) return null;
+    $h = @fopen($f, 'rb');
+    if (!$h) return null;
+    $headLen = min(65536, $size);
+    $head = read_n($h, $headLen);
+    $tailLen = min(65536, $size - $headLen);
+    $tail = '';
+    if ($tailLen > 0) { fseek($h, $size - $tailLen); $tail = read_n($h, $tailLen); }
+    fclose($h);
+    return $size . '-' . sha1($head . $tail);
+}
+function fp_file($fp) {
+    if (!preg_match('/^\d+-[0-9a-f]{40}$/', $fp)) return null;
+    $h = substr($fp, strpos($fp, '-') + 1, 2);
+    return SYS_DIR . '/fp/' . $h . '/' . $fp;
+}
+function fp_put($abs, $fp = null) {
+    if (!is_file($abs)) return;
+    if ($fp === null) $fp = file_fp($abs);
+    $p = $fp ? fp_file($fp) : null;
+    if (!$p) return;
+    if (!is_dir(dirname($p))) @mkdir(dirname($p), 0770, true);
+    $list = is_file($p) ? (json_decode(file_get_contents($p), true) ?: []) : [];
+    if (!in_array($abs, $list, true)) { $list[] = $abs; @file_put_contents($p, json_encode($list)); }
+}
+// All live copies of a fingerprint (stale entries are dropped)
+function fp_get($fp) {
+    $p = fp_file($fp);
+    if (!$p || !is_file($p)) return [];
+    $size = (int)substr($fp, 0, strpos($fp, '-'));
+    $list = json_decode(file_get_contents($p), true) ?: [];
+    $live = array_values(array_filter($list, function ($a) use ($size) { return is_file($a) && filesize($a) === $size; }));
+    if (count($live) !== count($list)) { if ($live) @file_put_contents($p, json_encode($live)); else @unlink($p); }
+    return $live;
+}
+function abs_to_rel($u, $abs) {
+    foreach (user_drives($u) as $dn => $d) {
+        $root = rtrim(drive_root($u, $d), '/');
+        if (strpos($abs, $root . '/') === 0) return $dn . '/' . substr($abs, strlen($root) + 1);
+    }
+    return null;
+}
+function index_tree($p) {
+    if (is_file($p)) { fp_put($p); return; }
+    if (!is_dir($p)) return;
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($p, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+    foreach ($it as $f) if ($f->isFile()) fp_put($f->getPathname());
+}
+
+// ---------- light server load (shown during transfers) ----------
+function quick_load() {
+    $a = cpu_sample(); usleep(150000); $b = cpu_sample();
+    $cpu = ($a && $b && $b[1] > $a[1]) ? round(100 * (1 - ($b[0] - $a[0]) / ($b[1] - $a[1]))) : null;
+    $mem = [];
+    foreach (explode("\n", read_file_trim('/proc/meminfo')) as $line) if (preg_match('/^(\w+):\s+(\d+)/', $line, $m)) $mem[$m[1]] = (int)$m[2] * 1024;
+    $t = isset($mem['MemTotal']) ? $mem['MemTotal'] : 0; $av = isset($mem['MemAvailable']) ? $mem['MemAvailable'] : 0;
+    $temp = null;
+    foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $f) { $v = (int)read_file_trim($f); if ($v > 0) { $temp = round($v / 1000); break; } }
+    $l = function_exists('sys_getloadavg') ? sys_getloadavg() : [0];
+    return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2)];
+}

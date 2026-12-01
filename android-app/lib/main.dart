@@ -5,19 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'backup.dart';
+import 'duplicates.dart';
+import 'photos.dart';
 import 'server.dart';
+import 'theme.dart';
 import 'tv.dart';
+import 'uploads.dart';
 
-const appVersion = '1.2.0';
+const appVersion = '1.3.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final loggedIn = await Api.I.restore();
   await BackupService.I.load();
+  UploadCenter.I.onAssetDone = BackupService.I.markDone;
   runApp(PiCloudApp(loggedIn: loggedIn));
 }
 
@@ -29,8 +35,9 @@ class PiCloudApp extends StatelessWidget {
     return MaterialApp(
       title: 'Pi Cloud',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: const Color(0xFF2563EB), useMaterial3: true),
-      home: loggedIn ? const BrowserScreen() : const LoginScreen(),
+      theme: Brand.theme(Brightness.light),
+      darkTheme: Brand.theme(Brightness.dark),
+      home: loggedIn ? const HomeShell() : const LoginScreen(),
     );
   }
 }
@@ -38,7 +45,7 @@ class PiCloudApp extends StatelessWidget {
 void toast(BuildContext c, String m) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 2)));
 
-// ---------------- Login ----------------
+// ======================= Login =======================
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
   @override
@@ -57,7 +64,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await Api.I.login(srv.text, usr.text.trim(), pwd.text);
       if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BrowserScreen()));
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeShell()));
     } catch (e) {
       setState(() => err = e.toString());
     } finally {
@@ -65,36 +72,55 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  InputDecoration _dec(String label, IconData ic) => InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(ic, color: Colors.white70),
+        labelStyle: const TextStyle(color: Colors.white70),
+        filled: true,
+        fillColor: Colors.white.withOpacity(0.08),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Colors.white24)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Brand.gold, width: 2)),
+      );
+
   @override
   Widget build(BuildContext context) {
+    const white = TextStyle(color: Colors.white);
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Icon(Icons.cloud, size: 72, color: Color(0xFF2563EB)),
-              const SizedBox(height: 8),
-              const Text('Pi Cloud', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-              const Text('Your files on your Raspberry Pi', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
-              const SizedBox(height: 28),
-              TextField(controller: srv, keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://cloud.llct.ae', border: OutlineInputBorder())),
-              const SizedBox(height: 12),
-              TextField(controller: usr, decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder())),
-              const SizedBox(height: 12),
-              TextField(controller: pwd, obscureText: true, onSubmitted: (_) => _login(),
-                  decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: busy ? null : _login,
-                  child: Padding(padding: const EdgeInsets.all(12), child: busy
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('Sign in'))),
-              if (err.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12),
-                  child: Text(err, textAlign: TextAlign.center, style: const TextStyle(color: Colors.red))),
-              const SizedBox(height: 24),
-              const Text('v$appVersion', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 12)),
-            ]),
+      body: Container(
+        decoration: const BoxDecoration(gradient: Brand.headerGradient),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Center(child: O2Logo(size: 96)),
+                  const SizedBox(height: 14),
+                  const Text('Pi Cloud', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
+                  const Text('by Oxygen IoT', textAlign: TextAlign.center, style: TextStyle(color: Brand.gold, fontSize: 15, letterSpacing: 2)),
+                  const SizedBox(height: 32),
+                  TextField(controller: srv, style: white, keyboardType: TextInputType.url, decoration: _dec('Server address', Icons.dns_rounded)),
+                  const SizedBox(height: 12),
+                  TextField(controller: usr, style: white, decoration: _dec('Username', Icons.person_rounded)),
+                  const SizedBox(height: 12),
+                  TextField(controller: pwd, style: white, obscureText: true, onSubmitted: (_) => _login(), decoration: _dec('Password', Icons.lock_rounded)),
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, minimumSize: const Size.fromHeight(54),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                    onPressed: busy ? null : _login,
+                    child: busy
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Brand.navy))
+                        : const Text('Sign in', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                  if (err.isNotEmpty)
+                    Padding(padding: const EdgeInsets.only(top: 14), child: Text(err, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFCA5A5)))),
+                  const SizedBox(height: 30),
+                  const Text('A product of Oxygen IoT · Leaders Line (LLCT) · v$appVersion', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12)),
+                ]),
+              ),
+            ),
           ),
         ),
       ),
@@ -102,73 +128,170 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// ---------------- Browser ----------------
-class BrowserScreen extends StatefulWidget {
-  const BrowserScreen({super.key});
+// ======================= Shell (adapts to Fold cover / inner screen) =======================
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
   @override
-  State<BrowserScreen> createState() => _BrowserScreenState();
+  State<HomeShell> createState() => _HomeShellState();
 }
 
-class _BrowserScreenState extends State<BrowserScreen> {
+class _HomeShellState extends State<HomeShell> {
+  int tab = 0;
+  final filesKey = GlobalKey<FilesPageState>();
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+    if (BackupService.I.auto) Future.delayed(const Duration(seconds: 3), () => BackupService.I.run(fromAuto: true));
+  }
+
+  Future<void> _check() async {
+    try {
+      await Api.I.me();
+      if (mounted) setState(() {});
+    } on ApiError catch (e) {
+      if (e.status == 401 && mounted) signOut(context);
+    } catch (_) {}
+  }
+
+  static const _dest = [
+    (Icons.folder_outlined, Icons.folder_rounded, 'Files'),
+    (Icons.photo_library_outlined, Icons.photo_library_rounded, 'Photos'),
+    (Icons.dns_outlined, Icons.dns_rounded, 'Server'),
+    (Icons.tv_outlined, Icons.tv_rounded, 'TV'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = Screen.wide(context);
+    final pages = [FilesPage(key: filesKey), const PhotosPage(), const ServerScreen(), const TvScreen()];
+    final body = Column(children: [
+      Expanded(child: IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])])),
+      const LoadStrip(),
+      const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 6), child: UploadBar()),
+    ]);
+    if (!wide) {
+      return Scaffold(
+        body: body,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) => setState(() => tab = i),
+          height: 66,
+          destinations: [for (final d in _dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3)],
+        ),
+      );
+    }
+    // Inner (big) screen: side rail
+    final ext = Screen.extraWide(context);
+    return Scaffold(
+      body: Row(children: [
+        NavigationRail(
+          extended: ext,
+          minExtendedWidth: 190,
+          selectedIndex: tab,
+          onDestinationSelected: (i) => setState(() => tab = i),
+          leading: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: ext
+                ? const Row(children: [
+                    O2Logo(size: 40),
+                    SizedBox(width: 10),
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                      Text('by Oxygen IoT', style: TextStyle(color: Brand.gold, fontSize: 11)),
+                    ]),
+                  ])
+                : const O2Logo(size: 40),
+          ),
+          trailing: Expanded(
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded), onPressed: () => signOut(context)),
+              ),
+            ),
+          ),
+          destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: body),
+      ]),
+    );
+  }
+}
+
+Future<void> signOut(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Sign out?'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sign out')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await Api.I.logout();
+  if (!context.mounted) return;
+  Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+}
+
+// ======================= Files =======================
+class FilesPage extends StatefulWidget {
+  const FilesPage({super.key});
+  @override
+  State<FilesPage> createState() => FilesPageState();
+}
+
+class FilesPageState extends State<FilesPage> {
   String path = '';
   List<CloudItem> items = [];
   bool loading = true;
-  bool grid = false;
+  bool? gridChoice;
   String? error;
   String query = '';
   bool searching = false;
   final selected = <String>{};
-  final uploads = ValueNotifier<String>('');
-  String disk = '';
 
   @override
   void initState() {
     super.initState();
     _load();
-    _loadDisk();
-    // Easy backup: start automatically when the app opens
-    if (BackupService.I.auto) Future.delayed(const Duration(seconds: 2), () => BackupService.I.run(fromAuto: true));
+    UploadCenter.I.onFolderChanged = (f) {
+      if (f == path && mounted) _load(quiet: true);
+    };
   }
 
-  Future<void> _loadDisk() async {
-    try {
-      final m = await Api.I.me();
-      if (mounted) setState(() => disk = '${Api.I.drives.length} drive(s) · ${fmtSize(m['disk']['free'])} free');
-      // Only one drive: open it straight away
-      if (mounted && path.isEmpty && query.isEmpty && Api.I.drives.length == 1) _go(Api.I.drives.first.path);
-    } on ApiError catch (e) {
-      if (e.status == 401) _signOut();
-    } catch (_) {}
+  bool get grid {
+    if (gridChoice != null) return gridChoice!;
+    final media = items.where((i) => i.kind != null).length;
+    return path.isNotEmpty && media > 0 && media >= items.length / 2;
   }
 
-  Future<void> _load() async {
-    setState(() { loading = true; error = null; });
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) setState(() { loading = true; error = null; });
     try {
       final l = query.isEmpty ? await Api.I.list(path) : await Api.I.search(path, query);
-      final media = l.where((i) => i.kind != null).length;
-      setState(() {
-        items = l;
-        selected.clear();
-        grid = path.isNotEmpty && media > 0 && media >= l.length / 2;
-      });
+      if (!mounted) return;
+      setState(() { items = l; selected.removeWhere((p) => !l.any((i) => i.path == p)); });
+      // Only one drive: open it straight away
+      if (path.isEmpty && query.isEmpty && l.length == 1 && l.first.isDrive) _go(l.first.path);
     } on ApiError catch (e) {
-      if (e.status == 401) return _signOut();
-      setState(() => error = e.message);
+      if (e.status == 401 && mounted) return signOut(context);
+      if (mounted) setState(() => error = e.message);
     } finally {
       if (mounted) setState(() => loading = false);
     }
-  }
-
-  void _signOut() async {
-    await Api.I.logout();
-    if (!mounted) return;
-    Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
   }
 
   void _go(String p) {
     path = p;
     query = '';
     searching = false;
+    selected.clear();
     _load();
   }
 
@@ -179,7 +302,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _go(path.contains('/') ? path.substring(0, path.lastIndexOf('/')) : '');
   }
 
-  // ----- actions -----
+  // ----- dialogs -----
   Future<String?> _ask(String title, [String value = '', String ok = 'OK']) {
     final c = TextEditingController(text: value);
     return showDialog<String>(
@@ -212,26 +335,39 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        icon: const Icon(Icons.delete_forever_rounded, color: Colors.red, size: 36),
         title: Text('Delete $what?'),
-        content: const Text('This permanently deletes it from the Pi. Folders are deleted with everything inside. This cannot be undone.'),
+        content: const Text('This permanently deletes it from the server. Folders are deleted with everything inside. This cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red),
-              onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
         ],
       ),
     );
     if (ok != true) return;
-    try { await Api.I.delete(paths); if (mounted) toast(context, 'Deleted'); _load(); } catch (e) { if (mounted) toast(context, '$e'); }
+    try {
+      await Transfer.track('Deleting…', () => Api.I.delete(paths));
+      if (mounted) toast(context, 'Deleted');
+      _load();
+    } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
   Future<void> _moveCopy(List<String> paths, bool move) async {
     final dest = await showDialog<String>(context: context, builder: (_) => FolderPicker(start: path, title: move ? 'Move to' : 'Copy to'));
     if (dest == null) return;
     try {
-      move ? await Api.I.move(paths, dest) : await Api.I.copy(paths, dest);
+      await Transfer.track(move ? 'Moving ${paths.length} item(s)…' : 'Copying ${paths.length} item(s)…',
+          () => move ? Api.I.move(paths, dest) : Api.I.copy(paths, dest));
       if (mounted) toast(context, move ? 'Moved' : 'Copied');
       _load();
+    } catch (e) { if (mounted) toast(context, '$e'); }
+  }
+
+  Future<void> _share(String p) async {
+    try {
+      final link = await Api.I.shareLink(p);
+      await Clipboard.setData(ClipboardData(text: link));
+      if (mounted) toast(context, 'Share link copied');
     } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
@@ -244,36 +380,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
     } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
-  Future<void> _share(String p) async {
-    try {
-      final link = await Api.I.shareLink(p);
-      await Clipboard.setData(ClipboardData(text: link));
-      if (mounted) toast(context, 'Share link copied');
-    } catch (e) { if (mounted) toast(context, '$e'); }
-  }
-
   Future<void> _downloadAndOpen(CloudItem it) async {
     final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
     final dlDir = Directory('${dir.path}/Downloads');
     await dlDir.create(recursive: true);
     final dest = File('${dlDir.path}/${it.name}');
-    final prog = ValueNotifier<double>(0);
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        content: ValueListenableBuilder<double>(valueListenable: prog,
-            builder: (_, v, __) => LinearProgressIndicator(value: v == 0 ? null : v)),
-      ),
-    );
+    Transfer.I.begin('Downloading ${it.name}');
+    int last = 0;
     try {
-      await Api.I.download(it.path, dest, onProgress: (g, t) => prog.value = t > 0 ? g / t : 0);
-      if (mounted) Navigator.pop(context);
+      await Api.I.download(it.path, dest, onProgress: (g, t) {
+        Transfer.I.addBytes(g - last);
+        last = g;
+      });
       await OpenFilex.open(dest.path);
     } catch (e) {
-      if (mounted) { Navigator.pop(context); toast(context, '$e'); }
+      if (mounted) toast(context, '$e');
+    } finally {
+      Transfer.I.end();
     }
   }
 
@@ -284,104 +407,116 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   void _open(CloudItem it) {
     if (it.isDir) return _go(it.path);
-    if (it.kind == 'image' && !it.name.toLowerCase().endsWith('.heic')) {
-      final imgs = items.where((i) => i.kind == 'image').toList();
-      Navigator.push(context, MaterialPageRoute(builder: (_) => PhotoViewer(items: imgs, index: imgs.indexOf(it))));
+    if (it.kind == 'image' || it.kind == 'video') {
+      final media = items.where((i) => i.kind == 'image' || i.kind == 'video').toList();
+      Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: media, index: media.indexOf(it))));
       return;
     }
-    if (it.kind == 'video') { _stream(it); return; }
     _downloadAndOpen(it);
   }
 
   void _itemMenu(CloudItem it) {
     showModalBottomSheet(
       context: context,
+      showDragHandle: true,
       builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text(it.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(it.isDir ? 'Folder' : fmtSize(it.size))),
-          if (!it.isDir) ListTile(leading: const Icon(Icons.download), title: const Text('Download & open'),
-              onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
-          ListTile(leading: const Icon(Icons.link), title: const Text('Copy share link'),
-              onTap: () { Navigator.pop(c); _share(it.path); }),
-          if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv), title: const Text('Add to TV'),
-              onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
-          ListTile(leading: const Icon(Icons.edit), title: const Text('Rename'),
-              onTap: () { Navigator.pop(c); _rename(it); }),
-          ListTile(leading: const Icon(Icons.drive_file_move), title: const Text('Move'),
-              onTap: () { Navigator.pop(c); _moveCopy([it.path], true); }),
-          ListTile(leading: const Icon(Icons.copy), title: const Text('Copy'),
-              onTap: () { Navigator.pop(c); _moveCopy([it.path], false); }),
-          ListTile(leading: const Icon(Icons.delete, color: Colors.red), title: const Text('Delete', style: TextStyle(color: Colors.red)),
-              onTap: () { Navigator.pop(c); _delete([it.path]); }),
-        ]),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 40),
+              title: Text(it.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text(it.isDir ? 'Folder' : fmtSize(it.size)),
+            ),
+            const Divider(),
+            if (!it.isDir) ListTile(leading: const Icon(Icons.download_rounded), title: const Text('Download & open'), onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
+            if (it.kind == 'video') ListTile(leading: const Icon(Icons.play_circle_rounded), title: const Text('Play (stream)'), onTap: () { Navigator.pop(c); _stream(it); }),
+            if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
+            ListTile(leading: const Icon(Icons.link_rounded), title: const Text('Copy share link'), onTap: () { Navigator.pop(c); _share(it.path); }),
+            if (it.isDir) ListTile(leading: const Icon(Icons.content_copy_rounded), title: const Text('Find duplicates in this folder'),
+                onTap: () { Navigator.pop(c); Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: it.path))).then((_) => _load()); }),
+            ListTile(leading: const Icon(Icons.edit_rounded), title: const Text('Rename'), onTap: () { Navigator.pop(c); _rename(it); }),
+            ListTile(leading: const Icon(Icons.drive_file_move_rounded), title: const Text('Move'), onTap: () { Navigator.pop(c); _moveCopy([it.path], true); }),
+            ListTile(leading: const Icon(Icons.copy_rounded), title: const Text('Copy'), onTap: () { Navigator.pop(c); _moveCopy([it.path], false); }),
+            ListTile(leading: const Icon(Icons.delete_rounded, color: Colors.red), title: const Text('Delete', style: TextStyle(color: Colors.red)),
+                onTap: () { Navigator.pop(c); _delete([it.path]); }),
+          ]),
+        ),
       ),
     );
   }
 
-  // ----- uploads (resumable) -----
-  Future<void> _pickAndUpload() async {
+  // ----- uploads (skip files already on the cloud) -----
+  Future<void> _uploadMedia() async {
+    final picked = await Navigator.push<List>(context, MaterialPageRoute(builder: (_) => MediaPicker(title: 'Upload to /$path', isOnCloud: BackupService.I.isDone)));
+    if (picked == null || picked.isEmpty) return;
+    final folder = path;
+    UploadCenter.I.addFiles(await itemsFromAssets(picked.cast<AssetEntity>(), (_) => folder));
+  }
+
+  Future<void> _uploadFiles() async {
     final r = await FilePicker.platform.pickFiles(allowMultiple: true);
     if (r == null) return;
-    final files = r.files.where((f) => f.path != null).toList();
     final folder = path;
-    int done = 0, failed = 0;
-    for (final f in files) {
-      try {
-        await Api.I.upload(File(f.path!), folder, name: f.name, onProgress: (s, t) {
-          uploads.value = 'Uploading ${done + 1}/${files.length}: ${f.name}  ${t > 0 ? (s * 100 ~/ t) : 100}%';
-        });
-        done++;
-      } catch (e) {
-        failed++;
-      }
-    }
-    uploads.value = '';
-    if (mounted) toast(context, 'Uploaded $done file(s)${failed > 0 ? ', $failed failed' : ''}');
-    if (folder == path) _load();
+    UploadCenter.I.addFiles([
+      for (final f in r.files.where((f) => f.path != null)) UpItem(File(f.path!), f.name, folder),
+    ]);
   }
 
   void _addMenu() {
+    if (path.isEmpty || query.isNotEmpty) {
+      toast(context, 'Open a drive or folder first');
+      return;
+    }
     showModalBottomSheet(
       context: context,
+      showDragHandle: true,
       builder: (c) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (path.isNotEmpty && query.isEmpty) ...[
-            ListTile(leading: const Icon(Icons.upload_file), title: const Text('Upload files'),
-                onTap: () { Navigator.pop(c); _pickAndUpload(); }),
-            ListTile(leading: const Icon(Icons.create_new_folder), title: const Text('New folder'),
-                onTap: () { Navigator.pop(c); _newFolder(); }),
-          ] else
-            const ListTile(leading: Icon(Icons.info_outline), title: Text('Open a drive to upload files or make folders')),
-          ListTile(leading: const Icon(Icons.photo_library), title: const Text('Back up photos & videos'),
-              onTap: () { Navigator.pop(c); Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())); }),
-        ]),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Add to /$path', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text('Files already on the cloud are skipped automatically.', style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12)),
+            const SizedBox(height: 14),
+            Row(children: [
+              _bigAction(c, Icons.photo_library_rounded, 'Photos &\nvideos', const [Color(0xFF34D399), Color(0xFF059669)], _uploadMedia),
+              const SizedBox(width: 10),
+              _bigAction(c, Icons.upload_file_rounded, 'Any\nfiles', const [Color(0xFF60A5FA), Color(0xFF2563EB)], _uploadFiles),
+              const SizedBox(width: 10),
+              _bigAction(c, Icons.create_new_folder_rounded, 'New\nfolder', const [Color(0xFFFBBF24), Color(0xFFF59E0B)], _newFolder),
+            ]),
+          ]),
+        ),
       ),
     );
   }
+
+  Widget _bigAction(BuildContext c, IconData ic, String label, List<Color> g, VoidCallback fn) => Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () { Navigator.pop(c); fn(); },
+          child: Container(
+            height: 104,
+            decoration: BoxDecoration(gradient: LinearGradient(colors: g), borderRadius: BorderRadius.circular(18)),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(ic, color: Colors.white, size: 32),
+              const SizedBox(height: 6),
+              Text(label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, height: 1.15)),
+            ]),
+          ),
+        ),
+      );
 
   // ----- UI -----
   Widget _thumb(CloudItem it, {double size = 44}) {
     if (it.thumb != null) {
-      return Image.network(Api.I.url(it.thumb!), width: size, height: size, fit: BoxFit.cover,
-          cacheWidth: 320, gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => _icon(it, size));
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.22),
+        child: Image.network(Api.I.url(it.thumb!), width: size, height: size, fit: BoxFit.cover, cacheWidth: 320, gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: size)),
+      );
     }
-    return _icon(it, size);
-  }
-
-  Widget _icon(CloudItem it, double size) {
-    IconData ic = Icons.insert_drive_file_outlined;
-    Color col = Colors.blueGrey;
-    final e = it.name.split('.').last.toLowerCase();
-    if (it.isDrive) { ic = it.ok ? Icons.storage : Icons.warning_amber; col = Colors.indigo; }
-    else if (it.isDir) { ic = Icons.folder; col = const Color(0xFFF59E0B); }
-    else if (it.kind == 'image') { ic = Icons.image; col = Colors.teal; }
-    else if (it.kind == 'video') { ic = Icons.movie; col = Colors.deepPurple; }
-    else if (e == 'pdf') { ic = Icons.picture_as_pdf; col = Colors.red; }
-    else if (['mp3', 'wav', 'm4a', 'ogg'].contains(e)) { ic = Icons.music_note; col = Colors.pink; }
-    else if (['zip', 'rar', '7z'].contains(e)) { ic = Icons.archive; col = Colors.brown; }
-    return SizedBox(width: size, height: size, child: Icon(ic, color: col, size: size * 0.7));
+    return FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: size);
   }
 
   void _tap(CloudItem it) {
@@ -393,168 +528,266 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _long(CloudItem it) { if (!it.isDrive) setState(() => selected.add(it.path)); }
+  void _long(CloudItem it) {
+    if (!it.isDrive) setState(() => selected.add(it.path));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final title = query.isNotEmpty ? 'Search: $query' : (path.isEmpty ? 'Pi Cloud' : path.split('/').last);
     return PopScope(
       canPop: !_canGoUp,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) _up(); },
       child: Scaffold(
-        appBar: selected.isNotEmpty
-            ? AppBar(
-                leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(selected.clear)),
-                title: Text('${selected.length} selected'),
-                actions: [
-                  IconButton(icon: const Icon(Icons.tv), tooltip: 'Add to TV', onPressed: () => _addToTv(selected.toList())),
-                  IconButton(icon: const Icon(Icons.drive_file_move), tooltip: 'Move', onPressed: () => _moveCopy(selected.toList(), true)),
-                  IconButton(icon: const Icon(Icons.copy), tooltip: 'Copy', onPressed: () => _moveCopy(selected.toList(), false)),
-                  IconButton(icon: const Icon(Icons.delete, color: Colors.red), tooltip: 'Delete', onPressed: () => _delete(selected.toList())),
-                ],
+        floatingActionButton: path.isEmpty || query.isNotEmpty
+            ? null
+            : FloatingActionButton.extended(onPressed: _addMenu, icon: const Icon(Icons.add_rounded), label: const Text('Add')),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: CustomScrollView(slivers: [
+            SliverToBoxAdapter(child: selected.isNotEmpty ? _selHeader() : _header()),
+            ..._content(),
+            const SliverToBoxAdapter(child: BrandFooter(appVersion)),
+            const SliverToBoxAdapter(child: SizedBox(height: 70)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    final parts = path.isEmpty ? <String>[] : path.split('/');
+    return GradientHeader(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          if (path.isNotEmpty || query.isNotEmpty)
+            IconButton(icon: const Icon(Icons.arrow_back_rounded, color: Colors.white), onPressed: _up)
+          else ...[
+            const O2Logo(size: 34),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: searching
+                ? TextField(
+                    autofocus: true,
+                    style: const TextStyle(color: Colors.white),
+                    cursorColor: Brand.gold,
+                    decoration: const InputDecoration(hintText: 'Search…', hintStyle: TextStyle(color: Colors.white54), border: InputBorder.none),
+                    onSubmitted: (v) { query = v.trim(); _load(); },
+                  )
+                : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'My Drives' : parts.last),
+                    style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          IconButton(
+            icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),
+            onPressed: () => setState(() { searching = !searching; if (!searching && query.isNotEmpty) { query = ''; _load(); } }),
+          ),
+          if (path.isNotEmpty)
+            IconButton(icon: Icon(grid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white), onPressed: () => setState(() => gridChoice = !grid)),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+            onSelected: (v) {
+              if (v == 'dup') Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: path))).then((_) => _load());
+              if (v == 'out') signOut(context);
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'dup', child: Text(path.isEmpty ? 'Find duplicates (all drives)' : 'Find duplicates here')),
+              const PopupMenuItem(value: 'out', child: Text('Sign out')),
+            ],
+          ),
+        ]),
+        if (parts.isNotEmpty && query.isEmpty)
+          SizedBox(
+            height: 34,
+            child: ListView(scrollDirection: Axis.horizontal, children: [
+              _crumb('Drives', ''),
+              for (var i = 0; i < parts.length; i++) ...[
+                const Icon(Icons.chevron_right_rounded, color: Colors.white54, size: 18),
+                _crumb(parts[i], parts.sublist(0, i + 1).join('/')),
+              ],
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  Widget _crumb(String label, String p) => InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _go(p),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Text(label, style: TextStyle(color: p == path ? Brand.gold : Colors.white70, fontWeight: FontWeight.w600)),
+        ),
+      );
+
+  Widget _selHeader() => Container(
+        color: Theme.of(context).colorScheme.primaryContainer,
+        child: SafeArea(
+          bottom: false,
+          child: Row(children: [
+            IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(selected.clear)),
+            Expanded(child: Text('${selected.length} selected', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            IconButton(tooltip: 'Select all', icon: const Icon(Icons.select_all_rounded),
+                onPressed: () => setState(() => selected.addAll(items.where((i) => !i.isDrive).map((i) => i.path)))),
+            IconButton(tooltip: 'Add to TV', icon: const Icon(Icons.tv_rounded), onPressed: () => _addToTv(selected.toList())),
+            IconButton(tooltip: 'Move', icon: const Icon(Icons.drive_file_move_rounded), onPressed: () => _moveCopy(selected.toList(), true)),
+            IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy_rounded), onPressed: () => _moveCopy(selected.toList(), false)),
+            IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_rounded, color: Colors.red), onPressed: () => _delete(selected.toList())),
+          ]),
+        ),
+      );
+
+  List<Widget> _content() {
+    if (loading && items.isEmpty) return [const SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator()))];
+    if (error != null) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.cloud_off_rounded, size: 56, color: Colors.grey),
+            const SizedBox(height: 8),
+            Text(error!, textAlign: TextAlign.center),
+            TextButton(onPressed: _load, child: const Text('Retry')),
+          ])),
+        )
+      ];
+    }
+    if (items.isEmpty) {
+      return [
+        const SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.folder_open_rounded, size: 64, color: Brand.orange),
+            SizedBox(height: 8),
+            Text('This folder is empty', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            Text('Tap Add to upload photos, videos or files', style: TextStyle(color: Colors.grey)),
+          ])),
+        )
+      ];
+    }
+    // Drives screen: colourful cards
+    if (path.isEmpty && query.isEmpty) {
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.all(12),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 420, mainAxisExtent: 150, mainAxisSpacing: 12, crossAxisSpacing: 12),
+            delegate: SliverChildBuilderDelegate((_, i) => _driveCard(items[i]), childCount: items.length),
+          ),
+        ),
+      ];
+    }
+    if (grid) {
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.all(6),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, mainAxisSpacing: 4, crossAxisSpacing: 4),
+            delegate: SliverChildBuilderDelegate((_, i) => _gridTile(items[i]), childCount: items.length),
+          ),
+        ),
+      ];
+    }
+    // List; on the big screen it becomes two columns
+    final twoCol = Screen.extraWide(context);
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+        sliver: twoCol
+            ? SliverGrid(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 520, mainAxisExtent: 74, crossAxisSpacing: 8),
+                delegate: SliverChildBuilderDelegate((_, i) => _row(items[i]), childCount: items.length),
               )
-            : AppBar(
-                leading: path.isEmpty && query.isEmpty ? null : IconButton(icon: const Icon(Icons.arrow_back), onPressed: _up),
-                title: searching
-                    ? TextField(autofocus: true, decoration: const InputDecoration(hintText: 'Search this folder…', border: InputBorder.none),
-                        onSubmitted: (v) { query = v.trim(); _load(); })
-                    : Text(title),
-                actions: [
-                  IconButton(icon: Icon(searching ? Icons.close : Icons.search),
-                      onPressed: () => setState(() { searching = !searching; if (!searching && query.isNotEmpty) { query = ''; _load(); } })),
-                  IconButton(icon: Icon(grid ? Icons.view_list : Icons.grid_view), onPressed: () => setState(() => grid = !grid)),
-                ],
+            : SliverList(delegate: SliverChildBuilderDelegate((_, i) => _row(items[i]), childCount: items.length)),
+      ),
+    ];
+  }
+
+  Widget _driveCard(CloudItem d) {
+    final g = Brand.gradientFor(d.name);
+    final used = d.total - d.free;
+    final p = d.total > 0 ? used / d.total * 100 : 0.0;
+    return InkWell(
+      borderRadius: BorderRadius.circular(22),
+      onTap: () => _go(d.path),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [BoxShadow(color: g.last.withOpacity(0.35), blurRadius: 14, offset: const Offset(0, 6))],
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(d.ok ? Icons.storage_rounded : Icons.warning_amber_rounded, color: Colors.white, size: 28),
+            const SizedBox(width: 10),
+            Expanded(child: Text(d.name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+            if (d.backup)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(20)),
+                child: const Text('📷 Backup', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
               ),
-        drawer: _drawer(),
-        floatingActionButton: FloatingActionButton(onPressed: _addMenu, child: const Icon(Icons.add)),
-        body: Column(children: [
-          if (path.isNotEmpty && query.isEmpty) _crumbs(),
-          ValueListenableBuilder<String>(valueListenable: uploads, builder: (_, v, __) => v.isEmpty
-              ? const SizedBox.shrink()
-              : Container(width: double.infinity, color: const Color(0xFFDBEAFE), padding: const EdgeInsets.all(8),
-                  child: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis))),
-          ListenableBuilder(listenable: BackupService.I, builder: (_, __) {
-            final b = BackupService.I;
-            if (!b.running) return const SizedBox.shrink();
-            return InkWell(
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())),
-              child: Container(width: double.infinity, color: const Color(0xFFDCFCE7), padding: const EdgeInsets.all(8),
-                  child: Text('📷 ${b.status}', maxLines: 1, overflow: TextOverflow.ellipsis)),
-            );
-          }),
-          Expanded(child: RefreshIndicator(onRefresh: _load, child: _body())),
+          ]),
+          const Spacer(),
+          Text(d.ok ? '${fmtSize(d.free)} free' : 'Not available', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
+          Text(d.ok ? '${fmtSize(used)} used of ${fmtSize(d.total)}' : 'Check the disk', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(value: p / 100, minHeight: 7, color: Colors.white, backgroundColor: Colors.white24),
+          ),
         ]),
       ),
     );
   }
 
-  Widget _crumbs() {
-    final parts = path.split('/');
-    return SizedBox(
-      height: 40,
-      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-        TextButton(onPressed: () => _go(''), child: const Text('Drives')),
-        for (var i = 0; i < parts.length; i++) ...[
-          const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
-          TextButton(onPressed: () => _go(parts.sublist(0, i + 1).join('/')), child: Text(parts[i])),
-        ],
-      ]),
+  Widget _gridTile(CloudItem it) {
+    final sel = selected.contains(it.path);
+    return GestureDetector(
+      onTap: () => _tap(it),
+      onLongPress: () => _long(it),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Stack(fit: StackFit.expand, children: [
+          Container(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: it.thumb != null
+                ? _thumb(it, size: 130)
+                : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 46),
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
+                    ),
+                  ]),
+          ),
+          if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
+          if (sel) Container(color: Brand.blue.withOpacity(0.35), child: const Center(child: Icon(Icons.check_circle_rounded, color: Colors.white, size: 34))),
+        ]),
+      ),
     );
   }
 
-  Widget _body() {
-    if (loading && items.isEmpty) return const Center(child: CircularProgressIndicator());
-    if (error != null) {
-      return ListView(children: [
-        const SizedBox(height: 120),
-        Center(child: Text(error!, textAlign: TextAlign.center)),
-        Center(child: TextButton(onPressed: _load, child: const Text('Retry'))),
-      ]);
-    }
-    if (items.isEmpty) {
-      return ListView(children: const [SizedBox(height: 120), Center(child: Text('This folder is empty.\nTap + to upload.', textAlign: TextAlign.center))]);
-    }
-    if (grid) {
-      return GridView.builder(
-        padding: const EdgeInsets.all(4),
-        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, mainAxisSpacing: 4, crossAxisSpacing: 4),
-        itemCount: items.length,
-        itemBuilder: (_, i) {
-          final it = items[i];
-          final sel = selected.contains(it.path);
-          return GestureDetector(
-            onTap: () => _tap(it),
-            onLongPress: () => _long(it),
-            child: Stack(fit: StackFit.expand, children: [
-              Container(color: const Color(0xFFF1F5F9),
-                  child: it.thumb != null ? _thumb(it, size: 130)
-                      : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          _icon(it, 48),
-                          Padding(padding: const EdgeInsets.all(4),
-                              child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11))),
-                        ])),
-              if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle, color: Colors.white)),
-              if (sel) Container(color: Colors.blue.withOpacity(0.35), child: const Icon(Icons.check_circle, color: Colors.white)),
-            ]),
-          );
-        },
-      );
-    }
-    return ListView.builder(
-      itemCount: items.length,
-      itemBuilder: (_, i) {
-        final it = items[i];
-        final d = DateTime.fromMillisecondsSinceEpoch(it.mtime * 1000);
-        return ListTile(
-          selected: selected.contains(it.path),
-          selectedTileColor: const Color(0xFFDBEAFE),
-          leading: ClipRRect(borderRadius: BorderRadius.circular(6), child: _thumb(it)),
-          title: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(it.isDrive
-              ? (it.ok ? '${fmtSize(it.free)} free of ${fmtSize(it.total)}${it.backup ? ' · 📷 photo backup' : ''}' : 'Not available — check the disk')
-              : '${it.isDir ? 'Folder' : fmtSize(it.size)} · ${d.toString().substring(0, 16)}'),
-          trailing: it.isDrive ? const Icon(Icons.chevron_right) : IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _itemMenu(it)),
-          onTap: () => _tap(it),
-          onLongPress: () => _long(it),
-        );
-      },
+  Widget _row(CloudItem it) {
+    final d = DateTime.fromMillisecondsSinceEpoch(it.mtime * 1000);
+    final sel = selected.contains(it.path);
+    final sub = '${it.isDir ? 'Folder' : fmtSize(it.size)} · ${d.day}/${d.month}/${d.year}${query.isNotEmpty ? ' · /${it.path}' : ''}';
+    return Card(
+      color: sel ? Theme.of(context).colorScheme.primaryContainer : null,
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(10, 0, 0, 0),
+        leading: sel ? const SizedBox(width: 44, height: 44, child: Icon(Icons.check_circle_rounded, color: Brand.blue, size: 32)) : _thumb(it),
+        title: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+        trailing: IconButton(icon: const Icon(Icons.more_vert_rounded), onPressed: () => _itemMenu(it)),
+        onTap: () => _tap(it),
+        onLongPress: () => _long(it),
+      ),
     );
   }
-
-  Widget _drawer() => Drawer(
-        child: SafeArea(
-          child: ListView(children: [
-            ListTile(leading: const Icon(Icons.cloud, color: Color(0xFF2563EB), size: 36),
-                title: const Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${Api.I.user}\n${Api.I.server}'), isThreeLine: true),
-            if (disk.isNotEmpty) ListTile(leading: const Icon(Icons.storage), title: Text(disk)),
-            const Divider(),
-            ListTile(leading: const Icon(Icons.storage), title: const Text('Drives'), onTap: () { Navigator.pop(context); _go(''); }),
-            ListTile(leading: const Icon(Icons.dns), title: const Text('Server & drives'),
-                subtitle: const Text('Load, free space, manage drives'),
-                onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerScreen())).then((_) { _loadDisk(); _load(); }); }),
-            ListTile(leading: const Icon(Icons.tv), title: const Text('TV videos'),
-                onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const TvScreen())); }),
-            ListTile(leading: const Icon(Icons.photo_library), title: const Text('Photos & Videos backup'),
-                onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())); }),
-            ListTile(leading: const Icon(Icons.camera_alt), title: const Text('Open Camera Backup folder'),
-                onTap: () {
-                  Navigator.pop(context);
-                  final ds = Api.I.drives;
-                  if (ds.isEmpty) return _go('');
-                  final b = BackupService.I.drive;
-                  final d = ds.firstWhere((x) => x.name == b, orElse: () => ds.firstWhere((x) => x.backup, orElse: () => ds.first));
-                  _go('${d.name}/Camera Backup');
-                }),
-            const Divider(),
-            ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signOut),
-            const Padding(padding: EdgeInsets.all(12), child: Text('Pi Cloud v$appVersion', style: TextStyle(color: Colors.grey, fontSize: 12))),
-          ]),
-        ),
-      );
 }
 
-// ---------------- Folder picker ----------------
+// ======================= Folder picker =======================
 class FolderPicker extends StatefulWidget {
   final String start, title;
   const FolderPicker({super.key, required this.start, required this.title});
@@ -581,21 +814,20 @@ class _FolderPickerState extends State<FolderPicker> {
     return AlertDialog(
       title: Text(widget.title),
       content: SizedBox(
-        width: double.maxFinite,
-        height: 320,
+        width: 420,
+        height: 340,
         child: Column(children: [
           Align(alignment: Alignment.centerLeft, child: Text('/$at', style: const TextStyle(color: Colors.grey))),
           Expanded(
             child: loading
                 ? const Center(child: CircularProgressIndicator())
                 : ListView(children: [
-                    if (at.isNotEmpty) ListTile(leading: const Icon(Icons.arrow_upward), title: const Text('Up'), onTap: () {
+                    if (at.isNotEmpty) ListTile(leading: const Icon(Icons.arrow_upward_rounded), title: const Text('Up'), onTap: () {
                       at = at.contains('/') ? at.substring(0, at.lastIndexOf('/')) : '';
                       _load();
                     }),
                     for (final d in dirs)
-                      ListTile(leading: Icon(d.isDrive ? Icons.storage : Icons.folder, color: d.isDrive ? Colors.indigo : const Color(0xFFF59E0B)),
-                          title: Text(d.name), onTap: () { at = d.path; _load(); }),
+                      ListTile(leading: FileTypeIcon(name: d.name, type: d.type, size: 34), title: Text(d.name), onTap: () { at = d.path; _load(); }),
                     if (dirs.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No sub-folders', style: TextStyle(color: Colors.grey))),
                   ]),
           ),
@@ -605,68 +837,6 @@ class _FolderPickerState extends State<FolderPicker> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: at.isEmpty ? null : () => Navigator.pop(context, at), child: const Text('Here')),
       ],
-    );
-  }
-}
-
-// ---------------- Photo viewer ----------------
-class PhotoViewer extends StatefulWidget {
-  final List<CloudItem> items;
-  final int index;
-  const PhotoViewer({super.key, required this.items, required this.index});
-  @override
-  State<PhotoViewer> createState() => _PhotoViewerState();
-}
-
-class _PhotoViewerState extends State<PhotoViewer> {
-  late final PageController pc = PageController(initialPage: widget.index);
-  late int i = widget.index;
-  final urls = <String, String>{};
-
-  Future<String> _url(CloudItem it) async => urls[it.path] ??= '${await Api.I.downloadUrl(it.path)}&inline=1';
-
-  @override
-  Widget build(BuildContext context) {
-    final it = widget.items[i];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(it.name, style: const TextStyle(fontSize: 15)),
-        actions: [
-          IconButton(icon: const Icon(Icons.link), onPressed: () async {
-            final l = await Api.I.shareLink(it.path);
-            await Clipboard.setData(ClipboardData(text: l));
-            if (context.mounted) toast(context, 'Share link copied');
-          }),
-        ],
-      ),
-      body: PageView.builder(
-        controller: pc,
-        itemCount: widget.items.length,
-        onPageChanged: (p) => setState(() => i = p),
-        itemBuilder: (_, p) {
-          final x = widget.items[p];
-          return FutureBuilder<String>(
-            future: _url(x),
-            builder: (_, s) {
-              final thumb = x.thumb != null ? Image.network(Api.I.url(x.thumb!), fit: BoxFit.contain) : const SizedBox();
-              if (!s.hasData) return Center(child: thumb);
-              return InteractiveViewer(
-                maxScale: 6,
-                child: Center(
-                  child: Image.network(s.data!, fit: BoxFit.contain,
-                      loadingBuilder: (_, child, prog) => prog == null ? child : Stack(alignment: Alignment.center, children: [
-                            thumb,
-                            const CircularProgressIndicator(color: Colors.white),
-                          ])),
-                ),
-              );
-            },
-          );
-        },
-      ),
     );
   }
 }

@@ -1,0 +1,284 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'backup.dart';
+import 'theme.dart';
+import 'uploads.dart';
+
+/// Photos tab: backup status + one-tap upload + timeline of everything on the cloud.
+class PhotosPage extends StatefulWidget {
+  const PhotosPage({super.key});
+  @override
+  State<PhotosPage> createState() => _PhotosPageState();
+}
+
+class _PhotosPageState extends State<PhotosPage> {
+  final List<CloudItem> items = [];
+  int total = 0;
+  bool loading = false, allDrives = false;
+  String? scope; // e.g. "HDD/Camera Backup"
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+    UploadCenter.I.addListener(_onUploads);
+  }
+
+  @override
+  void dispose() {
+    UploadCenter.I.removeListener(_onUploads);
+    super.dispose();
+  }
+
+  bool _wasRunning = false;
+  void _onUploads() {
+    final r = UploadCenter.I.running;
+    if (_wasRunning && !r) _reload();
+    _wasRunning = r;
+  }
+
+  Future<void> _reload() async {
+    final d = await BackupService.I.targetDrive();
+    scope = allDrives ? '' : (d == null ? '' : '$d/Camera Backup');
+    items.clear();
+    total = 0;
+    await _more();
+  }
+
+  Future<void> _more() async {
+    if (loading) return;
+    setState(() { loading = true; error = null; });
+    try {
+      final j = await Api.I.get('media', {'path': scope ?? '', 'offset': '${items.length}', 'limit': '150'}, const Duration(seconds: 60));
+      total = (j['total'] as num).toInt();
+      items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
+    } on ApiError catch (e) {
+      error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
+    } catch (e) {
+      error = '$e';
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _uploadFromGallery() async {
+    final picked = await Navigator.push<List>(context,
+        MaterialPageRoute(builder: (_) => MediaPicker(title: 'Upload to cloud', isOnCloud: BackupService.I.isDone)));
+    if (picked == null || picked.isEmpty) return;
+    final d = await BackupService.I.targetDrive();
+    if (d == null) return;
+    final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a));
+    UploadCenter.I.addFiles(jobs);
+  }
+
+  String _month(int ts) {
+    const m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final d = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+    return '${m[d.month - 1]} ${d.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // group by month
+    final groups = <String, List<int>>{};
+    for (var i = 0; i < items.length; i++) {
+      groups.putIfAbsent(_month(items[i].mtime), () => []).add(i);
+    }
+    final wide = Screen.wide(context);
+    return Scaffold(
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (!loading && items.length < total && n.metrics.pixels > n.metrics.maxScrollExtent - 800) _more();
+          return false;
+        },
+        child: RefreshIndicator(
+          onRefresh: _reload,
+          child: CustomScrollView(slivers: [
+            SliverToBoxAdapter(child: _header(wide)),
+            if (error != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center))),
+            for (final e in groups.entries) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
+                  child: Text(e.key, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: wide ? 150 : 120, mainAxisSpacing: 3, crossAxisSpacing: 3),
+                  delegate: SliverChildBuilderDelegate((_, k) => _tile(e.value[k]), childCount: e.value.length),
+                ),
+              ),
+            ],
+            if (loading) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))),
+            const SliverToBoxAdapter(child: SizedBox(height: 120)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(int i) {
+    final it = items[i];
+    return GestureDetector(
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i))),
+      child: Stack(fit: StackFit.expand, children: [
+        Container(color: Theme.of(context).colorScheme.surfaceContainerHighest),
+        if (it.thumb != null)
+          Image.network(Api.I.url(it.thumb!), fit: BoxFit.cover, cacheWidth: 300, gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => Center(child: FileTypeIcon(name: it.name, type: 'file', kind: it.kind, size: 40))),
+        if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
+      ]),
+    );
+  }
+
+  Widget _header(bool wide) {
+    return GradientHeader(
+      child: ListenableBuilder(
+        listenable: BackupService.I,
+        builder: (context, _) {
+          final b = BackupService.I;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const O2Logo(size: 34),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('Photos', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
+              IconButton(
+                tooltip: 'Backup settings',
+                icon: const Icon(Icons.tune_rounded, color: Colors.white),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload()),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white.withOpacity(0.10), borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white24)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(b.running ? Icons.cloud_sync_rounded : Icons.cloud_done_rounded, color: Brand.gold, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(b.status.isEmpty ? 'Phone backup' : b.status,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600), maxLines: 2),
+                      Text('$total on cloud${b.pending > 0 ? ' · ${b.pending} waiting' : ''} · ${b.wifiOnly ? 'Wi-Fi only' : 'Wi-Fi + mobile data'}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ]),
+                  ),
+                ]),
+                if (b.running) ...[
+                  const SizedBox(height: 10),
+                  Meter(b.fileProgress * 100, height: 5, color: Brand.gold),
+                ],
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  b.running
+                      ? FilledButton.tonalIcon(onPressed: b.stop, icon: const Icon(Icons.stop_rounded), label: const Text('Stop'))
+                      : FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy),
+                          onPressed: () => b.run(),
+                          icon: const Icon(Icons.backup_rounded),
+                          label: const Text('Back up now')),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                    onPressed: _uploadFromGallery,
+                    icon: const Icon(Icons.add_photo_alternate_rounded),
+                    label: const Text('Pick & upload'),
+                  ),
+                ]),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              ChoiceChip(label: const Text('Camera backup'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
+              const SizedBox(width: 8),
+              ChoiceChip(label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
+            ]),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+/// Full-screen photo viewer (swipe) — videos open in the phone's player (streamed).
+class MediaViewer extends StatefulWidget {
+  final List<CloudItem> items;
+  final int index;
+  const MediaViewer({super.key, required this.items, required this.index});
+  @override
+  State<MediaViewer> createState() => _MediaViewerState();
+}
+
+class _MediaViewerState extends State<MediaViewer> {
+  late final PageController pc = PageController(initialPage: widget.index);
+  late int i = widget.index;
+  final urls = <String, String>{};
+
+  Future<String> _url(CloudItem it) async => urls[it.path] ??= '${await Api.I.downloadUrl(it.path)}&inline=1';
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.items[i];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(it.name, style: const TextStyle(fontSize: 15)),
+        actions: [
+          if (it.kind == 'video')
+            IconButton(icon: const Icon(Icons.tv_rounded), tooltip: 'Add to TV', onPressed: () async {
+              await Api.I.tvAdd([it.path]);
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Added to TV')));
+            }),
+          IconButton(icon: const Icon(Icons.link_rounded), tooltip: 'Copy share link', onPressed: () async {
+            final l = await Api.I.shareLink(it.path);
+            await Clipboard.setData(ClipboardData(text: l));
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Share link copied')));
+          }),
+        ],
+      ),
+      body: PageView.builder(
+        controller: pc,
+        itemCount: widget.items.length,
+        onPageChanged: (p) => setState(() => i = p),
+        itemBuilder: (_, p) {
+          final x = widget.items[p];
+          final thumb = x.thumb != null ? Image.network(Api.I.url(x.thumb!), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox()) : const SizedBox();
+          if (x.kind == 'video' || x.name.toLowerCase().endsWith('.heic')) {
+            return Stack(alignment: Alignment.center, children: [
+              Positioned.fill(child: thumb),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, padding: const EdgeInsets.all(18)),
+                onPressed: () async => launchUrl(Uri.parse(await _url(x)), mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.play_arrow_rounded, size: 30),
+                label: Text(x.kind == 'video' ? 'Play' : 'Open'),
+              ),
+            ]);
+          }
+          return FutureBuilder<String>(
+            future: _url(x),
+            builder: (_, s) => !s.hasData
+                ? Center(child: thumb)
+                : InteractiveViewer(
+                    maxScale: 6,
+                    child: Center(
+                      child: Image.network(s.data!, fit: BoxFit.contain,
+                          loadingBuilder: (_, child, prog) => prog == null
+                              ? child
+                              : Stack(alignment: Alignment.center, children: [thumb, const CircularProgressIndicator(color: Colors.white)])),
+                    ),
+                  ),
+          );
+        },
+      ),
+    );
+  }
+}

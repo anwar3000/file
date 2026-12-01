@@ -113,6 +113,7 @@ try {
                 if (!@rename($src, $dst)) { copy_any($src, $dst); delete_any($src); } // between different disks
             }
             else copy_any($src, $dst);
+            if (is_file($dst)) fp_put($dst);
         }
         json_out(['ok' => true]);
 
@@ -177,6 +178,7 @@ try {
         @chmod($dst, 0664);
         $mt = (int)param('mtime');
         if ($mt > 0) @touch($dst, $mt);
+        fp_put($dst);
         clean_tmp(SYS_DIR . '/tmp');
         json_out(['ok' => true, 'done' => true, 'name' => basename($dst)]);
 
@@ -443,6 +445,92 @@ try {
         echo "#EXTM3U\n";
         foreach (tv_items($u) as $it) echo '#EXTINF:-1,' . str_replace(["\n", ","], ' ', $it['name']) . "\n" . $base . $it['url'] . "\n";
         exit;
+
+    // ================= No-duplicate uploads =================
+    case 'exists_fp':
+        // Body JSON {fps:[...]} -> {found:{fp: "Drive/path"}} for files already on the server
+        $u = require_user();
+        $found = [];
+        foreach (array_slice(param_list('fps'), 0, 500) as $fp) {
+            $fp = (string)$fp;
+            foreach (fp_get($fp) as $abs) { $rel = abs_to_rel($u, $abs); if ($rel !== null) { $found[$fp] = $rel; break; } }
+        }
+        json_out(['found' => (object)$found]);
+
+    // ================= Duplicate finder =================
+    case 'duplicates':
+        $u = require_user();
+        @set_time_limit(0);
+        $rel = clean_rel(param('path'));
+        $roots = [];
+        if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
+        else $roots[$rel] = abs_path($u, $rel);
+        $start = microtime(true); $partial = false;
+        $bySize = []; $files = 0;
+        foreach ($roots as $baseRel => $base) {
+            if (!is_dir($base)) continue;
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach ($it as $f) {
+                if (!$f->isFile() || $f->getSize() < 1) continue;
+                $bySize[$f->getSize()][] = $f->getPathname();
+                $files++;
+                if (microtime(true) - $start > 40) { $partial = true; break 2; }
+            }
+        }
+        $groups = [];
+        foreach ($bySize as $size => $list) {
+            if (count($list) < 2) continue;
+            if (microtime(true) - $start > 80) { $partial = true; break; } // stay under Cloudflare's 100 s limit
+            $byFp = [];
+            foreach ($list as $abs) { $fp = file_fp($abs); if ($fp) { $byFp[$fp][] = $abs; fp_put($abs, $fp); } }
+            foreach ($byFp as $fp => $same) {
+                if (count($same) < 2) continue;
+                $g = [];
+                foreach ($same as $abs) {
+                    $r = abs_to_rel($u, $abs); if ($r === null) continue;
+                    $it2 = item_info($abs, basename($abs), dirname($r));
+                    $g[] = $it2;
+                }
+                usort($g, function ($a, $b) { return $a['mtime'] - $b['mtime'] ?: strcmp($a['path'], $b['path']); });
+                if (count($g) > 1) $groups[] = ['fp' => $fp, 'size' => (int)$size, 'wasted' => (int)$size * (count($g) - 1), 'files' => add_urls($u, $g)];
+            }
+        }
+        usort($groups, function ($a, $b) { return $b['wasted'] - $a['wasted']; });
+        $wasted = 0; foreach ($groups as $g) $wasted += $g['wasted'];
+        json_out(['path' => $rel, 'scanned' => $files, 'groups' => array_slice($groups, 0, 500), 'wasted' => $wasted,
+                  'partial' => $partial, 'seconds' => round(microtime(true) - $start, 1)]);
+
+    // ================= Photos timeline =================
+    case 'media':
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $offset = max(0, (int)param('offset')); $limit = min(300, max(1, (int)param('limit') ?: 120));
+        $roots = [];
+        if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
+        else $roots[$rel] = abs_path($u, $rel);
+        $all = [];
+        foreach ($roots as $baseRel => $base) {
+            if (!is_dir($base)) continue;
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach ($it as $f) {
+                if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+                $all[] = [$f->getMTime(), $f->getPathname(), $baseRel, $base];
+                if (count($all) >= 200000) break 2;
+            }
+        }
+        usort($all, function ($a, $b) { return $b[0] - $a[0]; });
+        $page = [];
+        foreach (array_slice($all, $offset, $limit) as $x) {
+            $r = $x[2] . substr($x[1], strlen($x[3]));
+            $page[] = item_info($x[1], basename($x[1]), dirname($r));
+        }
+        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page)]);
+
+    case 'load':
+        require_user();
+        json_out(quick_load());
 
     default:
         fail('Unknown action', 404);

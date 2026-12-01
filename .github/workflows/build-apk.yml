@@ -39,6 +39,8 @@ jobs:
           # Newer Kotlin for the photo / network plugins
           sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle || true
           rm -f test/widget_test.dart
+          # LLCT / Oxygen IoT launcher icons
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do cp branding/mipmap-$d/ic_launcher.png android/app/src/main/res/mipmap-$d/ic_launcher.png; done
           cat $M
 
       - run: flutter pub get

@@ -87,8 +87,8 @@ class Api {
   }
 
   /// GET with automatic retries for flaky mobile connections.
-  Future<Map<String, dynamic>> get(String action, [Map<String, String>? q]) => _retry(() async {
-        final r = await _client.get(_u(action, q), headers: _h).timeout(const Duration(seconds: 30));
+  Future<Map<String, dynamic>> get(String action, [Map<String, String>? q, Duration timeout = const Duration(seconds: 30)]) => _retry(() async {
+        final r = await _client.get(_u(action, q), headers: _h).timeout(timeout);
         return _handle(r);
       });
 
