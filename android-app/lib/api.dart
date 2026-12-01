@@ -20,17 +20,20 @@ class CloudItem {
   final int size, mtime;
   final String? kind, thumb;
   final int free, total;
-  final bool backup, ok;
+  final bool backup, ok, sd;
+  final String? mount;
   CloudItem.fromJson(Map<String, dynamic> j)
-      : free = (j['free'] ?? 0) as int,
-        total = (j['total'] ?? 0) as int,
+      : free = ((j['free'] ?? 0) as num).toInt(),
+        total = ((j['total'] ?? 0) as num).toInt(),
         backup = j['backup'] == true,
         ok = j['ok'] != false,
+        sd = j['sd'] == true,
+        mount = j['mount'],
         name = j['name'],
         path = j['path'],
         type = j['type'],
-        size = (j['size'] ?? 0) as int,
-        mtime = (j['mtime'] ?? 0) as int,
+        size = ((j['size'] ?? 0) as num).toInt(),
+        mtime = ((j['mtime'] ?? 0) as num).toInt(),
         kind = j['kind'],
         thumb = j['thumb'];
   bool get isDir => type != 'file';
@@ -119,7 +122,7 @@ class Api {
     token = j['token'];
     user = j['user'];
     admin = j['admin'] == true;
-    chunk = (j['chunk'] ?? chunk) as int;
+    chunk = ((j['chunk'] ?? chunk) as num).toInt();
     await _save();
   }
 
@@ -127,7 +130,7 @@ class Api {
 
   Future<Map<String, dynamic>> me() async {
     final j = await get('me');
-    chunk = (j['chunk'] ?? chunk) as int;
+    chunk = ((j['chunk'] ?? chunk) as num).toInt();
     drives = ((j['drives'] ?? []) as List).map((e) => CloudItem.fromJson(e)).toList();
     admin = j['admin'] == true;
     return j;
@@ -197,7 +200,7 @@ class Api {
     final uploadId = (id ?? hashId('$folder|$fname|$size')).replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     int offset = 0;
     try {
-      offset = ((await get('upload_status', {'id': uploadId}))['received'] ?? 0) as int;
+      offset = (((await get('upload_status', {'id': uploadId}))['received'] ?? 0) as num).toInt();
     } catch (_) {}
     if (offset > size) offset = 0;
     final raf = await file.open();
@@ -280,7 +283,7 @@ class Api {
   }
 }
 
-String fmtSize(int b) {
+String fmtSize(num b) {
   if (b <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   double v = b.toDouble();

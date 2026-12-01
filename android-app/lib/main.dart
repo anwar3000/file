@@ -730,7 +730,8 @@ class FilesPageState extends State<FilesPage> {
           ]),
           const Spacer(),
           Text(d.ok ? '${fmtSize(d.free)} free' : 'Not available', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
-          Text(d.ok ? '${fmtSize(used)} used of ${fmtSize(d.total)}' : 'Check the disk', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text(d.ok ? '${fmtSize(used)} used of ${fmtSize(d.total)}${d.sd ? '  ·  ⚠ on SD card' : ''}' : 'Check the disk',
+              style: const TextStyle(color: Colors.white70, fontSize: 12)),
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),

@@ -134,7 +134,7 @@ try {
         // How many bytes of an interrupted upload the server already has (for resume)
         $u = require_user();
         $part = part_file($u, param('id'));
-        json_out(['received' => is_file($part) ? filesize($part) : 0]);
+        json_out(['received' => is_file($part) ? fsize($part) : 0]);
 
     case 'upload':
         // Resumable chunked upload.
@@ -148,12 +148,12 @@ try {
             if (!@mkdir($dir, 0775, true)) fail('Could not create folder', 500);
         }
         $name = clean_name(param('name'));
-        $size = (int)param('size');
-        $offset = (int)param('offset');
+        $size = (float)param('size');
+        $offset = (float)param('offset');
         $part = part_file($u, param('id'));
-        $have = is_file($part) ? filesize($part) : 0;
-        if ($offset === 0 && $have > 0) { unlink($part); $have = 0; }
-        if ($offset !== $have) json_out(['error' => 'offset mismatch', 'received' => $have], 409);
+        $have = is_file($part) ? fsize($part) : 0;
+        if ($offset == 0 && $have > 0) { unlink($part); $have = 0; }
+        if ($offset != $have) json_out(['error' => 'offset mismatch', 'received' => $have], 409);
         if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             $err = isset($_FILES['file']) ? $_FILES['file']['error'] : 'none';
             fail('Upload chunk failed (error ' . $err . ')', 400);
@@ -163,12 +163,12 @@ try {
         stream_copy_to_stream($in, $out);
         fclose($in); fclose($out);
         clearstatcache(true, $part);
-        $have = filesize($part);
+        $have = fsize($part);
         if ($have < $size) json_out(['ok' => true, 'done' => false, 'received' => $have]);
         if ($have > $size) { unlink($part); fail('Size mismatch, please retry', 409); }
         $dst = $dir . '/' . $name;
         if (file_exists($dst)) {
-            if (param('dup') === 'skip' && is_file($dst) && filesize($dst) === $size) {
+            if (param('dup') === 'skip' && is_file($dst) && fsize($dst) == $size) {
                 unlink($part);
                 json_out(['ok' => true, 'done' => true, 'name' => $name, 'skipped' => true]);
             }
@@ -192,7 +192,7 @@ try {
         if (is_dir($dir)) foreach (param_list('files') as $f) {
             if (!is_array($f) || !isset($f['name'])) continue;
             $p = $dir . '/' . str_replace(['/', '\\'], '', $f['name']);
-            if (is_file($p) && (!isset($f['size']) || filesize($p) == $f['size'])) $found[] = $f['name'];
+            if (is_file($p) && (!isset($f['size']) || fsize($p) == (float)$f['size'])) $found[] = $f['name'];
         }
         json_out(['exists' => $found]);
 
@@ -299,7 +299,7 @@ try {
             $dirs[] = ['name' => $n, 'path' => "$p/$n"];
         }
         usort($dirs, function ($a, $b) { return strnatcasecmp($a['name'], $b['name']); });
-        json_out(['path' => $p, 'dirs' => $dirs, 'free' => (int)@disk_free_space($p), 'total' => (int)@disk_total_space($p)]);
+        json_out(['path' => $p, 'dirs' => $dirs, 'free' => dspace($p), 'total' => dspace($p, true), 'sd' => on_system_disk($p), 'mount' => mount_of($p)]);
 
     case 'drive_save':
         require_admin();
@@ -472,8 +472,10 @@ try {
             $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
                 RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
             foreach ($it as $f) {
-                if (!$f->isFile() || $f->getSize() < 1) continue;
-                $bySize[$f->getSize()][] = $f->getPathname();
+                if (!$f->isFile()) continue;
+                $sz = PHP_INT_SIZE >= 8 ? $f->getSize() : fsize($f->getPathname());
+                if ($sz < 1) continue;
+                $bySize[nstr($sz)][] = $f->getPathname();
                 $files++;
                 if (microtime(true) - $start > 40) { $partial = true; break 2; }
             }
@@ -493,10 +495,10 @@ try {
                     $g[] = $it2;
                 }
                 usort($g, function ($a, $b) { return $a['mtime'] - $b['mtime'] ?: strcmp($a['path'], $b['path']); });
-                if (count($g) > 1) $groups[] = ['fp' => $fp, 'size' => (int)$size, 'wasted' => (int)$size * (count($g) - 1), 'files' => add_urls($u, $g)];
+                if (count($g) > 1) $groups[] = ['fp' => $fp, 'size' => (float)$size, 'wasted' => (float)$size * (count($g) - 1), 'files' => add_urls($u, $g)];
             }
         }
-        usort($groups, function ($a, $b) { return $b['wasted'] - $a['wasted']; });
+        usort($groups, function ($a, $b) { return $b['wasted'] <=> $a['wasted']; });
         $wasted = 0; foreach ($groups as $g) $wasted += $g['wasted'];
         json_out(['path' => $rel, 'scanned' => $files, 'groups' => array_slice($groups, 0, 500), 'wasted' => $wasted,
                   'partial' => $partial, 'seconds' => round(microtime(true) - $start, 1)]);

@@ -202,7 +202,9 @@ class _ServerScreenState extends State<ServerScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(ok ? '${fmtSize(free)} free of ${fmtSize(total)} · ${fmtSize(used)} used' : 'Not available — disk missing or not writable',
                   style: TextStyle(color: ok ? Colors.black87 : Colors.red)),
-              if (d['dir'] != null) Text(d['dir'], style: const TextStyle(color: Colors.grey, fontSize: 12)),
+              if (d['dir'] != null) Text('${d['dir']}${d['mount'] != null ? '  ·  disk ${d['mount']}' : ''}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
+              if (d['sd'] == true)
+                const Text('⚠ On the SD card, not a separate disk — is the HDD mounted?', style: TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               _meter(_pct(used, total)),
             ]),

@@ -39,6 +39,39 @@ function param_list($k) {
     return is_array($d) ? $d : [$v];
 }
 
+
+// ---------- 64-bit safe sizes (Raspberry Pi OS often runs 32-bit PHP: ints overflow at 2 GB) ----------
+function fsize($f) {
+    if (PHP_INT_SIZE >= 8) { $s = @filesize($f); return $s === false ? 0 : $s; }
+    $st = @stat($f);
+    if (!$st) return 0;
+    $low = (float)sprintf('%u', $st['size']);               // size modulo 4 GB
+    $approx = (float)$st['blocks'] * 512.0;                 // allocated size, close to the real size
+    $k = max(0, round(($approx - $low) / 4294967296.0));
+    return $low + $k * 4294967296.0;
+}
+function dspace($p, $total = false) {
+    $v = $total ? @disk_total_space($p) : @disk_free_space($p);
+    return $v === false ? 0 : (float)$v;                     // these return float: never cast to int
+}
+function nstr($n) { return sprintf('%.0f', $n); }           // number as text, no overflow
+function big32($size) { return PHP_INT_SIZE < 8 && $size > 2147483000; }
+// Is this folder on the system disk (SD card) rather than a separate drive?
+function on_system_disk($p) {
+    $a = @stat($p); $b = @stat('/');
+    return $a && $b && $a['dev'] === $b['dev'];
+}
+function mount_of($p) {
+    $best = '/';
+    foreach (explode("\n", (string)@file_get_contents('/proc/mounts')) as $line) {
+        $f = preg_split('/\s+/', $line);
+        if (count($f) < 2) continue;
+        $mp = str_replace('\040', ' ', $f[1]);
+        if (($p === $mp || strpos($p . '/', rtrim($mp, '/') . '/') === 0) && strlen($mp) > strlen($best)) $best = $mp;
+    }
+    return $best;
+}
+
 // ---------- storage helpers ----------
 function load_json($file) {
     $p = SYS_DIR . '/' . $file;
@@ -220,8 +253,9 @@ function drive_items($u) {
         $root = drive_root($u, $d);
         $ok = is_dir($root) && is_writable($root);
         $out[] = ['name' => $name, 'path' => $name, 'type' => 'drive', 'size' => 0,
-            'mtime' => (int)@filemtime($root), 'free' => (int)@disk_free_space($root),
-            'total' => (int)@disk_total_space($root), 'backup' => !empty($d['backup']), 'ok' => $ok];
+            'mtime' => (int)@filemtime($root), 'free' => dspace($root), 'total' => dspace($root, true),
+            'backup' => !empty($d['backup']), 'ok' => $ok, 'mount' => mount_of(realpath($root) ?: $root),
+            'sd' => on_system_disk($root)];
     }
     return $out;
 }
@@ -243,7 +277,7 @@ function item_info($abs, $name, $parentRel) {
         'name' => $name,
         'path' => ($parentRel === '' ? '' : $parentRel . '/') . $name,
         'type' => $isDir ? 'dir' : 'file',
-        'size' => $isDir ? 0 : (int)@filesize($abs),
+        'size' => $isDir ? 0 : fsize($abs),
         'mtime' => (int)@filemtime($abs),
     ];
 }
@@ -270,7 +304,7 @@ function copy_any($src, $dst) {
 function dir_size($p) {
     $s = 0;
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($p, FilesystemIterator::SKIP_DOTS));
-    foreach ($it as $f) if ($f->isFile()) $s += $f->getSize();
+    foreach ($it as $f) if ($f->isFile()) $s += fsize($f->getPathname());
     return $s;
 }
 function disk_info($u) {
@@ -307,33 +341,39 @@ function mime_of($f) {
     return isset($map[$ext]) ? $map[$ext] : 'application/octet-stream';
 }
 function send_file($f, $inline) {
-    $size = filesize($f);
+    $size = fsize($f);
     $mime = mime_of($f);
     // Never render svg/html inline from the same origin (script injection)
     if ($mime === 'image/svg+xml') $inline = false;
-    $start = 0; $end = $size - 1;
+    $start = 0.0; $end = $size - 1;
     header('Accept-Ranges: bytes');
     if (isset($_SERVER['HTTP_RANGE']) && preg_match('/bytes=(\d*)-(\d*)/', $_SERVER['HTTP_RANGE'], $m)) {
-        if ($m[1] === '' && $m[2] !== '') { $start = max(0, $size - (int)$m[2]); }
-        else { $start = (int)$m[1]; if ($m[2] !== '') $end = min((int)$m[2], $size - 1); }
+        if ($m[1] === '' && $m[2] !== '') { $start = max(0, $size - (float)$m[2]); }
+        else { $start = (float)$m[1]; if ($m[2] !== '') $end = min((float)$m[2], $size - 1); }
         if ($start > $end || $start >= $size) {
-            http_response_code(416); header("Content-Range: bytes */$size"); exit;
+            http_response_code(416); header('Content-Range: bytes */' . nstr($size)); exit;
         }
         http_response_code(206);
-        header("Content-Range: bytes $start-$end/$size");
+        header('Content-Range: bytes ' . nstr($start) . '-' . nstr($end) . '/' . nstr($size));
     }
+    $len = $end - $start + 1;
     $name = basename($f);
     header('Content-Type: ' . $mime);
     header('X-Content-Type-Options: nosniff');
-    header('Content-Length: ' . ($end - $start + 1));
+    header('Content-Length: ' . nstr($len));
     header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') .
         "; filename=\"" . str_replace('"', '', $name) . "\"; filename*=UTF-8''" . rawurlencode($name));
     header('Cache-Control: private, max-age=3600');
     @set_time_limit(0);
     while (ob_get_level()) ob_end_clean();
+    if (big32($size)) {
+        // 32-bit PHP cannot seek past 2 GB: let the system stream that part
+        passthru('tail -c +' . nstr($start + 1) . ' ' . escapeshellarg($f) . ' | head -c ' . nstr($len));
+        exit;
+    }
     $fh = fopen($f, 'rb');
-    fseek($fh, $start);
-    $left = $end - $start + 1;
+    fseek($fh, (int)$start);
+    $left = (int)$len;
     while ($left > 0 && !feof($fh) && !connection_aborted()) {
         $buf = fread($fh, min(1048576, $left));
         echo $buf; flush();
@@ -360,7 +400,7 @@ function send_zip($dir) {
     $name = basename($dir) . '.zip';
     while (ob_get_level()) ob_end_clean();
     header('Content-Type: application/zip');
-    header('Content-Length: ' . filesize($tmp));
+    header('Content-Length: ' . nstr(fsize($tmp)));
     header("Content-Disposition: attachment; filename=\"" . str_replace('"', '', $name) . "\"; filename*=UTF-8''" . rawurlencode($name));
     readfile($tmp);
     unlink($tmp);
@@ -390,7 +430,7 @@ function add_urls($u, $items) {
 function send_thumb($f) {
     $dir = SYS_DIR . '/thumbs';
     if (!is_dir($dir)) @mkdir($dir, 0770, true);
-    $key = sha1($f . '|' . filesize($f) . '|' . filemtime($f));
+    $key = sha1($f . '|' . nstr(fsize($f)) . '|' . filemtime($f));
     $t = $dir . '/' . substr($key, 0, 2) . '/' . $key . '.jpg';
     if (!is_file($t)) {
         @mkdir(dirname($t), 0770, true);
@@ -415,7 +455,7 @@ function make_thumb($src, $dst, $max = 320) {
             @shell_exec(escapeshellarg($ff) . ' -loglevel error -y -i ' . escapeshellarg($src) .
                 ' -frames:v 1 -vf "scale=' . $max . ':-2" ' . escapeshellarg($dst) . ' 2>&1');
         }
-        return is_file($dst) && filesize($dst) > 0;
+        return is_file($dst) && fsize($dst) > 0;
     }
     if (!function_exists('imagecreatetruecolor')) return false;
     $info = @getimagesize($src);
@@ -532,10 +572,10 @@ function disk_list() {
         $mp = str_replace('\040', ' ', $f[1]);
         if (strpos($mp, '/boot') === 0 || strpos($mp, '/snap') === 0 || isset($seen[$f[0]])) continue;
         $seen[$f[0]] = 1;
-        $total = (int)@disk_total_space($mp);
+        $total = dspace($mp, true);
         if ($total <= 0) continue;
         $out[] = ['device' => $f[0], 'mount' => $mp, 'fs' => $f[2], 'total' => $total,
-            'free' => (int)@disk_free_space($mp), 'system' => $mp === '/'];
+            'free' => dspace($mp), 'system' => $mp === '/'];
     }
     return $out;
 }
@@ -587,17 +627,20 @@ function read_n($h, $n) {
     return $s;
 }
 function file_fp($f) {
-    $size = @filesize($f);
-    if ($size === false) return null;
+    if (!is_file($f)) return null;
+    $size = fsize($f);
     $h = @fopen($f, 'rb');
     if (!$h) return null;
-    $headLen = min(65536, $size);
+    $headLen = (int)min(65536, $size);
     $head = read_n($h, $headLen);
-    $tailLen = min(65536, $size - $headLen);
+    $tailLen = (int)min(65536, $size - $headLen);
     $tail = '';
-    if ($tailLen > 0) { fseek($h, $size - $tailLen); $tail = read_n($h, $tailLen); }
+    if ($tailLen > 0) {
+        if (big32($size)) $tail = (string)shell_exec('tail -c ' . $tailLen . ' ' . escapeshellarg($f));
+        else { fseek($h, (int)($size - $tailLen)); $tail = read_n($h, $tailLen); }
+    }
     fclose($h);
-    return $size . '-' . sha1($head . $tail);
+    return nstr($size) . '-' . sha1($head . $tail);
 }
 function fp_file($fp) {
     if (!preg_match('/^\d+-[0-9a-f]{40}$/', $fp)) return null;
@@ -617,9 +660,9 @@ function fp_put($abs, $fp = null) {
 function fp_get($fp) {
     $p = fp_file($fp);
     if (!$p || !is_file($p)) return [];
-    $size = (int)substr($fp, 0, strpos($fp, '-'));
+    $size = substr($fp, 0, strpos($fp, '-'));
     $list = json_decode(file_get_contents($p), true) ?: [];
-    $live = array_values(array_filter($list, function ($a) use ($size) { return is_file($a) && filesize($a) === $size; }));
+    $live = array_values(array_filter($list, function ($a) use ($size) { return is_file($a) && nstr(fsize($a)) === $size; }));
     if (count($live) !== count($list)) { if ($live) @file_put_contents($p, json_encode($live)); else @unlink($p); }
     return $live;
 }

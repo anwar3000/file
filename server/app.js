@@ -140,7 +140,7 @@ function render() {
       <div class="ic">${it.thumb ? `<img loading="lazy" src="${esc(it.thumb)}" onerror="this.replaceWith(document.createTextNode('${icon(it)}'))">` : icon(it)}</div>
       ${it.kind === 'video' && grid ? '<span class="badge">▶</span>' : ''}
       <div class="nm"><b title="${esc(it.name)}">${esc(it.name)}</b>
-        <small>${it.type === 'drive' ? (it.ok === false ? 'Not available — check the disk' : fmtSize(it.free) + ' free of ' + fmtSize(it.total) + (it.backup ? ' · 📷 photo backup' : '')) : (it.type === 'dir' ? 'Folder' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)}${searchQ ? ' · /' + esc(it.path.split('/').slice(0, -1).join('/')) : ''}</small></div>
+        <small>${it.type === 'drive' ? (it.ok === false ? 'Not available — check the disk' : fmtSize(it.free) + ' free of ' + fmtSize(it.total) + (it.backup ? ' · 📷 photo backup' : '') + (it.sd ? ' · ⚠ on SD card' : '')) : (it.type === 'dir' ? 'Folder' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)}${searchQ ? ' · /' + esc(it.path.split('/').slice(0, -1).join('/')) : ''}</small></div>
       ${it.type === 'drive' ? '' : '<button class="more" title="More">⋯</button>'}
     </div>`).join('');
   list.querySelectorAll('.row').forEach(row => {
@@ -532,9 +532,9 @@ async function loadStatus(full) {
   $('#srvInfo').textContent = `${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`;
   $('#driveList').innerHTML = st.drives.map(d => {
     const used = d.total - d.free, p = pct(used, d.total);
-    return `<div class="drow"><div class="t"><div><b>💽 ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}</div>
+    return `<div class="drow"><div class="t"><div><b>💽 ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.sd ? '<span class="tag red" title="This folder is on the boot SD card, not on a separate disk">⚠ on SD card</span>' : ''}</div>
       ${ME.admin ? `<div class="acts"><button class="btn sm" data-de="${esc(d.name)}">Edit</button><button class="btn sm danger" data-dd="${esc(d.name)}">Remove</button></div>` : ''}</div>
-      <div class="meta">${d.ok ? fmtSize(used) + ' used · <b>' + fmtSize(d.free) + ' free</b> of ' + fmtSize(d.total) + ' (' + p + '%)' : 'Disk missing or not writable'}${d.dir ? ' · ' + esc(d.dir) : ''}</div>
+      <div class="meta">${d.ok ? fmtSize(used) + ' used · <b>' + fmtSize(d.free) + ' free</b> of ' + fmtSize(d.total) + ' (' + p + '%)' : 'Disk missing or not writable'}${d.dir ? ' · ' + esc(d.dir) : ''}${d.mount ? ' · disk: ' + esc(d.mount) : ''}</div>
       ${bar(p)}</div>`;
   }).join('');
   if (ME.admin) {
@@ -564,7 +564,7 @@ async function driveDialog(d) {
         const browse = async (path) => {
           let j; try { j = await api('fs_browse', { path }, 'GET'); } catch (e) { toast(e.message); return; }
           $('#dvBrowse').classList.remove('hidden');
-          $('#dvAt').textContent = j.path ? j.path + ' · ' + fmtSize(j.free) + ' free' : 'Choose a location';
+          $('#dvAt').textContent = j.path ? j.path + ' · ' + fmtSize(j.free) + ' free of ' + fmtSize(j.total) + (j.sd ? ' · ⚠ this is the SD card, not the HDD (is the disk mounted?)' : ' · disk: ' + j.mount) : 'Choose a location';
           let h = j.path ? `<div data-p="${esc(j.path.split('/').slice(0, -1).join('/') || '')}">⬆ Up</div><div data-use="${esc(j.path)}"><b>✓ Use this folder</b></div>` : '';
           if (!j.path && j.disks) h += j.disks.filter(x => !x.system).map(x => `<div data-p="${esc(x.mount)}">💽 ${esc(x.mount)} <span class="muted">(${x.fs}, ${fmtSize(x.free)} free of ${fmtSize(x.total)})</span></div>`).join('');
           h += j.dirs.map(x => `<div data-p="${esc(x.path)}">📁 ${esc(x.name)}</div>`).join('');

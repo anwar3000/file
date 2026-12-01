@@ -16,7 +16,7 @@ if (is_file($f)) {
     if (isset($_GET['dl'])) send_file($f, false);
     if (isset($_GET['view'])) send_file($f, true);
     $name = htmlspecialchars(basename($f));
-    $size = filesize($f);
+    $size = fsize($f);
     $kind = media_kind($f);
     $q = 's=' . urlencode($tok) . ($sub !== '' ? '&f=' . urlencode($sub) : '');
     ?><!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
