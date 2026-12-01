@@ -15,7 +15,10 @@ apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || ap
 a2enmod headers >/dev/null || true
 
 # rclone: Google Drive import (downloads straight to this server, not through Cloudflare)
-if ! command -v rclone >/dev/null 2>&1; then
+# Needs rclone 1.60+ (the Buster package, 1.45, is too old for Google sign-in)
+RCV=$(rclone version 2>/dev/null | head -1 | sed -n 's/^rclone v\([0-9]*\)\.\([0-9]*\).*/\1\2/p')
+if [ -z "$RCV" ] || [ "${RCV:-0}" -lt 160 ]; then
+  apt-get remove -y rclone >/dev/null 2>&1 || true
   apt-get install -y curl unzip >/dev/null 2>&1 || true
   curl -fsSL https://rclone.org/install.sh | bash || echo "WARNING: rclone install failed (Google Drive import unavailable)"
 fi
