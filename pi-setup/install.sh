@@ -1,0 +1,45 @@
+#!/bin/bash
+# Pi Cloud installer for Raspberry Pi (Raspbian Buster / Bullseye / Bookworm, Apache + PHP)
+# Usage:  sudo bash install.sh [storage-folder]
+#   storage-folder defaults to /srv/picloud  (use your USB drive, e.g. /mnt/usb/picloud)
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DATA="${1:-/srv/picloud}"
+WEB=/var/www/html/picloud
+
+echo "== Pi Cloud install  (files go to $DATA) =="
+apt-get update -qq || true
+# Thumbnails (gd, exif), folder zip download (zip), video thumbnails (ffmpeg)
+PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true
+a2enmod headers >/dev/null || true
+
+mkdir -p "$WEB" "$DATA/files" "$DATA/system"
+cp -r "$HERE/../server/"* "$WEB/"
+# Keep existing local settings on re-install
+if [ "$DATA" != "/srv/picloud" ] && [ ! -f "$WEB/config.local.php" ]; then
+  cat > "$WEB/config.local.php" <<CONF
+<?php
+define('STORAGE_ROOT', '$DATA/files');
+define('SYS_DIR', '$DATA/system');
+CONF
+fi
+chown -R www-data:www-data "$WEB" "$DATA"
+chmod 750 "$DATA/system"
+
+cp "$HERE/picloud.conf" /etc/apache2/sites-available/picloud.conf
+a2ensite picloud >/dev/null
+apache2ctl configtest
+systemctl reload apache2 || systemctl restart apache2
+
+if [ -z "$(sudo -u www-data php $WEB/users.php list)" ]; then
+  read -p "Create first user - username: " U
+  read -s -p "Password (min 6): " P; echo
+  sudo -u www-data php "$WEB/users.php" add "$U" "$P"
+fi
+
+IP=$(hostname -I | awk '{print $1}')
+echo
+echo "Done. Open http://$IP:4045 on your network."
+echo "Cloudflare Tunnel: add a public hostname (e.g. cloud.llct.ae) -> http://localhost:4045"
+echo "Add users later:  sudo -u www-data php $WEB/users.php add <name> <password> [own-folder]"

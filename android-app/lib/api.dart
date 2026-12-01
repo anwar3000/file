@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ApiError implements Exception {
+  final String message;
+  final int status;
+  final Map<String, dynamic> data;
+  ApiError(this.message, this.status, [this.data = const {}]);
+  @override
+  String toString() => message;
+}
+
+class CloudItem {
+  final String name, path, type;
+  final int size, mtime;
+  final String? kind, thumb;
+  CloudItem.fromJson(Map<String, dynamic> j)
+      : name = j['name'],
+        path = j['path'],
+        type = j['type'],
+        size = (j['size'] ?? 0) as int,
+        mtime = (j['mtime'] ?? 0) as int,
+        kind = j['kind'],
+        thumb = j['thumb'];
+  bool get isDir => type == 'dir';
+}
+
+/// Talks to the Pi Cloud server (api.php) on the Raspberry Pi.
+class Api {
+  static final Api I = Api._();
+  Api._();
+
+  final http.Client _client = http.Client();
+  String server = ''; // e.g. https://cloud.llct.ae
+  String token = '';
+  String user = '';
+  int chunk = 10 * 1024 * 1024;
+
+  Future<bool> restore() async {
+    final p = await SharedPreferences.getInstance();
+    server = p.getString('server') ?? '';
+    token = p.getString('token') ?? '';
+    user = p.getString('user') ?? '';
+    return server.isNotEmpty && token.isNotEmpty;
+  }
+
+  Future<void> _save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('server', server);
+    await p.setString('token', token);
+    await p.setString('user', user);
+  }
+
+  Future<void> logout() async {
+    token = '';
+    final p = await SharedPreferences.getInstance();
+    await p.remove('token');
+  }
+
+  String url(String rel) => '$server/$rel';
+  Uri _u(String action, [Map<String, String>? q]) =>
+      Uri.parse('$server/api.php').replace(queryParameters: {'action': action, ...?q});
+  Map<String, String> get _h => {if (token.isNotEmpty) 'Authorization': 'Bearer $token'};
+
+  Future<Map<String, dynamic>> _handle(http.Response r) async {
+    Map<String, dynamic> j;
+    try {
+      j = jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (_) {
+      j = {'error': 'Server error (${r.statusCode})'};
+    }
+    if (r.statusCode >= 400) throw ApiError(j['error']?.toString() ?? 'Error ${r.statusCode}', r.statusCode, j);
+    return j;
+  }
+
+  /// GET with automatic retries for flaky mobile connections.
+  Future<Map<String, dynamic>> get(String action, [Map<String, String>? q]) => _retry(() async {
+        final r = await _client.get(_u(action, q), headers: _h).timeout(const Duration(seconds: 30));
+        return _handle(r);
+      });
+
+  Future<Map<String, dynamic>> post(String action, Map<String, dynamic> body) => _retry(() async {
+        final r = await _client
+            .post(_u(action), headers: {..._h, 'Content-Type': 'application/json'}, body: jsonEncode(body))
+            .timeout(const Duration(seconds: 60));
+        return _handle(r);
+      });
+
+  Future<T> _retry<T>(Future<T> Function() fn, {int tries = 3}) async {
+    for (var i = 0;; i++) {
+      try {
+        return await fn();
+      } on ApiError {
+        rethrow;
+      } catch (e) {
+        if (i + 1 >= tries) throw ApiError('Cannot reach server. Check your connection.', 0);
+        await Future.delayed(Duration(seconds: 1 << i));
+      }
+    }
+  }
+
+  Future<void> login(String srv, String u, String p) async {
+    server = srv.trim().replaceAll(RegExp(r'/+$'), '');
+    if (!server.startsWith('http')) server = 'https://$server';
+    final j = await post('login', {'user': u, 'pass': p});
+    token = j['token'];
+    user = j['user'];
+    chunk = (j['chunk'] ?? chunk) as int;
+    await _save();
+  }
+
+  Future<Map<String, dynamic>> me() async {
+    final j = await get('me');
+    chunk = (j['chunk'] ?? chunk) as int;
+    return j;
+  }
+
+  Future<List<CloudItem>> list(String path) async {
+    final j = await get('list', {'path': path});
+    return (j['items'] as List).map((e) => CloudItem.fromJson(e)).toList();
+  }
+
+  Future<List<CloudItem>> search(String path, String q) async {
+    final j = await get('search', {'path': path, 'q': q});
+    return (j['items'] as List).map((e) => CloudItem.fromJson(e)).toList();
+  }
+
+  Future<void> mkdir(String path, String name) => post('mkdir', {'path': path, 'name': name});
+  Future<void> rename(String path, String name) => post('rename', {'path': path, 'name': name});
+  Future<void> delete(List<String> paths) => post('delete', {'paths': paths});
+  Future<void> move(List<String> paths, String dest) => post('move', {'paths': paths, 'dest': dest});
+  Future<void> copy(List<String> paths, String dest) => post('copy', {'paths': paths, 'dest': dest});
+
+  Future<String> shareLink(String path) async {
+    final j = await post('share_create', {'path': path});
+    return url(j['url']);
+  }
+
+  Future<String> downloadUrl(String path) async {
+    final j = await get('link', {'path': path});
+    return url(j['url']);
+  }
+
+  Future<Set<String>> existing(String path, List<Map<String, dynamic>> files) async {
+    final j = await post('exists', {'path': path, 'files': files});
+    return (j['exists'] as List).map((e) => e.toString()).toSet();
+  }
+
+  /// Resumable chunked upload. Survives network drops: asks the server how much it
+  /// already has and continues from there. Returns the saved file name.
+  Future<String> upload(
+    File file,
+    String folder, {
+    String? name,
+    String? id,
+    bool skipDuplicate = false,
+    int? mtime,
+    void Function(int sent, int total)? onProgress,
+    bool Function()? cancelled,
+  }) async {
+    final size = await file.length();
+    final fname = name ?? file.uri.pathSegments.last;
+    final uploadId = (id ?? hashId('$folder|$fname|$size')).replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    int offset = 0;
+    try {
+      offset = ((await get('upload_status', {'id': uploadId}))['received'] ?? 0) as int;
+    } catch (_) {}
+    if (offset > size) offset = 0;
+    final raf = await file.open();
+    int fails = 0;
+    try {
+      while (true) {
+        if (cancelled?.call() == true) throw ApiError('Cancelled', -1);
+        final len = min(chunk, size - offset);
+        await raf.setPosition(offset);
+        final bytes = await raf.read(len);
+        final req = http.MultipartRequest('POST', _u('upload'))
+          ..headers.addAll(_h)
+          ..fields.addAll({
+            'path': folder,
+            'name': fname,
+            'id': uploadId,
+            'offset': '$offset',
+            'size': '$size',
+            'mkdirs': '1',
+            if (skipDuplicate) 'dup': 'skip',
+            if (mtime != null) 'mtime': '$mtime',
+          })
+          ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'chunk'));
+        try {
+          final res = await http.Response.fromStream(
+              await _client.send(req).timeout(const Duration(minutes: 3)));
+          final j = await _handle(res);
+          fails = 0;
+          if (j['done'] == true) {
+            onProgress?.call(size, size);
+            return j['name']?.toString() ?? fname;
+          }
+          offset = (j['received'] as num).toInt();
+          onProgress?.call(offset, size);
+        } on ApiError catch (e) {
+          if (e.status == 409 && e.data['received'] is num) {
+            offset = (e.data['received'] as num).toInt();
+            continue;
+          }
+          if (e.status == 401 || e.status == 404 || e.status == 400) rethrow;
+          if (++fails > 6) rethrow;
+          await Future.delayed(Duration(seconds: min(30, 1 << fails)));
+        } catch (e) {
+          // network drop / timeout: back off and resume
+          if (++fails > 6) throw ApiError('Upload interrupted. It will resume next time.', 0);
+          await Future.delayed(Duration(seconds: min(30, 1 << fails)));
+        }
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// Streams a file to disk with progress.
+  Future<File> download(String path, File dest, {void Function(int got, int total)? onProgress}) async {
+    final u = await downloadUrl(path);
+    final res = await _client.send(http.Request('GET', Uri.parse(u)));
+    if (res.statusCode != 200) throw ApiError('Download failed (${res.statusCode})', res.statusCode);
+    final total = res.contentLength ?? 0;
+    final tmp = File('${dest.path}.part');
+    final sink = tmp.openWrite();
+    int got = 0;
+    await for (final c in res.stream) {
+      sink.add(c);
+      got += c.length;
+      onProgress?.call(got, total);
+    }
+    await sink.close();
+    if (await dest.exists()) await dest.delete();
+    return tmp.rename(dest.path);
+  }
+
+  static String hashId(String s) {
+    var h1 = 0x811c9dc5, h2 = 0;
+    for (final c in s.codeUnits) {
+      h1 = ((h1 ^ c) * 16777619) & 0xffffffff;
+      h2 = (h2 * 31 + c) & 0x7fffffff;
+    }
+    return 'a${h1.toRadixString(36)}${h2.toRadixString(36)}';
+  }
+}
+
+String fmtSize(int b) {
+  if (b <= 0) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  double v = b.toDouble();
+  int i = 0;
+  while (v >= 1024 && i < 4) {
+    v /= 1024;
+    i++;
+  }
+  return '${i == 0 ? v.toInt() : v.toStringAsFixed(1)} ${u[i]}';
+}

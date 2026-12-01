@@ -1,0 +1,392 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import 'api.dart';
+
+/// Backs up the phone's photos & videos to the Pi:
+///   Camera Backup/<phone name>/YYYY-MM/<original file name>
+/// Keeps a local record of what's done, double-checks the server so a reinstall
+/// doesn't upload everything again, and resumes interrupted uploads.
+class BackupService extends ChangeNotifier {
+  static final BackupService I = BackupService._();
+  BackupService._();
+
+  // settings
+  bool auto = true;
+  bool wifiOnly = true;
+  bool videos = true;
+  String phoneName = 'My Phone';
+
+  // state
+  bool running = false;
+  String status = '';
+  int pending = 0;
+  int doneCount = 0;
+  int failed = 0;
+  int bytesSent = 0;
+  double fileProgress = 0;
+  String currentName = '';
+  DateTime? lastRun;
+  bool _stop = false;
+  Set<String> _done = {};
+
+  Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    auto = p.getBool('bk_auto') ?? true;
+    wifiOnly = p.getBool('bk_wifi') ?? true;
+    videos = p.getBool('bk_videos') ?? true;
+    phoneName = p.getString('bk_name') ?? 'My Phone';
+    final lr = p.getInt('bk_last');
+    lastRun = lr == null ? null : DateTime.fromMillisecondsSinceEpoch(lr);
+    try {
+      final f = await _doneFile();
+      if (await f.exists()) _done = (jsonDecode(await f.readAsString()) as List).cast<String>().toSet();
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> saveSettings() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('bk_auto', auto);
+    await p.setBool('bk_wifi', wifiOnly);
+    await p.setBool('bk_videos', videos);
+    await p.setString('bk_name', phoneName.trim().isEmpty ? 'My Phone' : phoneName.trim());
+    notifyListeners();
+  }
+
+  Future<File> _doneFile() async => File('${(await getApplicationSupportDirectory()).path}/backed_up.json');
+  Future<void> _saveDone() async => (await _doneFile()).writeAsString(jsonEncode(_done.toList()));
+
+  void stop() {
+    _stop = true;
+    status = 'Stopping…';
+    notifyListeners();
+  }
+
+  void _set(String s) {
+    status = s;
+    notifyListeners();
+  }
+
+  Future<bool> _networkOk() async {
+    if (!wifiOnly) return true;
+    final c = await Connectivity().checkConnectivity();
+    return c.contains(ConnectivityResult.wifi) || c.contains(ConnectivityResult.ethernet);
+  }
+
+  String _key(AssetEntity a) => '${a.id}|${a.createDateSecond}';
+
+  Future<void> run({bool fromAuto = false}) async {
+    if (running) return;
+    running = true;
+    _stop = false;
+    failed = 0;
+    doneCount = 0;
+    bytesSent = 0;
+    _set('Checking…');
+    try {
+      final perm = await PhotoManager.requestPermissionExtend(
+        requestOption: PermissionRequestOption(
+          androidPermission: AndroidPermission(type: RequestType.common, mediaLocation: true),
+        ),
+      );
+      if (!perm.hasAccess) {
+        _set('Allow access to Photos & Videos to back them up.');
+        return;
+      }
+      if (!await _networkOk()) {
+        _set('Waiting for Wi-Fi (Wi-Fi only is on).');
+        return;
+      }
+      await WakelockPlus.enable();
+
+      final albums = await PhotoManager.getAssetPathList(
+        type: videos ? RequestType.common : RequestType.image,
+        onlyAll: true,
+      );
+      if (albums.isEmpty) {
+        _set('No photos found.');
+        return;
+      }
+      final all = albums.first;
+      final count = await all.assetCountAsync;
+
+      // Collect everything not yet backed up
+      final todo = <AssetEntity>[];
+      for (var page = 0; page * 500 < count; page++) {
+        final list = await all.getAssetListPaged(page: page, size: 500);
+        for (final a in list) {
+          if (a.type != AssetType.image && a.type != AssetType.video) continue;
+          if (!_done.contains(_key(a))) todo.add(a);
+        }
+      }
+      pending = todo.length;
+      if (todo.isEmpty) {
+        _set('All photos & videos are backed up ✓');
+        await _finish();
+        return;
+      }
+
+      // Oldest first so months complete in order
+      todo.sort((a, b) => (a.createDateSecond ?? 0).compareTo(b.createDateSecond ?? 0));
+
+      for (var i = 0; i < todo.length; i += 40) {
+        if (_stop) break;
+        if (!await _networkOk()) {
+          _set('Paused: Wi-Fi disconnected.');
+          break;
+        }
+        final batch = todo.sublist(i, i + 40 > todo.length ? todo.length : i + 40);
+
+        // Resolve files and ask the server which ones it already has (handles reinstall)
+        final infos = <_Item>[];
+        for (final a in batch) {
+          final f = await a.originFile;
+          if (f == null) continue;
+          final t = (await a.titleAsync).trim();
+          final name = t.isEmpty ? '${a.id}.${a.type == AssetType.video ? 'mp4' : 'jpg'}' : t;
+          final d = a.createDateTime;
+          final folder = 'Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
+          infos.add(_Item(a, f, name, await f.length(), folder));
+        }
+        final byFolder = <String, List<_Item>>{};
+        for (final it in infos) {
+          byFolder.putIfAbsent(it.folder, () => []).add(it);
+        }
+        for (final e in byFolder.entries) {
+          try {
+            final have = await Api.I.existing(e.key, e.value.map((x) => {'name': x.name, 'size': x.size}).toList());
+            for (final x in e.value) {
+              if (have.contains(x.name)) {
+                _done.add(_key(x.asset));
+                x.skip = true;
+                doneCount++;
+                pending--;
+              }
+            }
+          } catch (_) {}
+        }
+        await _saveDone();
+        notifyListeners();
+
+        for (final it in infos) {
+          if (_stop) break;
+          if (it.skip) continue;
+          currentName = it.name;
+          fileProgress = 0;
+          _set('Backing up ${doneCount + 1} of ${doneCount + pending}');
+          try {
+            await Api.I.upload(
+              it.file,
+              it.folder,
+              name: it.name,
+              id: Api.hashId('${it.asset.id}|${it.size}'),
+              skipDuplicate: true,
+              mtime: it.asset.createDateSecond,
+              cancelled: () => _stop,
+              onProgress: (s, t) {
+                fileProgress = t == 0 ? 1 : s / t;
+                notifyListeners();
+              },
+            );
+            bytesSent += it.size;
+            _done.add(_key(it.asset));
+            doneCount++;
+            pending--;
+            if (doneCount % 5 == 0) await _saveDone();
+          } on ApiError catch (e) {
+            if (e.status == -1) break; // stopped
+            if (e.status == 401) {
+              _set('Signed out — please sign in again.');
+              return;
+            }
+            failed++;
+            if (e.status == 0) {
+              // Connection is gone: stop now, resume next time.
+              _set('Connection lost. Will resume next time.');
+              await _saveDone();
+              return;
+            }
+          }
+        }
+      }
+      await _saveDone();
+      if (_stop) {
+        _set('Stopped. $pending left.');
+      } else if (pending <= 0) {
+        _set('All photos & videos are backed up ✓');
+      } else {
+        _set('Done for now. $pending left${failed > 0 ? ', $failed failed (will retry)' : ''}.');
+      }
+      await _finish();
+    } catch (e) {
+      _set('Backup error: $e');
+    } finally {
+      running = false;
+      currentName = '';
+      fileProgress = 0;
+      await WakelockPlus.disable();
+      notifyListeners();
+    }
+  }
+
+  Future<void> _finish() async {
+    lastRun = DateTime.now();
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('bk_last', lastRun!.millisecondsSinceEpoch);
+  }
+
+  Future<void> resetRecord() async {
+    _done.clear();
+    await _saveDone();
+    _set('Record cleared. Next backup re-checks everything with the server (no duplicates are uploaded).');
+  }
+}
+
+class _Item {
+  final AssetEntity asset;
+  final File file;
+  final String name;
+  final int size;
+  final String folder;
+  bool skip = false;
+  _Item(this.asset, this.file, this.name, this.size, this.folder);
+}
+
+class BackupScreen extends StatefulWidget {
+  const BackupScreen({super.key});
+  @override
+  State<BackupScreen> createState() => _BackupScreenState();
+}
+
+class _BackupScreenState extends State<BackupScreen> {
+  final b = BackupService.I;
+  late final TextEditingController nameCtl = TextEditingController(text: b.phoneName);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Photos & Videos backup')),
+      body: ListenableBuilder(
+        listenable: b,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Icon(b.running ? Icons.cloud_upload : Icons.cloud_done,
+                        size: 36, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Text(b.status.isEmpty ? 'Ready' : b.status,
+                            style: Theme.of(context).textTheme.titleMedium)),
+                  ]),
+                  if (b.running && b.currentName.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(b.currentName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(value: b.fileProgress),
+                  ],
+                  const SizedBox(height: 12),
+                  Text('Uploaded this run: ${b.doneCount}  ·  ${fmtSize(b.bytesSent)}'
+                      '${b.pending > 0 ? '  ·  Left: ${b.pending}' : ''}'),
+                  if (b.lastRun != null)
+                    Text('Last finished: ${b.lastRun.toString().substring(0, 16)}',
+                        style: const TextStyle(color: Colors.grey)),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: b.running
+                        ? OutlinedButton.icon(onPressed: b.stop, icon: const Icon(Icons.stop), label: const Text('Stop'))
+                        : FilledButton.icon(
+                            onPressed: () => b.run(),
+                            icon: const Icon(Icons.backup),
+                            label: const Text('Back up now')),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text('Keep the app open while backing up — the screen stays on until it finishes.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              title: const Text('Back up automatically'),
+              subtitle: const Text('Every time you open the app'),
+              value: b.auto,
+              onChanged: (v) {
+                b.auto = v;
+                b.saveSettings();
+              },
+            ),
+            SwitchListTile(
+              title: const Text('Wi-Fi only'),
+              subtitle: const Text('Don\'t use mobile data'),
+              value: b.wifiOnly,
+              onChanged: (v) {
+                b.wifiOnly = v;
+                b.saveSettings();
+              },
+            ),
+            SwitchListTile(
+              title: const Text('Include videos'),
+              value: b.videos,
+              onChanged: (v) {
+                b.videos = v;
+                b.saveSettings();
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: TextField(
+                controller: nameCtl,
+                enabled: !b.running,
+                decoration: const InputDecoration(
+                    labelText: 'Phone name (backup folder)',
+                    helperText: 'Saved to: Camera Backup / <phone name> / YYYY-MM',
+                    border: OutlineInputBorder()),
+                onSubmitted: (v) {
+                  b.phoneName = v;
+                  b.saveSettings();
+                },
+                onChanged: (v) => b.phoneName = v,
+                onEditingComplete: () => b.saveSettings(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: b.running
+                  ? null
+                  : () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: const Text('Re-check all photos?'),
+                          content: const Text(
+                              'Clears this phone\'s backup record. The next backup checks every photo with the server again — files already there are skipped, nothing on the Pi is deleted.'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Re-check')),
+                          ],
+                        ),
+                      );
+                      if (ok == true) b.resetRecord();
+                    },
+              child: const Text('Re-check everything'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,13 @@
+# Flutter / Android build output
+android-app/build/
+android-app/.dart_tool/
+android-app/android/
+android-app/test/
+android-app/.flutter-plugins*
+android-app/.metadata
+android-app/pubspec.lock
+# Secrets / local settings — never commit
+*.keystore
+*.jks
+SIGNING_KEYSTORE_B64.txt
+server/config.local.php

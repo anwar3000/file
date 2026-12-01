@@ -1,0 +1,27 @@
+name: pi_cloud
+description: Pi Cloud - file manager and photo backup for your Raspberry Pi
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: 1.2.2
+  shared_preferences: 2.3.2
+  path_provider: 2.1.4
+  file_picker: 8.1.2
+  open_filex: 4.5.0
+  url_launcher: 6.3.0
+  photo_manager: 3.5.0
+  connectivity_plus: 6.0.5
+  wakelock_plus: 1.2.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

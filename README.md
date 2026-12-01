@@ -1,0 +1,58 @@
+# Pi Cloud v1.0.0 — file manager, cloud storage and photo backup on your Raspberry Pi
+
+Repo: https://github.com/anwar3000/file
+
+```
+server/        → web app + API (PHP 7.3+, runs on the Pi under Apache)
+pi-setup/      → install.sh + Apache site on port 4045
+android-app/   → Flutter Android app
+.github/workflows/build-apk.yml → builds the APK on every push to main
+```
+
+## 1. Install on the Pi (192.168.10.250)
+On the Pi:
+
+```bash
+git clone https://github.com/anwar3000/file pi-cloud   # private repo: use a GitHub token as the password
+cd pi-cloud/pi-setup
+sudo bash install.sh                      # files stored in /srv/picloud
+# or, to keep files on a USB / external disk (recommended for photos):
+sudo bash install.sh /mnt/usb/picloud
+```
+The installer adds php-gd / php-zip / ffmpeg (for photo and video thumbnails, and for folder zip downloads), sets up Apache on **port 4045**, and asks you to create the first user.
+Test it on your network at `http://192.168.10.250:4045`.
+
+Manage users:
+```bash
+sudo -u www-data php /var/www/html/picloud/users.php add shafi Pass123 shafi   # own private folder
+sudo -u www-data php /var/www/html/picloud/users.php pass anwar NewPass
+sudo -u www-data php /var/www/html/picloud/users.php list
+```
+A user without a folder name sees the whole storage. A user with a folder name sees only that folder.
+
+To update later: `cd pi-cloud && git pull && sudo bash pi-setup/install.sh` (users and files are kept).
+
+## 2. Cloudflare
+In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:
+- Subdomain `cloud`, domain `llct.ae` → Service `HTTP` → `localhost:4045`
+
+Uploads are sent in 10 MB pieces, so Cloudflare's 100 MB upload limit doesn't matter. A file of any size works, and an interrupted upload continues where it stopped.
+
+## 3. Android app (APK built by GitHub)
+1. Every push to `main` builds the APK automatically.
+2. One-time: Repo → Settings → Secrets → Actions → **New secret** `SIGNING_KEYSTORE_B64`, and paste the contents of `SIGNING_KEYSTORE_B64.txt` (sent separately — never commit it). This keeps the same signing key, so new versions install over the old one.
+3. Actions → *Build Pi Cloud APK* → download **PiCloud-apk** → install on the phone.
+4. Sign in with server `https://cloud.llct.ae`, your username and password.
+
+## Photo & video backup
+- Open the app. Backup starts automatically (Wi-Fi only by default).
+- Saved to `Camera Backup/<phone name>/YYYY-MM/` with the original file name and date. Original quality, with GPS location kept.
+- Skips anything already on the Pi, even after you reinstall the app. If you change phones, give the new phone a different name.
+- Keep the app open while the first big backup runs (the screen stays on). Later backups only send new photos and take seconds.
+
+## Features
+Web and Android: browse, search, upload (files or whole folders on web, plus drag & drop), download, folder download as .zip, photo grid with thumbnails, photo viewer, video streaming, rename, move, copy, delete (always asks first), public share links, change password. The version number is shown at the bottom of the site and in the app menu.
+
+## Notes
+- `php_value` lines in `picloud.conf` need mod_php (the Buster default). If you use PHP-FPM, put those limits in php.ini instead.
+- Deleting is permanent. Back up the storage folder (e.g. rsync to a second disk) if these are the only copies of your photos.

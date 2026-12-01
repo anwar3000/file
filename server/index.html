@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Pi Cloud</title>
+<link rel="stylesheet" href="style.css?v=1.0.0">
+</head>
+<body>
+
+<!-- Login -->
+<section id="login" class="login hidden">
+  <form id="loginForm" class="card">
+    <div class="logo">☁️</div>
+    <h1>Pi Cloud</h1>
+    <p class="muted">Your files, on your Raspberry Pi</p>
+    <input id="lUser" placeholder="Username" autocomplete="username" required>
+    <input id="lPass" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p id="lErr" class="err"></p>
+  </form>
+</section>
+
+<!-- App -->
+<section id="app" class="hidden">
+  <header class="top">
+    <div class="brand" id="homeBtn">☁️ <b>Pi Cloud</b></div>
+    <input id="search" type="search" placeholder="Search in this folder…">
+    <div class="top-actions">
+      <button class="btn" id="viewBtn" title="Grid / list">▦</button>
+      <button class="btn" id="menuBtn" title="Menu">⋮</button>
+    </div>
+    <div id="menu" class="menu hidden">
+      <button data-m="shares">🔗 My share links</button>
+      <button data-m="password">🔑 Change password</button>
+      <button data-m="logout">↩ Sign out</button>
+    </div>
+  </header>
+
+  <div class="bar">
+    <nav id="crumbs" class="crumbs"></nav>
+    <div class="bar-actions">
+      <button class="btn" id="newFolderBtn">＋ Folder</button>
+      <label class="btn primary">⬆ Upload<input id="fileInput" type="file" multiple hidden></label>
+      <label class="btn" title="Upload a whole folder">📂<input id="dirInput" type="file" webkitdirectory multiple hidden></label>
+    </div>
+  </div>
+
+  <div id="selBar" class="selbar hidden">
+    <span id="selCount"></span>
+    <button class="btn" data-s="download">⬇ Download</button>
+    <button class="btn" data-s="move">➜ Move</button>
+    <button class="btn" data-s="copy">⧉ Copy</button>
+    <button class="btn danger" data-s="delete">🗑 Delete</button>
+    <button class="btn" data-s="clear">✕</button>
+  </div>
+
+  <main id="list" class="list"></main>
+  <div id="empty" class="empty hidden">This folder is empty.<br><span class="muted">Drop files here or tap Upload.</span></div>
+
+  <footer class="foot">
+    <span id="disk"></span>
+    <span class="ver">Pi Cloud v<span id="ver">1.0.0</span></span>
+  </footer>
+</section>
+
+<!-- Upload panel -->
+<div id="upPanel" class="uppanel hidden">
+  <div class="uphead"><b id="upTitle">Uploads</b><button class="btn sm" id="upClose">✕</button></div>
+  <div id="upList" class="uplist"></div>
+</div>
+
+<!-- Drop overlay -->
+<div id="drop" class="drop hidden"><div>Drop to upload</div></div>
+
+<!-- Preview -->
+<div id="viewer" class="viewer hidden">
+  <div class="vtop"><span id="vName"></span>
+    <div><a class="btn" id="vDl">⬇</a><button class="btn" id="vShare">🔗</button><button class="btn" id="vClose">✕</button></div>
+  </div>
+  <button class="vnav prev" id="vPrev">‹</button>
+  <div id="vBody" class="vbody"></div>
+  <button class="vnav next" id="vNext">›</button>
+</div>
+
+<!-- Generic dialog -->
+<div id="dlg" class="dlg hidden"><div class="card" id="dlgCard"></div></div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js?v=1.0.0"></script>
+</body>
+</html>

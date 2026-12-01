@@ -1,0 +1,47 @@
+name: Build Pi Cloud APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.24.5', channel: stable, cache: true }
+
+      # Same signing key on every build so the app updates in place (no uninstall).
+      # Add repo secret SIGNING_KEYSTORE_B64 (see README). Without it a random key is used.
+      - name: Signing key
+        env:
+          KS: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        working-directory: .
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.android/debug.keystore; fi
+
+      - name: Generate Android project
+        run: |
+          flutter create --platforms=android --org ae.llct --project-name pi_cloud .
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>\n    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="video/*"/></intent></queries>\n    <application android:usesCleartextTraffic="true" android:requestLegacyExternalStorage="true"#' $M
+          sed -i 's#android:label="pi_cloud"#android:label="Pi Cloud"#' $M
+          # Newer Kotlin for the photo / network plugins
+          sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle || true
+          rm -f test/widget_test.dart
+          cat $M
+
+      - run: flutter pub get
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PiCloud-apk
+          path: android-app/build/app/outputs/flutter-apk/app-release.apk
