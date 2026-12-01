@@ -5,6 +5,7 @@
 //   php users.php add    <user> <password> [home-folder]   create / reset a user
 //   php users.php pass   <user> <new-password>
 //   php users.php access <user> <Drive1,Drive2 | all>      limit which drives a user sees
+//   php users.php admin  <user> on|off                     admins manage drives & users in the app
 //   php users.php del    <user>
 //   php users.php list
 //
@@ -42,9 +43,9 @@ case 'pass':
     if (!preg_match('/^[A-Za-z0-9._-]{2,32}$/', $x)) fail('Username: 2-32 letters, numbers, . _ -');
     if (strlen($y) < 6) fail('Password must be at least 6 characters');
     if ($cmd === 'pass' && !isset($users[$x])) fail('No such user');
-    $u = isset($users[$x]) ? $users[$x] : ['home' => ''];
+    $u = isset($users[$x]) ? $users[$x] : ['home' => '', 'admin' => count($users) === 0]; // first user is admin
     $u['hash'] = password_hash($y, PASSWORD_DEFAULT);
-    $u['since'] = time();
+    $u['gen'] = bin2hex(random_bytes(6)); // signs out old logins
     if ($cmd === 'add' && isset($a[4])) $u['home'] = trim($a[4], '/');
     $users[$x] = $u;
     jsave('users.json', $users);
@@ -61,6 +62,20 @@ case 'access':
     jsave('users.json', $users);
     echo "$x can use: " . ($users[$x]['drives'] ? implode(', ', $users[$x]['drives']) : 'all drives') . "\n";
     break;
+case 'admin':
+    if (!isset($users[$x]) || !in_array($y, ['on', 'off'], true)) fail('Usage: php users.php admin <user> on|off');
+    $users[$x]['admin'] = $y === 'on';
+    jsave('users.json', $users);
+    echo "$x admin: $y\n";
+    break;
+case 'ensure-admin': // used by install.sh: older installs get their first user as admin
+    foreach ($users as $u) if (!empty($u['admin'])) exit(0);
+    if (!$users) exit(0);
+    $first = array_keys($users)[0];
+    $users[$first]['admin'] = true;
+    jsave('users.json', $users);
+    echo "$first is now admin\n";
+    break;
 case 'del':
     unset($users[$x]);
     jsave('users.json', $users);
@@ -68,7 +83,7 @@ case 'del':
     break;
 case 'list':
     foreach ($users as $n => $u) {
-        echo str_pad($n, 16) . ' home=/' . $u['home'] . '  drives=' .
+        echo str_pad($n, 16) . (!empty($u['admin']) ? '[admin] ' : '        ') . ' home=/' . $u['home'] . '  drives=' .
             (!empty($u['drives']) ? implode(',', $u['drives']) : 'all') . "\n";
     }
     break;
@@ -122,5 +137,5 @@ case 'drives':
     }
     break;
 default:
-    fail("Commands: add, pass, access, del, list, drive-add, drive-backup, drive-rename, drive-del, drives");
+    fail("Commands: add, pass, access, admin, del, list, drive-add, drive-backup, drive-rename, drive-del, drives");
 }

@@ -46,6 +46,7 @@ class Api {
   String server = ''; // e.g. https://cloud.llct.ae
   String token = '';
   String user = '';
+  bool admin = false;
   int chunk = 10 * 1024 * 1024;
 
   Future<bool> restore() async {
@@ -117,6 +118,7 @@ class Api {
     final j = await post('login', {'user': u, 'pass': p});
     token = j['token'];
     user = j['user'];
+    admin = j['admin'] == true;
     chunk = (j['chunk'] ?? chunk) as int;
     await _save();
   }
@@ -127,6 +129,7 @@ class Api {
     final j = await get('me');
     chunk = (j['chunk'] ?? chunk) as int;
     drives = ((j['drives'] ?? []) as List).map((e) => CloudItem.fromJson(e)).toList();
+    admin = j['admin'] == true;
     return j;
   }
 
@@ -155,6 +158,22 @@ class Api {
     final j = await get('link', {'path': path});
     return url(j['url']);
   }
+
+  // ----- server dashboard / admin -----
+  Future<Map<String, dynamic>> status() => get('status');
+  Future<Map<String, dynamic>> fsBrowse(String path) => get('fs_browse', {'path': path});
+  Future<void> driveSave(Map<String, dynamic> d) => post('drive_save', d);
+  Future<void> driveDelete(String name) => post('drive_delete', {'name': name});
+  Future<List<Map<String, dynamic>>> users() async =>
+      ((await get('users_list'))['users'] as List).cast<Map<String, dynamic>>();
+  Future<void> userSave(Map<String, dynamic> u) => post('user_save', u);
+  Future<void> userDelete(String name) => post('user_delete', {'name': name});
+
+  // ----- TV -----
+  Future<Map<String, dynamic>> tvList() => get('tv_list');
+  Future<Map<String, dynamic>> tvAdd(List<String> paths) => post('tv_add', {'paths': paths});
+  Future<void> tvRemove(List<String> paths) => post('tv_remove', {'paths': paths});
+  Future<void> tvPin(String pin) => post('tv_pin', {'pin': pin});
 
   Future<Set<String>> existing(String path, List<Map<String, dynamic>> files) async {
     final j = await post('exists', {'path': path, 'files': files});

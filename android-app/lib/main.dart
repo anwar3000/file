@@ -9,8 +9,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'backup.dart';
+import 'server.dart';
+import 'tv.dart';
 
-const appVersion = '1.1.0';
+const appVersion = '1.2.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -233,6 +235,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
     } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
+  Future<void> _addToTv(List<String> paths) async {
+    final vids = paths.where((p) => items.any((i) => i.path == p && i.kind == 'video')).toList();
+    if (vids.isEmpty) { toast(context, 'Select video files to add to TV'); return; }
+    try {
+      final j = await Api.I.tvAdd(vids);
+      if (mounted) { toast(context, '${j['added']} added to TV (${j['total']} on TV)'); setState(selected.clear); }
+    } catch (e) { if (mounted) toast(context, '$e'); }
+  }
+
   Future<void> _share(String p) async {
     try {
       final link = await Api.I.shareLink(p);
@@ -293,6 +304,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
               onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
           ListTile(leading: const Icon(Icons.link), title: const Text('Copy share link'),
               onTap: () { Navigator.pop(c); _share(it.path); }),
+          if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv), title: const Text('Add to TV'),
+              onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
           ListTile(leading: const Icon(Icons.edit), title: const Text('Rename'),
               onTap: () { Navigator.pop(c); _rename(it); }),
           ListTile(leading: const Icon(Icons.drive_file_move), title: const Text('Move'),
@@ -394,6 +407,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(selected.clear)),
                 title: Text('${selected.length} selected'),
                 actions: [
+                  IconButton(icon: const Icon(Icons.tv), tooltip: 'Add to TV', onPressed: () => _addToTv(selected.toList())),
                   IconButton(icon: const Icon(Icons.drive_file_move), tooltip: 'Move', onPressed: () => _moveCopy(selected.toList(), true)),
                   IconButton(icon: const Icon(Icons.copy), tooltip: 'Copy', onPressed: () => _moveCopy(selected.toList(), false)),
                   IconButton(icon: const Icon(Icons.delete, color: Colors.red), tooltip: 'Delete', onPressed: () => _delete(selected.toList())),
@@ -509,13 +523,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Widget _drawer() => Drawer(
         child: SafeArea(
-          child: Column(children: [
+          child: ListView(children: [
             ListTile(leading: const Icon(Icons.cloud, color: Color(0xFF2563EB), size: 36),
                 title: const Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Text('${Api.I.user}\n${Api.I.server}'), isThreeLine: true),
             if (disk.isNotEmpty) ListTile(leading: const Icon(Icons.storage), title: Text(disk)),
             const Divider(),
             ListTile(leading: const Icon(Icons.storage), title: const Text('Drives'), onTap: () { Navigator.pop(context); _go(''); }),
+            ListTile(leading: const Icon(Icons.dns), title: const Text('Server & drives'),
+                subtitle: const Text('Load, free space, manage drives'),
+                onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerScreen())).then((_) { _loadDisk(); _load(); }); }),
+            ListTile(leading: const Icon(Icons.tv), title: const Text('TV videos'),
+                onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const TvScreen())); }),
             ListTile(leading: const Icon(Icons.photo_library), title: const Text('Photos & Videos backup'),
                 onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())); }),
             ListTile(leading: const Icon(Icons.camera_alt), title: const Text('Open Camera Backup folder'),
@@ -527,7 +546,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   final d = ds.firstWhere((x) => x.name == b, orElse: () => ds.firstWhere((x) => x.backup, orElse: () => ds.first));
                   _go('${d.name}/Camera Backup');
                 }),
-            const Spacer(),
+            const Divider(),
             ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signOut),
             const Padding(padding: EdgeInsets.all(12), child: Text('Pi Cloud v$appVersion', style: TextStyle(color: Colors.grey, fontSize: 12))),
           ]),

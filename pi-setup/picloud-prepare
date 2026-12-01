@@ -1,0 +1,15 @@
+#!/bin/bash
+# Pi Cloud folder helper (run by the web server through sudo).
+# Creates a storage folder and gives it to www-data so it can be added as a drive from the app.
+# Only folders inside /mnt, /media, /srv, /home/<user>/<folder> or /data are accepted.
+set -e
+P=$(realpath -m -- "$1")
+case "$P" in
+  /mnt/?*|/media/?*|/srv/?*|/data/?*) ;;
+  /home/?*/?*) ;;                      # never a whole home folder
+  *) echo "Not allowed: $P (use a folder inside /mnt, /media, /srv, /data or /home/<user>/...)"; exit 2 ;;
+esac
+mkdir -p -- "$P"
+chown -R www-data:www-data -- "$P"
+chmod 775 -- "$P"
+echo "ok"

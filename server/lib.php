@@ -69,8 +69,13 @@ function b64url($s) { return rtrim(strtr(base64_encode($s), '+/', '-_'), '='); }
 function b64url_dec($s) { return base64_decode(strtr($s, '-_', '+/')); }
 function sign($s) { return b64url(hash_hmac('sha256', $s, secret(), true)); }
 
-function make_token($user, $exp) {
-    $payload = b64url(json_encode(['u' => $user, 'exp' => $exp, 'iat' => time()]));
+function make_token($user, $exp, $tv = false) {
+    $data = ['u' => $user, 'exp' => $exp, 'iat' => time()];
+    // 'g' ties the token to the current password / TV PIN; changing either signs old tokens out
+    $rec = user_record($user);
+    if ($tv) { $data['tv'] = 1; $data['g'] = $rec && isset($rec['tvgen']) ? $rec['tvgen'] : ''; }
+    else $data['g'] = $rec && isset($rec['gen']) ? $rec['gen'] : '';
+    $payload = b64url(json_encode($data));
     return $payload . '.' . sign($payload);
 }
 function user_record($name) {
@@ -80,15 +85,18 @@ function user_record($name) {
     $r['name'] = $name;
     return $r;
 }
-function check_token($tok) {
+function check_token($tok, $allowTv = false) {
     $parts = explode('.', $tok);
     if (count($parts) !== 2) return null;
     if (!hash_equals(sign($parts[0]), $parts[1])) return null;
     $p = json_decode(b64url_dec($parts[0]), true);
     if (!$p || $p['exp'] < time()) return null;
+    if (!empty($p['tv']) && !$allowTv) return null; // TV tokens only open the TV list
     $u = user_record($p['u']);
     if (!$u) return null;
-    if (!empty($u['since']) && $p['iat'] < $u['since']) return null; // password changed
+    $g = isset($p['g']) ? $p['g'] : '';
+    if (!empty($p['tv'])) { if (empty($u['tvgen']) || $g !== $u['tvgen']) return null; }   // TV PIN changed
+    elseif (!empty($u['gen']) && $g !== $u['gen']) return null;                               // password changed
     return $u;
 }
 function bearer() {
@@ -360,8 +368,8 @@ function send_zip($dir) {
 }
 
 // ---------- signed URLs + thumbnails ----------
-function signed_url($u, $rel, $action) {
-    $exp = (int)(ceil(time() / 3600) * 3600) + 6 * 3600; // rounded so URLs stay cache-friendly
+function signed_url($u, $rel, $action, $hours = 6) {
+    $exp = (int)(ceil(time() / 3600) * 3600) + $hours * 3600; // rounded so URLs stay cache-friendly
     $sig = sign($u['name'] . '|' . $rel . '|' . $exp);
     return 'api.php?' . http_build_query(['action' => $action, 'u' => $u['name'], 'path' => $rel, 'e' => $exp, 's' => $sig]);
 }
@@ -444,4 +452,129 @@ function part_file($u, $id) {
     $dir = SYS_DIR . '/tmp';
     if (!is_dir($dir)) @mkdir($dir, 0770, true);
     return $dir . '/' . $u['name'] . '_' . $id . '.part';
+}
+
+// ---------- admin + server status ----------
+function require_admin() {
+    $u = require_user();
+    if (empty($u['admin'])) fail('Admins only', 403);
+    return $u;
+}
+function save_drives($d) { save_json('drives.json', array_values($d)); }
+function drive_bases() { return array_filter(array_map('trim', explode(',', DRIVE_BASES))); }
+function in_bases($p) {
+    foreach (drive_bases() as $b) if ($p === $b || strpos($p . '/', rtrim($b, '/') . '/') === 0) return true;
+    return false;
+}
+function norm_abs($p) {
+    $p = '/' . clean_rel($p);
+    return $p;
+}
+// Create a folder and hand it to the web server user (uses the sudo helper when the
+// parent belongs to root, e.g. a freshly mounted USB disk).
+function prepare_folder($p) {
+    if (!in_bases($p) || in_array($p, drive_bases(), true)) fail('Choose a folder inside ' . DRIVE_BASES);
+    if (is_dir($p) && is_writable($p)) return;
+    if (!is_dir($p) && @mkdir($p, 0775, true) && is_writable($p)) return;
+    $out = @shell_exec('sudo -n /usr/local/bin/picloud-prepare ' . escapeshellarg($p) . ' 2>&1');
+    clearstatcache();
+    if (!is_dir($p) || !is_writable($p)) {
+        fail('Pi Cloud cannot write to ' . $p . '. On the Pi run: sudo bash pi-setup/install.sh  (installs the folder helper)'
+            . ($out ? ' — ' . trim($out) : ''), 500);
+    }
+}
+function read_file_trim($f) { return is_readable($f) ? trim((string)@file_get_contents($f)) : ''; }
+function cpu_sample() {
+    $l = explode(' ', preg_replace('/\s+/', ' ', strtok(read_file_trim('/proc/stat'), "\n")));
+    if (count($l) < 5) return null;
+    $v = array_map('intval', array_slice($l, 1));
+    $idle = $v[3] + (isset($v[4]) ? $v[4] : 0);
+    return [$idle, array_sum($v)];
+}
+function sys_status() {
+    $a = cpu_sample(); usleep(250000); $b = cpu_sample();
+    $cpu = null;
+    if ($a && $b && $b[1] > $a[1]) $cpu = round(100 * (1 - ($b[0] - $a[0]) / ($b[1] - $a[1])), 1);
+    $mem = [];
+    foreach (explode("\n", read_file_trim('/proc/meminfo')) as $line) {
+        if (preg_match('/^(\w+):\s+(\d+)/', $line, $m)) $mem[$m[1]] = (int)$m[2] * 1024;
+    }
+    $memTotal = isset($mem['MemTotal']) ? $mem['MemTotal'] : 0;
+    $memAvail = isset($mem['MemAvailable']) ? $mem['MemAvailable'] : 0;
+    $temp = null;
+    foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $t) {
+        $v = (int)read_file_trim($t); if ($v > 0) { $temp = round($v / 1000, 1); break; }
+    }
+    $os = '';
+    if (preg_match('/PRETTY_NAME="([^"]+)"/', read_file_trim('/etc/os-release'), $m)) $os = $m[1];
+    $model = str_replace("\0", '', read_file_trim('/proc/device-tree/model'));
+    if ($model === '' && preg_match('/model name\s*:\s*(.+)/', read_file_trim('/proc/cpuinfo'), $m)) $model = trim($m[1]);
+    $cores = 0;
+    foreach (explode("\n", read_file_trim('/proc/cpuinfo')) as $line) if (strpos($line, 'processor') === 0) $cores++;
+    $load = function_exists('sys_getloadavg') ? sys_getloadavg() : [0, 0, 0];
+    $throttled = '';
+    if (is_executable('/usr/bin/vcgencmd')) $throttled = trim((string)@shell_exec('vcgencmd get_throttled 2>/dev/null'));
+    return [
+        'host' => gethostname(), 'model' => $model, 'os' => $os, 'php' => PHP_VERSION,
+        'uptime' => (int)floatval(read_file_trim('/proc/uptime')),
+        'cores' => max(1, $cores), 'load' => array_map(function ($x) { return round($x, 2); }, $load),
+        'cpu' => $cpu, 'temp' => $temp,
+        'mem' => ['total' => $memTotal, 'used' => max(0, $memTotal - $memAvail), 'free' => $memAvail],
+        'throttled' => $throttled, 'time' => time(),
+    ];
+}
+// Real disks mounted on the machine (helps pick where to add a drive)
+function disk_list() {
+    $out = []; $seen = [];
+    foreach (explode("\n", read_file_trim('/proc/mounts')) as $line) {
+        $f = preg_split('/\s+/', $line);
+        if (count($f) < 3 || strpos($f[0], '/dev/') !== 0) continue;
+        $mp = str_replace('\040', ' ', $f[1]);
+        if (strpos($mp, '/boot') === 0 || strpos($mp, '/snap') === 0 || isset($seen[$f[0]])) continue;
+        $seen[$f[0]] = 1;
+        $total = (int)@disk_total_space($mp);
+        if ($total <= 0) continue;
+        $out[] = ['device' => $f[0], 'mount' => $mp, 'fs' => $f[2], 'total' => $total,
+            'free' => (int)@disk_free_space($mp), 'system' => $mp === '/'];
+    }
+    return $out;
+}
+
+// ---------- TV list ----------
+function tv_list_for($u) {
+    $all = load_json('tv.json');
+    return isset($all[$u['name']]) ? $all[$u['name']] : [];
+}
+function tv_save_for($u, $list) {
+    $all = load_json('tv.json');
+    $all[$u['name']] = array_values(array_unique($list));
+    save_json('tv.json', $all);
+}
+function require_tv_user() {
+    // Simple playlist link for VLC: tv_m3u&u=<user>&p=<TV PIN>
+    if (isset($_GET['u'], $_GET['p']) && !isset($_GET['t'])) {
+        $ip = client_ip();
+        if (login_fails($ip) >= MAX_LOGIN_FAILS) fail('Too many tries. Wait 15 minutes.', 429);
+        $u = user_record((string)$_GET['u']);
+        if ($u && !empty($u['tvpin']) && password_verify((string)$_GET['p'], $u['tvpin'])) return $u;
+        add_login_fail($ip);
+        fail('Wrong name or TV PIN', 401);
+    }
+    $tok = bearer();
+    if ($tok === '' && isset($_GET['t'])) $tok = $_GET['t'];
+    $u = check_token($tok, true);
+    if (!$u) fail('Please sign in on the TV again', 401);
+    return $u;
+}
+function tv_items($u) {
+    $out = [];
+    foreach (tv_list_for($u) as $rel) {
+        $p = resolve($u, $rel);
+        if ($p === null || !is_file($p)) continue;
+        $it = item_info($p, basename($rel), dirname($rel) === '.' ? '' : dirname($rel));
+        $it['url'] = signed_url($u, $rel, 'download', 24) . '&inline=1';
+        $it['thumb'] = signed_url($u, $rel, 'thumb', 24);
+        $out[] = $it;
+    }
+    return $out;
 }

@@ -7,7 +7,7 @@ if (is_file(__DIR__ . '/config.local.php')) require __DIR__ . '/config.local.php
 function cfg($k, $v) { if (!defined($k)) define($k, $v); }
 
 cfg('APP_NAME', 'Pi Cloud');
-cfg('APP_VERSION', '1.1.0');
+cfg('APP_VERSION', '1.2.0');
 
 // Where the stored files live (writable by www-data, outside the web root)
 cfg('STORAGE_ROOT', '/srv/picloud/files');
@@ -23,3 +23,6 @@ cfg('CHUNK_SIZE', 10 * 1024 * 1024);
 
 // Max failed logins per IP per 15 minutes
 cfg('MAX_LOGIN_FAILS', 10);
+
+// Folders an admin may add as drives from the app (comma-separated)
+cfg('DRIVE_BASES', '/mnt,/media,/srv,/home,/data');

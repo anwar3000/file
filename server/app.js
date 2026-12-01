@@ -10,6 +10,7 @@ let selected = new Set();
 let grid = localStorage.getItem('pc_grid') === '1';
 let chunk = 10 * 1024 * 1024;
 let searchQ = '';
+let ME = {};
 
 // ---------- helpers ----------
 function toast(msg, ms) {
@@ -90,7 +91,7 @@ $('#loginForm').onsubmit = async (e) => {
 
 async function start() {
   try {
-    const me = await api('me');
+    const me = await api('me'); ME = me;
     chunk = me.chunk || chunk;
     $('#ver').textContent = me.version;
     $('#disk').textContent = me.user + ' · ' + (me.drives ? me.drives.length + ' drive' + (me.drives.length === 1 ? '' : 's') + ' · ' : '') + fmtSize(me.disk.free) + ' free';
@@ -170,6 +171,7 @@ async function itemMenu(it) {
       <div data-a="open">${isFile ? '👁 Open' : '📂 Open'}</div>
       <div data-a="download">⬇ Download${isFile ? '' : ' as zip'}</div>
       <div data-a="share">🔗 Share link</div>
+      ${it.kind === 'video' ? '<div data-a="tv">📺 Add to TV</div>' : ''}
       <div data-a="rename">✏️ Rename</div>
       <div data-a="move">➜ Move</div>
       <div data-a="copy">⧉ Copy</div>
@@ -181,6 +183,7 @@ async function itemMenu(it) {
   if (v === 'open') open(it);
   if (v === 'download') download(it.path);
   if (v === 'share') share(it.path);
+  if (v === 'tv') addToTV([it.path]);
   if (v === 'rename') rename(it);
   if (v === 'move' || v === 'copy') moveCopy([it.path], v);
   if (v === 'delete') del([it.path]);
@@ -397,6 +400,8 @@ $('#menu').onclick = async (e) => {
   if (m === 'logout') logout();
   if (m === 'password') changePassword();
   if (m === 'shares') manageShares();
+  if (m === 'server') openServer();
+  if (m === 'tv') openTV();
 };
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
@@ -424,8 +429,145 @@ $('#selBar').onclick = (e) => {
   if (s === 'delete') del(paths);
   if (s === 'move' || s === 'copy') moveCopy(paths, s);
   if (s === 'download') paths.forEach((p, i) => setTimeout(() => download(p), i * 400));
+  if (s === 'tv') addToTV(paths);
 };
 window.addEventListener('hashchange', () => { const p = decodeURIComponent(location.hash.slice(1)); if (p !== cwd) go(p); });
+
+// ================= Server dashboard =================
+let srvTimer = null;
+function pct(a, b) { return b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0; }
+function bar(p) { return `<div class="meter ${p >= 90 ? 'bad' : p >= 75 ? 'warn' : ''}"><i style="width:${p}%"></i></div>`; }
+function fmtUp(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + 'd ' : '') + h + 'h ' + m + 'm'; }
+function openServer() {
+  $('#server').classList.remove('hidden');
+  document.querySelectorAll('.admin-only').forEach(e => e.classList.toggle('hidden', !ME.admin));
+  loadStatus(true);
+  clearInterval(srvTimer); srvTimer = setInterval(() => loadStatus(false), 5000);
+}
+$('#srvBack').onclick = () => { $('#server').classList.add('hidden'); clearInterval(srvTimer); load(); };
+async function loadStatus(full) {
+  let st;
+  try { st = await api('status', null, 'GET'); } catch (e) { toast(e.message); return; }
+  $('#srvHost').textContent = st.host;
+  const memP = pct(st.mem.used, st.mem.total);
+  const loadP = Math.round(st.load[0] / st.cores * 100);
+  const t = st.temp;
+  $('#cards').innerHTML = `
+    <div class="cardx"><div class="lbl">CPU</div><div class="val">${st.cpu === null ? '–' : st.cpu + '%'}</div>${bar(st.cpu || 0)}<div class="sub">${st.cores} cores</div></div>
+    <div class="cardx"><div class="lbl">Load (1 / 5 / 15 min)</div><div class="val">${st.load[0]}</div>${bar(Math.min(100, loadP))}<div class="sub">${st.load.join(' / ')}</div></div>
+    <div class="cardx"><div class="lbl">Temperature</div><div class="val">${t === null ? '–' : t + ' °C'}</div>${bar(t === null ? 0 : Math.min(100, Math.round(t / 85 * 100)))}<div class="sub">${t === null ? 'no sensor' : t >= 80 ? '🔥 Too hot — add cooling' : t >= 70 ? 'Warm' : 'OK'}</div></div>
+    <div class="cardx"><div class="lbl">Memory</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
+    <div class="cardx"><div class="lbl">Uptime</div><div class="val">${fmtUp(st.uptime)}</div><div class="sub">${esc(st.model)}</div></div>`;
+  $('#srvInfo').textContent = `${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`;
+  $('#driveList').innerHTML = st.drives.map(d => {
+    const used = d.total - d.free, p = pct(used, d.total);
+    return `<div class="drow"><div class="t"><div><b>💽 ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}</div>
+      ${ME.admin ? `<div class="acts"><button class="btn sm" data-de="${esc(d.name)}">Edit</button><button class="btn sm danger" data-dd="${esc(d.name)}">Remove</button></div>` : ''}</div>
+      <div class="meta">${d.ok ? fmtSize(used) + ' used · <b>' + fmtSize(d.free) + ' free</b> of ' + fmtSize(d.total) + ' (' + p + '%)' : 'Disk missing or not writable'}${d.dir ? ' · ' + esc(d.dir) : ''}</div>
+      ${bar(p)}</div>`;
+  }).join('');
+  if (ME.admin) {
+    $('#driveList').querySelectorAll('[data-de]').forEach(b => b.onclick = () => driveDialog(st.drives.find(d => d.name === b.dataset.de)));
+    $('#driveList').querySelectorAll('[data-dd]').forEach(b => b.onclick = () => removeDrive(b.dataset.dd));
+    if (full) loadUsers();
+  }
+  window._drives = st.drives;
+}
+async function removeDrive(name) {
+  const ok = await confirmBox('Remove drive “' + esc(name) + '”?', 'It disappears from Pi Cloud for everyone. <b>Files on the disk are NOT deleted</b> — you can add it back later.', 'Remove', true);
+  if (!ok) return;
+  try { await api('drive_delete', { name }); toast('Drive removed'); loadStatus(true); } catch (e) { toast(e.message); }
+}
+$('#addDrive').onclick = () => driveDialog(null);
+async function driveDialog(d) {
+  let dir = d ? d.dir : '';
+  const r = await dialog(`<h3>${d ? 'Edit drive' : 'Add drive'}</h3>
+    <input id="dvName" placeholder="Name shown in the app, e.g. USB Disk" value="${esc(d ? d.name : '')}">
+    <div class="chk"><input id="dvDir" placeholder="Folder on the Pi, e.g. /mnt/usb/picloud" value="${esc(dir)}" style="flex:1"><button class="btn" id="dvPick">Browse…</button></div>
+    <div id="dvBrowse" class="hidden"><div class="muted small" id="dvAt"></div><div class="picker" id="dvList"></div></div>
+    <label class="chk"><input type="checkbox" id="dvBk" ${d && d.backup ? 'checked' : ''}> Phone photo &amp; video backup goes to this drive</label>
+    <p class="muted small">Tip: pick a folder on a USB disk (under /mnt or /media). A new folder name is created for you.</p>
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Save</button></div>`,
+    { value: () => ({ orig: d ? d.name : '', name: $('#dvName').value.trim(), dir: $('#dvDir').value.trim(), backup: $('#dvBk').checked ? '1' : '0' }),
+      init: () => {
+        const browse = async (path) => {
+          let j; try { j = await api('fs_browse', { path }, 'GET'); } catch (e) { toast(e.message); return; }
+          $('#dvBrowse').classList.remove('hidden');
+          $('#dvAt').textContent = j.path ? j.path + ' · ' + fmtSize(j.free) + ' free' : 'Choose a location';
+          let h = j.path ? `<div data-p="${esc(j.path.split('/').slice(0, -1).join('/') || '')}">⬆ Up</div><div data-use="${esc(j.path)}"><b>✓ Use this folder</b></div>` : '';
+          if (!j.path && j.disks) h += j.disks.filter(x => !x.system).map(x => `<div data-p="${esc(x.mount)}">💽 ${esc(x.mount)} <span class="muted">(${x.fs}, ${fmtSize(x.free)} free of ${fmtSize(x.total)})</span></div>`).join('');
+          h += j.dirs.map(x => `<div data-p="${esc(x.path)}">📁 ${esc(x.name)}</div>`).join('');
+          if (j.path) h += `<div data-new="1">＋ New folder here…</div>`;
+          $('#dvList').innerHTML = h || '<div class="muted">Nothing here</div>';
+          $('#dvList').querySelectorAll('[data-p]').forEach(x => x.onclick = () => browse(x.dataset.p));
+          $('#dvList').querySelectorAll('[data-use]').forEach(x => x.onclick = () => { $('#dvDir').value = x.dataset.use; $('#dvBrowse').classList.add('hidden'); });
+          $('#dvList').querySelectorAll('[data-new]').forEach(x => x.onclick = () => {
+            const n = prompt('New folder name', 'picloud'); if (n) { $('#dvDir').value = j.path + '/' + n.replace(/[\/\\]/g, ''); $('#dvBrowse').classList.add('hidden'); }
+          });
+        };
+        $('#dvPick').onclick = () => browse('');
+      } });
+  if (!r) return;
+  try { await api('drive_save', r); toast('Drive saved'); loadStatus(true); } catch (e) { toast(e.message); }
+}
+async function loadUsers() {
+  let j; try { j = await api('users_list', null, 'GET'); } catch (e) { return; }
+  $('#userList').innerHTML = j.users.map(u => `<div class="drow"><div class="t"><div><b>👤 ${esc(u.name)}</b>${u.admin ? '<span class="tag green">admin</span>' : ''}</div>
+    <div class="acts"><button class="btn sm" data-ue="${esc(u.name)}">Edit</button>${u.name === ME.user ? '' : `<button class="btn sm danger" data-ud="${esc(u.name)}">Delete</button>`}</div></div>
+    <div class="meta">Drives: ${u.drives.length ? u.drives.map(esc).join(', ') : 'all'}${u.home ? ' · own folder: /' + esc(u.home) : ''}</div></div>`).join('');
+  $('#userList').querySelectorAll('[data-ue]').forEach(b => b.onclick = () => userDialog(j.users.find(u => u.name === b.dataset.ue)));
+  $('#userList').querySelectorAll('[data-ud]').forEach(b => b.onclick = async () => {
+    const ok = await confirmBox('Delete user “' + esc(b.dataset.ud) + '”?', 'They can no longer sign in. Their files are kept.', 'Delete', true);
+    if (!ok) return;
+    try { await api('user_delete', { name: b.dataset.ud }); toast('User deleted'); loadUsers(); } catch (e) { toast(e.message); }
+  });
+}
+$('#addUser').onclick = () => userDialog(null);
+async function userDialog(u) {
+  const drives = window._drives || [];
+  const r = await dialog(`<h3>${u ? 'Edit ' + esc(u.name) : 'Add user'}</h3>
+    ${u ? '' : '<input id="usName" placeholder="Username" autocomplete="off">'}
+    <input id="usPass" type="password" placeholder="${u ? 'New password (leave empty to keep)' : 'Password (min 6)'}" autocomplete="new-password">
+    <input id="usHome" placeholder="Own folder (optional, e.g. ${u ? esc(u.name) : 'shafi'})" value="${esc(u ? u.home : '')}">
+    <div class="muted small">Drives this user can see (none ticked = all):</div>
+    ${drives.map(d => `<label class="chk"><input type="checkbox" class="usDrv" value="${esc(d.name)}" ${u && u.drives.includes(d.name) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')}
+    <label class="chk"><input type="checkbox" id="usAdmin" ${u && u.admin ? 'checked' : ''}> Admin (can manage drives &amp; users)</label>
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Save</button></div>`,
+    { value: () => ({ name: u ? u.name : $('#usName').value.trim(), pass: $('#usPass').value, home: $('#usHome').value.trim(),
+        drives: [...document.querySelectorAll('.usDrv:checked')].map(x => x.value), admin: $('#usAdmin').checked ? '1' : '0' }) });
+  if (!r) return;
+  try { await api('user_save', r); toast('User saved'); loadUsers(); } catch (e) { toast(e.message); }
+}
+
+// ================= TV =================
+async function addToTV(paths) {
+  const vids = paths.filter(p => { const it = items.find(i => i.path === p); return it && it.kind === 'video'; });
+  if (!vids.length) return toast('Select video files to add to TV');
+  try { const j = await api('tv_add', { paths: vids }); toast(j.added + ' added to TV (' + j.total + ' on TV)'); selected.clear(); render(); } catch (e) { toast(e.message); }
+}
+async function openTV() {
+  $('#tvp').classList.remove('hidden');
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '');
+  $('#tvUrl').textContent = base.replace(/^https?:\/\//, '') + 'tv';
+  $('#tvM3u').textContent = base + 'api.php?action=tv_m3u&u=' + ME.user + '&p=YOUR-TV-PIN';
+  let j; try { j = await api('tv_list', null, 'GET'); } catch (e) { toast(e.message); return; }
+  $('#tvPinState').textContent = j.pin ? '✓ PIN is set' : 'not set yet';
+  $('#tvList').innerHTML = j.items.length ? j.items.map(it => `<div class="row"><div class="ic"><img loading="lazy" src="${esc(it.thumb)}" onerror="this.replaceWith(document.createTextNode('🎬'))"></div>
+      <div class="nm"><b>${esc(it.name)}</b><small>${fmtSize(it.size)} · /${esc(it.path)}</small></div>
+      <button class="btn sm danger" data-tr="${esc(it.path)}">Remove</button></div>`).join('')
+    : '<p class="muted">No videos on TV yet.</p>';
+  $('#tvList').querySelectorAll('[data-tr]').forEach(b => b.onclick = async () => {
+    const ok = await confirmBox('Remove from TV?', 'The video is only removed from the TV list — the file stays in Pi Cloud.', 'Remove', true);
+    if (!ok) return;
+    await api('tv_remove', { paths: [b.dataset.tr] }); openTV();
+  });
+}
+$('#tvBack').onclick = () => $('#tvp').classList.add('hidden');
+$('#tvPin').onclick = async () => {
+  const pin = await ask('TV PIN (4–8 digits)', '', 'Save');
+  if (!pin) return;
+  try { await api('tv_pin', { pin }); toast('TV PIN saved. TVs using the old PIN are signed out.'); openTV(); } catch (e) { toast(e.message); }
+};
 
 if (token) start(); else showLogin();
 })();

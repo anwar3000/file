@@ -118,3 +118,32 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
   .list.grid .row .nm{display:none}
   .badge{bottom:6px}
 }
+
+/* server + tv panels */
+.panel{position:fixed;inset:0;background:var(--bg);z-index:15;overflow:auto}
+.phead{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:10px 16px;background:#0f172a;color:#fff;z-index:2}
+.phead h2{margin:0;font-size:18px}
+.phead .btn{background:#1e293b;border-color:#334155;color:#fff}
+.pbody{padding:16px;max-width:1000px;margin:0 auto 60px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.cardx{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
+.cardx .lbl{color:var(--muted);font-size:13px}
+.cardx .val{font-size:24px;font-weight:700;margin:2px 0 6px}
+.cardx .sub{font-size:12px;color:var(--muted)}
+.meter{height:8px;background:#e2e8f0;border-radius:6px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--pri);border-radius:6px;transition:width .4s}
+.meter.warn i{background:#f59e0b}.meter.bad i{background:var(--danger)}
+.sec{display:flex;justify-content:space-between;align-items:center;margin:22px 0 8px}
+.sec h3{margin:0}
+.drow{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+.drow .t{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.drow .t b{font-size:16px}
+.drow .acts{display:flex;gap:6px}
+.drow .meta{font-size:13px;color:var(--muted);margin:4px 0 8px;word-break:break-all}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#e0e7ff;color:#3730a3;margin-left:6px}
+.tag.red{background:#fee2e2;color:#991b1b}.tag.green{background:#dcfce7;color:#166534}
+.small{font-size:13px}
+.card2{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.card2 ol{padding-left:20px;margin:8px 0}.card2 li{margin:6px 0;word-break:break-all}
+.chk{display:flex;gap:8px;align-items:center;margin:4px 0}
+.chk input{width:auto}

@@ -27,6 +27,12 @@ fi
 chown -R www-data:www-data "$WEB" "$DATA"
 chmod 750 "$DATA/system"
 
+# Folder helper so drives can be added from the app (only /mnt, /media, /srv, /data, /home/<user>/...)
+install -m 755 -o root -g root "$HERE/picloud-prepare" /usr/local/bin/picloud-prepare
+echo 'www-data ALL=(root) NOPASSWD: /usr/local/bin/picloud-prepare' > /etc/sudoers.d/picloud
+chmod 440 /etc/sudoers.d/picloud
+visudo -cf /etc/sudoers.d/picloud >/dev/null || rm -f /etc/sudoers.d/picloud
+
 cp "$HERE/picloud.conf" /etc/apache2/sites-available/picloud.conf
 a2ensite picloud >/dev/null
 apache2ctl configtest
@@ -37,6 +43,8 @@ if [ -z "$(sudo -u www-data php $WEB/users.php list)" ]; then
   read -s -p "Password (min 6): " P; echo
   sudo -u www-data php "$WEB/users.php" add "$U" "$P"
 fi
+
+sudo -u www-data php "$WEB/users.php" ensure-admin
 
 IP=$(hostname -I | awk '{print $1}')
 echo

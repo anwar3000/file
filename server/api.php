@@ -26,12 +26,13 @@ try {
             fail('Wrong username or password', 401);
         }
         $exp = time() + TOKEN_DAYS * 86400;
-        json_out(['token' => make_token($u, $exp), 'user' => $u, 'exp' => $exp,
+        json_out(['token' => make_token($u, $exp), 'user' => $u, 'exp' => $exp, 'admin' => !empty($users[$u]['admin']),
                   'version' => APP_VERSION, 'chunk' => CHUNK_SIZE]);
 
     case 'me':
         $u = require_user();
-        json_out(['user' => $u['name'], 'version' => APP_VERSION, 'chunk' => CHUNK_SIZE,
+        json_out(['user' => $u['name'], 'admin' => !empty($u['admin']), 'tvpin' => !empty($u['tvpin']),
+                  'version' => APP_VERSION, 'chunk' => CHUNK_SIZE,
                   'disk' => disk_info($u), 'drives' => drive_items($u)]);
 
     case 'list':
@@ -260,10 +261,188 @@ try {
         $new = param('new');
         if (strlen($new) < 6) fail('New password must be at least 6 characters');
         $users[$u['name']]['hash'] = password_hash($new, PASSWORD_DEFAULT);
-        $users[$u['name']]['since'] = time(); // logs out other devices
+        $users[$u['name']]['gen'] = bin2hex(random_bytes(6)); // logs out other devices
         save_json('users.json', $users);
         $exp = time() + TOKEN_DAYS * 86400;
         json_out(['ok' => true, 'token' => make_token($u['name'], $exp)]);
+
+    // ================= Server status (any signed-in user) =================
+    case 'status':
+        $u = require_user();
+        $st = sys_status();
+        $st['drives'] = drive_items($u);
+        $st['admin'] = !empty($u['admin']);
+        if (!empty($u['admin'])) {
+            $st['disks'] = disk_list();
+            $paths = [];
+            foreach (all_drives() as $d) $paths[$d['name']] = $d['path'];
+            foreach ($st['drives'] as &$d) $d['dir'] = isset($paths[$d['name']]) ? $paths[$d['name']] : '';
+            unset($d);
+        }
+        json_out($st);
+
+    // ================= Admin: drives =================
+    case 'fs_browse':
+        require_admin();
+        $p = param('path');
+        $dirs = [];
+        if ($p === '') {
+            foreach (drive_bases() as $b) if (is_dir($b)) $dirs[] = ['name' => $b, 'path' => $b];
+            json_out(['path' => '', 'dirs' => $dirs, 'disks' => disk_list()]);
+        }
+        $p = norm_abs($p);
+        if (!in_bases($p) || !is_dir($p)) fail('Not allowed', 403);
+        foreach (@scandir($p) ?: [] as $n) {
+            if ($n[0] === '.' || !is_dir("$p/$n")) continue;
+            $dirs[] = ['name' => $n, 'path' => "$p/$n"];
+        }
+        usort($dirs, function ($a, $b) { return strnatcasecmp($a['name'], $b['name']); });
+        json_out(['path' => $p, 'dirs' => $dirs, 'free' => (int)@disk_free_space($p), 'total' => (int)@disk_total_space($p)]);
+
+    case 'drive_save':
+        require_admin();
+        $orig = param('orig');
+        $name = trim(param('name'));
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/', $name)) fail('Drive name: letters, numbers, space . _ - (max 40)');
+        $dir = rtrim(norm_abs(param('dir')), '/');
+        $backup = param('backup') === '1' || param('backup') === 'true';
+        $drives = all_drives();
+        $idx = -1;
+        foreach ($drives as $i => $d) {
+            if ($orig !== '' && $d['name'] === $orig) $idx = $i;
+            elseif (strcasecmp($d['name'], $name) === 0) fail('A drive with that name already exists');
+            elseif (rtrim($d['path'], '/') === $dir) fail('That folder is already the drive "' . $d['name'] . '"');
+        }
+        if ($orig !== '' && $idx < 0) fail('Drive not found', 404);
+        $samePath = $idx >= 0 && rtrim($drives[$idx]['path'], '/') === $dir;
+        if (!$samePath) prepare_folder($dir);
+        $rec = ['name' => $name, 'path' => $dir, 'backup' => $backup];
+        if ($idx >= 0) $drives[$idx] = $rec; else $drives[] = $rec;
+        if ($backup) foreach ($drives as $i => $d) if ($d['name'] !== $name) $drives[$i]['backup'] = false;
+        $hasBackup = false; foreach ($drives as $d) if (!empty($d['backup'])) $hasBackup = true;
+        if (!$hasBackup) $drives[0]['backup'] = true;
+        save_drives($drives);
+        if ($orig !== '' && $orig !== $name) { // keep user access lists in step
+            $users = load_users();
+            foreach ($users as $n => $x) if (!empty($x['drives'])) {
+                $users[$n]['drives'] = array_map(function ($d) use ($orig, $name) { return $d === $orig ? $name : $d; }, $x['drives']);
+            }
+            save_json('users.json', $users);
+        }
+        json_out(['ok' => true]);
+
+    case 'drive_delete':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $name = param('name');
+        $drives = all_drives();
+        if (count($drives) <= 1) fail('Cannot remove the last drive');
+        $keep = []; $wasBackup = false;
+        foreach ($drives as $d) { if ($d['name'] === $name) { $wasBackup = !empty($d['backup']); continue; } $keep[] = $d; }
+        if (count($keep) === count($drives)) fail('Drive not found', 404);
+        if ($wasBackup) $keep[0]['backup'] = true;
+        save_drives($keep);
+        json_out(['ok' => true]); // files on disk are kept
+
+    // ================= Admin: users =================
+    case 'users_list':
+        require_admin();
+        $out = [];
+        foreach (load_users() as $n => $x) {
+            $out[] = ['name' => $n, 'home' => isset($x['home']) ? $x['home'] : '', 'admin' => !empty($x['admin']),
+                      'drives' => !empty($x['drives']) ? $x['drives'] : []];
+        }
+        json_out(['users' => $out]);
+
+    case 'user_save':
+        $me = require_admin();
+        $name = trim(param('name'));
+        if (!preg_match('/^[A-Za-z0-9._-]{2,32}$/', $name)) fail('Username: 2-32 letters, numbers, . _ -');
+        $users = load_users();
+        $isNew = !isset($users[$name]);
+        $pass = param('pass');
+        if ($isNew && strlen($pass) < 6) fail('Password must be at least 6 characters');
+        if ($pass !== '' && strlen($pass) < 6) fail('Password must be at least 6 characters');
+        $x = $isNew ? [] : $users[$name];
+        if ($pass !== '') { $x['hash'] = password_hash($pass, PASSWORD_DEFAULT); $x['gen'] = bin2hex(random_bytes(6)); }
+        $x['home'] = clean_rel(param('home'));
+        $dl = param_list('drives');
+        $names = array_map(function ($d) { return $d['name']; }, all_drives());
+        $x['drives'] = array_values(array_filter($dl, function ($d) use ($names) { return in_array($d, $names, true); }));
+        $adm = param('admin') === '1' || param('admin') === 'true';
+        if ($name === $me['name'] && !$adm) fail('You cannot remove your own admin rights');
+        $x['admin'] = $adm;
+        $users[$name] = $x;
+        save_json('users.json', $users);
+        json_out(['ok' => true]);
+
+    case 'user_delete':
+        $me = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $name = param('name');
+        if ($name === $me['name']) fail('You cannot delete yourself');
+        $users = load_users();
+        unset($users[$name]);
+        save_json('users.json', $users);
+        json_out(['ok' => true]); // their files are kept
+
+    // ================= TV (Firestick) =================
+    case 'tv_list':
+        $u = require_user();
+        json_out(['items' => tv_items($u), 'pin' => !empty($u['tvpin'])]);
+
+    case 'tv_add':
+        $u = require_user();
+        $list = tv_list_for($u);
+        $n = 0;
+        foreach (param_list('paths') as $p) {
+            $rel = clean_rel($p);
+            $f = resolve($u, $rel);
+            if ($f !== null && is_file($f) && media_kind($f) === 'video' && !in_array($rel, $list, true)) { $list[] = $rel; $n++; }
+        }
+        tv_save_for($u, $list);
+        json_out(['ok' => true, 'added' => $n, 'total' => count($list)]);
+
+    case 'tv_remove':
+        $u = require_user();
+        $rm = array_map('clean_rel', param_list('paths'));
+        tv_save_for($u, array_values(array_filter(tv_list_for($u), function ($p) use ($rm) { return !in_array($p, $rm, true); })));
+        json_out(['ok' => true]);
+
+    case 'tv_pin':
+        $u = require_user();
+        $pin = param('pin');
+        if (!preg_match('/^\d{4,8}$/', $pin)) fail('TV PIN must be 4 to 8 digits');
+        $users = load_users();
+        $users[$u['name']]['tvpin'] = password_hash($pin, PASSWORD_DEFAULT);
+        $users[$u['name']]['tvgen'] = bin2hex(random_bytes(6)); // signs out TVs using the old PIN
+        save_json('users.json', $users);
+        json_out(['ok' => true]);
+
+    case 'tv_login':
+        $ip = client_ip();
+        if (login_fails($ip) >= MAX_LOGIN_FAILS) fail('Too many tries. Wait 15 minutes.', 429);
+        $name = trim(param('user'));
+        $users = load_users();
+        if (!isset($users[$name]) || empty($users[$name]['tvpin']) || !password_verify(param('pin'), $users[$name]['tvpin'])) {
+            add_login_fail($ip);
+            fail('Wrong name or TV PIN (set the PIN in the Pi Cloud app first)', 401);
+        }
+        json_out(['token' => make_token($name, time() + 365 * 86400, true), 'user' => $name]);
+
+    case 'tv_items':
+        $u = require_tv_user();
+        json_out(['user' => $u['name'], 'items' => tv_items($u), 'version' => APP_VERSION]);
+
+    case 'tv_m3u':
+        $u = require_tv_user();
+        $base = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') || (isset($_SERVER['HTTP_CF_VISITOR']) && strpos($_SERVER['HTTP_CF_VISITOR'], 'https') !== false) ? 'https' : 'http')
+            . '://' . $_SERVER['HTTP_HOST'] . rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/';
+        header('Content-Type: audio/x-mpegurl; charset=utf-8');
+        header('Content-Disposition: inline; filename="PiCloud-TV.m3u"');
+        echo "#EXTM3U\n";
+        foreach (tv_items($u) as $it) echo '#EXTINF:-1,' . str_replace(["\n", ","], ' ', $it['name']) . "\n" . $base . $it['url'] . "\n";
+        exit;
 
     default:
         fail('Unknown action', 404);

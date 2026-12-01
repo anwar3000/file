@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f172a">
 <title>Pi Cloud</title>
-<link rel="stylesheet" href="style.css?v=1.1.0">
+<link rel="stylesheet" href="style.css?v=1.2.0">
 </head>
 <body>
 
@@ -32,6 +32,8 @@
       <button class="btn" id="menuBtn" title="Menu">⋮</button>
     </div>
     <div id="menu" class="menu hidden">
+      <button data-m="server">🖥 Server &amp; drives</button>
+      <button data-m="tv">📺 TV videos</button>
       <button data-m="shares">🔗 My share links</button>
       <button data-m="password">🔑 Change password</button>
       <button data-m="logout">↩ Sign out</button>
@@ -52,6 +54,7 @@
     <button class="btn" data-s="download">⬇ Download</button>
     <button class="btn" data-s="move">➜ Move</button>
     <button class="btn" data-s="copy">⧉ Copy</button>
+    <button class="btn" data-s="tv">📺 Add to TV</button>
     <button class="btn danger" data-s="delete">🗑 Delete</button>
     <button class="btn" data-s="clear">✕</button>
   </div>
@@ -61,8 +64,40 @@
 
   <footer class="foot">
     <span id="disk"></span>
-    <span class="ver">Pi Cloud v<span id="ver">1.1.0</span></span>
+    <span class="ver">Pi Cloud v<span id="ver">1.2.0</span></span>
   </footer>
+</section>
+
+<!-- Server dashboard -->
+<section id="server" class="panel hidden">
+  <header class="phead"><button class="btn" id="srvBack">← Back</button><h2>Server</h2><span id="srvHost" class="muted"></span></header>
+  <div class="pbody">
+    <div class="cards" id="cards"></div>
+    <div class="sec"><h3>Drives</h3><button class="btn primary admin-only" id="addDrive">＋ Add drive</button></div>
+    <div id="driveList"></div>
+    <div class="admin-only">
+      <div class="sec"><h3>Users</h3><button class="btn primary" id="addUser">＋ Add user</button></div>
+      <div id="userList"></div>
+    </div>
+    <p class="muted small" id="srvInfo"></p>
+  </div>
+</section>
+
+<!-- TV -->
+<section id="tvp" class="panel hidden">
+  <header class="phead"><button class="btn" id="tvBack">← Back</button><h2>📺 TV videos</h2></header>
+  <div class="pbody">
+    <div class="tvhelp card2">
+      <b>Watch on Firestick / smart TV</b>
+      <ol>
+        <li>Set a TV PIN: <button class="btn sm" id="tvPin">Set TV PIN</button> <span id="tvPinState" class="muted"></span></li>
+        <li>On the TV, open the Silk browser at <b id="tvUrl"></b> and sign in with your username + TV PIN.</li>
+        <li>Videos the TV browser can't play: in <b>VLC</b> → Browsing → New stream, enter <b id="tvM3u"></b></li>
+      </ol>
+      <p class="muted small">Add videos here: select them in a folder and press <b>📺 Add to TV</b>. Only these videos show on the TV.</p>
+    </div>
+    <div id="tvList"></div>
+  </div>
 </section>
 
 <!-- Upload panel -->
@@ -89,6 +124,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.1.0"></script>
+<script src="app.js?v=1.2.0"></script>
 </body>
 </html>

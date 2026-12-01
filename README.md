@@ -1,4 +1,4 @@
-# Pi Cloud v1.1.0 — file manager, cloud storage and photo backup on your Raspberry Pi
+# Pi Cloud v1.2.0 — file manager, cloud storage and photo backup on your Raspberry Pi
 
 Repo: https://github.com/anwar3000/file
 
@@ -50,6 +50,21 @@ USB / external disk: format it as **ext4**, then mount it at boot by adding this
 ```
 UUID=xxxx-xxxx  /mnt/usb  ext4  defaults,nofail  0  2
 ```
+
+## Server dashboard (app → menu → Server & drives)
+- Live **CPU, load, temperature, memory, uptime**, refreshed every 5 s
+- Every drive with **used / free / total** and a usage bar
+- **Admins** can add, edit, rename or remove drives (with a folder browser for the Pi) and add, edit or delete users, all from the phone. Removing a drive never deletes files.
+- The first user is admin. Others: `users.php admin <user> on`
+- Re-run `install.sh` once after updating. It installs a small helper that lets the app set up folders on USB disks (only inside /mnt, /media, /srv, /data, /home/<user>/…)
+
+## TV / Firestick (only the videos you pick)
+1. App → select videos → **📺 Add to TV**
+2. App → menu → **TV videos** → **Set TV PIN**
+3. Firestick → Silk browser → `cloud.thepetals.cc/tv` → sign in with username + TV PIN. Use the remote: arrows to choose, OK to play, left/right to skip 10 s, up/down to skip 1 min, Back to close.
+4. Formats Silk can't play: **VLC** → Browsing → New stream → `https://cloud.thepetals.cc/api.php?action=tv_m3u&u=USER&p=PIN`
+
+The TV login can only see the TV list, never your other files. Changing the TV PIN signs out all TVs.
 
 ## 2. Cloudflare
 In Cloudflare Zero Trust → Tunnels → your Pi tunnel → **Public Hostname**:
