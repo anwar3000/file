@@ -551,7 +551,7 @@ try {
         usleep(300000);
         $log = gd_dir() . '/auth.log';
         @unlink($log);
-        $pid = gd_spawn(escapeshellarg($rc) . ' authorize drive --auth-no-open-browser', $log);
+        $pid = gd_spawn(escapeshellarg($rc) . ' authorize drive', $log);
         save_json('gdrive/auth.json', ['pid' => $pid, 'started' => time()]);
         $local = '';
         for ($i = 0; $i < 100 && $local === ''; $i++) { // up to 25 s (rclone starts slowly on a Pi)
