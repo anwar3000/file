@@ -691,14 +691,17 @@ async function openGDrive() {
 }
 $('#gdBack').onclick = () => { $('#gdp').classList.add('hidden'); clearInterval(gdTimer); load(); };
 async function renderGD(quiet) {
-  let st; try { st = await api('gdrive_status', null, 'GET'); } catch (e) { if (!quiet) toast(e.message); return; }
+  let st;
+  try { st = await api('gdrive_status', null, 'GET'); }
+  catch (e) { if (!quiet) $('#gdBody').innerHTML = `<div class="card2" style="color:var(--danger)"><b>Could not load Google Drive status</b><br>${esc(e.message)}</div>`; return; }
   if (quiet) {
     updateGDProgress(st);
     if ($('#gdStart')) $('#gdStart').disabled = !st.connected || st.running;
     if ($('#gdStop')) $('#gdStop').disabled = !st.running;
     return;
   }
-  const drives = (await api('me')).drives || [];
+  let drives = [];
+  try { drives = (await api('me')).drives || []; } catch (e) {}
   const job = st.job || {};
   const def = job.drive || (drives.find(d => d.backup && !d.sd) || drives.find(d => !d.sd) || drives[0] || {}).name;
   let h = '';
@@ -708,7 +711,7 @@ async function renderGD(quiet) {
     h += `<p>✅ Connected. <button class="btn sm danger" id="gdDisc">Disconnect</button></p>`;
   } else {
     h += `<p class="muted small">Sign in once. The server downloads your files straight from Google, not through your phone or Cloudflare.</p>
-      <ol class="small"><li><button class="btn primary sm" id="gdConnect">Connect Google account</button> opens Google's sign-in in a new tab.</li>
+      <ol class="small"><li><button class="btn primary sm" id="gdConnect">Connect Google account</button> <span id="gdLink"></span></li>
       <li>Sign in and allow access. The page then shows <b>"This site can't be reached"</b>. That's expected.</li>
       <li>Copy the <b>whole address</b> from that tab (it starts with <code>http://127.0.0.1:53682/?state=</code>) and paste it here:</li></ol>
       <div class="chk"><input id="gdCode" placeholder="http://127.0.0.1:53682/?state=...&code=..." style="flex:1"><button class="btn primary" id="gdFinish">Finish</button></div>`;
@@ -728,12 +731,22 @@ async function renderGD(quiet) {
   $('#gdBody').innerHTML = h;
   updateGDProgress(st);
   const c = $('#gdConnect'); if (c) c.onclick = async () => {
-    const w = window.open('about:blank', '_blank');
-    try { const j = await api('gdrive_auth_start', null, 'GET'); if (w) w.location = j.url; else location.href = j.url; }
-    catch (e) { if (w) w.close(); toast(e.message); }
+    c.disabled = true;
+    $('#gdLink').innerHTML = '⏳ Starting Google sign-in on the server (can take ~20 s on a Pi)…';
+    try {
+      const j = await api('gdrive_auth_start', null, 'GET');
+      $('#gdLink').innerHTML = `<a class="btn primary sm" href="${esc(j.url)}" target="_blank" rel="noopener">Open Google sign-in ↗</a>
+        <button class="btn sm" id="gdCopyLink">Copy link</button>`;
+      $('#gdCopyLink').onclick = () => { copyText(j.url); toast('Link copied — open it in any browser'); };
+    } catch (e) {
+      $('#gdLink').innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`;
+    }
+    c.disabled = false;
   };
   const f = $('#gdFinish'); if (f) f.onclick = async () => {
-    try { await api('gdrive_auth_finish', { code: $('#gdCode').value.trim() }); toast('Google Drive connected'); renderGD(); } catch (e) { toast(e.message); }
+    f.disabled = true; f.textContent = 'Checking…';
+    try { await api('gdrive_auth_finish', { code: $('#gdCode').value.trim() }); toast('Google Drive connected'); renderGD(); }
+    catch (e) { toast(e.message); $('#gdLink').innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`; f.disabled = false; f.textContent = 'Finish'; }
   };
   const d = $('#gdDisc'); if (d) d.onclick = async () => {
     if (!await confirmBox('Disconnect Google account?', 'Pi Cloud forgets the Google sign-in. <b>Files already copied are kept.</b>', 'Disconnect', true)) return;

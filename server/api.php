@@ -554,7 +554,7 @@ try {
         $pid = gd_spawn(escapeshellarg($rc) . ' authorize drive --auth-no-open-browser', $log);
         save_json('gdrive/auth.json', ['pid' => $pid, 'started' => time()]);
         $local = '';
-        for ($i = 0; $i < 40 && $local === ''; $i++) {
+        for ($i = 0; $i < 100 && $local === ''; $i++) { // up to 25 s (rclone starts slowly on a Pi)
             usleep(250000);
             if (preg_match('#http://127\.0\.0\.1:53682/auth\?state=[A-Za-z0-9_-]+#', (string)@file_get_contents($log), $m)) $local = $m[0];
         }
