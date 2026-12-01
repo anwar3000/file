@@ -19,7 +19,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.4.0';
+const appVersion = '1.4.1';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -155,7 +155,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
-    if (BackupService.I.auto) Future.delayed(const Duration(seconds: 3), () => BackupService.I.run(fromAuto: true));
+    // Backup never starts by itself — only when you tap "Back up now".
   }
 
   @override

@@ -381,21 +381,12 @@ class _BackupScreenState extends State<BackupScreen> {
                             label: const Text('Back up now')),
                   ),
                   const SizedBox(height: 6),
-                  const Text('Keep the app open while backing up — the screen stays on until it finishes.',
+                  const Text('Backup only runs when you tap Back up now. Keep the app open while it runs; the screen stays on until it finishes.',
                       style: TextStyle(color: Colors.grey, fontSize: 12)),
                 ]),
               ),
             ),
             const SizedBox(height: 8),
-            SwitchListTile(
-              title: const Text('Back up automatically'),
-              subtitle: const Text('Every time you open the app'),
-              value: b.auto,
-              onChanged: (v) {
-                b.auto = v;
-                b.saveSettings();
-              },
-            ),
             SwitchListTile(
               title: const Text('Wi-Fi only'),
               subtitle: const Text('Don\'t use mobile data'),
