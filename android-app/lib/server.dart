@@ -7,10 +7,10 @@ import 'duplicates.dart';
 import 'conn.dart';
 import 'gdrive.dart';
 import 'update.dart';
-
-const kAppVersion = '1.5.0';
 import 'theme.dart';
 import 'uploads.dart';
+
+const kAppVersion = '1.5.0';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
