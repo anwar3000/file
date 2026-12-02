@@ -7,7 +7,7 @@ if (is_file(__DIR__ . '/config.local.php')) require __DIR__ . '/config.local.php
 function cfg($k, $v) { if (!defined($k)) define($k, $v); }
 
 cfg('APP_NAME', 'Pi Cloud');
-cfg('APP_VERSION', '1.6.2');
+cfg('APP_VERSION', '1.6.3');
 
 // Where the stored files live (writable by www-data, outside the web root)
 cfg('STORAGE_ROOT', '/srv/picloud/files');

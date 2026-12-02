@@ -356,8 +356,10 @@ class _MediaViewerState extends State<MediaViewer> {
         ],
       ),
       bottomNavigationBar: const LoadStrip(),
+      // One photo at a time: no swiping to the next one, so pinch / pan / double-tap zoom have full control
       body: PageView.builder(
         controller: pc,
+        physics: const NeverScrollableScrollPhysics(),
         itemCount: widget.items.length,
         onPageChanged: (p) => setState(() => i = p),
         itemBuilder: (_, p) {
@@ -398,6 +400,33 @@ class _PhotoPageState extends State<_PhotoPage> {
   bool full = false;
   int retries = 0;
   bool _waiting = false;
+  final tc = TransformationController();
+  double scale = 1;
+  TapDownDetails? _tap;
+
+  @override
+  void dispose() { tc.dispose(); super.dispose(); }
+
+  void _setScale(double z, [Offset? at]) {
+    z = z.clamp(1.0, 10.0);
+    final size = context.size ?? MediaQuery.sizeOf(context);
+    final c = at ?? Offset(size.width / 2, size.height / 2);
+    // keep the point under the finger (or the screen centre) in place
+    final scene = tc.toScene(c);
+    tc.value = Matrix4.identity()
+      ..translate(c.dx - scene.dx * z, c.dy - scene.dy * z)
+      ..scale(z);
+    if (z == 1) tc.value = Matrix4.identity();
+    _changed();
+  }
+
+  void _changed() {
+    final z = tc.value.getMaxScaleOnAxis();
+    if ((z - scale).abs() > 0.01 && mounted) setState(() => scale = z);
+    // zoomed in on the screen preview: fetch the full-resolution original so details stay sharp
+    if (z > 2 && !full && widget.preview != null && !_loadingOrig) { _loadingOrig = true; _loadOriginal(); }
+  }
+  bool _loadingOrig = false;
 
   @override
   void initState() {
@@ -421,8 +450,15 @@ class _PhotoPageState extends State<_PhotoPage> {
       Positioned.fill(
         child: url == null
             ? Center(child: widget.thumb)
-            : InteractiveViewer(
-                maxScale: 8,
+            : GestureDetector(
+                onDoubleTapDown: (d) => _tap = d,
+                onDoubleTap: () => _setScale(scale > 1.2 ? 1 : 3, _tap?.localPosition),
+                child: InteractiveViewer(
+                transformationController: tc,
+                minScale: 1,
+                maxScale: 10,
+                onInteractionUpdate: (_) => _changed(),
+                onInteractionEnd: (_) => _changed(),
                 child: Center(
                   child: Image.network(
                     url!,
@@ -432,7 +468,9 @@ class _PhotoPageState extends State<_PhotoPage> {
                     gaplessPlayback: true,
                     loadingBuilder: (_, child, prog) => prog == null
                         ? child
-                        : Stack(alignment: Alignment.center, children: [widget.thumb, const CircularProgressIndicator(color: Colors.white)]),
+                        : full // original loading over the preview: keep showing the preview (no jump while zoomed)
+                            ? Stack(alignment: Alignment.center, children: [child, const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))])
+                            : Stack(alignment: Alignment.center, children: [widget.thumb, const CircularProgressIndicator(color: Colors.white)]),
                     errorBuilder: (_, e, __) {
                       // server busy making previews: try again a few times before giving up
                       if (!full && retries < 5) {
@@ -451,7 +489,24 @@ class _PhotoPageState extends State<_PhotoPage> {
                   ),
                 ),
               ),
+              ),
       ),
+      // zoom controls: −  150%  +  fit
+      if (url != null)
+        Positioned(
+          left: 12,
+          bottom: 16,
+          child: Material(
+            color: Colors.black54,
+            borderRadius: BorderRadius.circular(28),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(color: Colors.white, tooltip: 'Zoom out', icon: const Icon(Icons.zoom_out_rounded), onPressed: scale <= 1 ? null : () => _setScale(scale / 1.5)),
+              Text('${(scale * 100).round()}%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              IconButton(color: Colors.white, tooltip: 'Zoom in', icon: const Icon(Icons.zoom_in_rounded), onPressed: scale >= 10 ? null : () => _setScale(scale * 1.5)),
+              IconButton(color: Colors.white, tooltip: 'Fit to screen', icon: const Icon(Icons.fit_screen_rounded), onPressed: scale == 1 ? null : () => _setScale(1)),
+            ]),
+          ),
+        ),
       if (!full && widget.preview != null)
         Positioned(
           right: 12,
@@ -459,7 +514,7 @@ class _PhotoPageState extends State<_PhotoPage> {
           child: FilledButton.tonalIcon(
             onPressed: _loadOriginal,
             icon: const Icon(Icons.hd_rounded),
-            label: Text('Original · ${fmtSize(widget.item.size)}'),
+            label: Text('HD · ${fmtSize(widget.item.size)}'),
           ),
         ),
     ]);
