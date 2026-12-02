@@ -24,6 +24,8 @@ if [ -z "$RCV" ] || [ "${RCV:-0}" -lt 160 ]; then
 fi
 # Nightly Google Drive import (only runs if switched on in the app)
 install -m 755 -o root -g root "$HERE/picloud-watchdog" /usr/local/bin/picloud-watchdog
+# Public address the watchdog checks (edit /etc/default/picloud to change)
+[ -f /etc/default/picloud ] || echo 'PICLOUD_PUBLIC_URL=https://cloud.thepetals.cc' > /etc/default/picloud
 cat > /etc/cron.d/picloud <<'CRON'
 30 3 * * * www-data php /var/www/html/picloud/gdrive_cron.php >/dev/null 2>&1
 */2 * * * * root /usr/local/bin/picloud-watchdog >/dev/null 2>&1
