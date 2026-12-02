@@ -25,19 +25,69 @@ function fmtSize(b) {
   return (i ? b.toFixed(1) : b) + ' ' + u[i];
 }
 function fmtDate(t) { return new Date(t * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}); }
-function icon(it) {
-  if (it.type === 'drive') return it.ok === false ? '⚠️' : (it.usb ? '🔌' : '💽');
-  if (it.type === 'dir') return '📁';
+// ---------- icons (inline SVG, no external files) ----------
+const ICONS = {
+  folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderplus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  folderup:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 16v-5M9.5 13.5 12 11l2.5 2.5"/>',
+  file:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  video:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/>',
+  audio:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  pdf:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  zip:'<path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M1 3h22v5H1zM10 12h4"/>',
+  doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>',
+  sheet:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+  slide:'<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>',
+  apk:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
+  drive:'<rect x="2" y="13" width="20" height="8" rx="2"/><path d="M5.5 5h13L22 13H2zM6 17h.01M10 17h.01"/>',
+  usb:'<path d="M12 2v14M8 6l4-4 4 4"/><circle cx="12" cy="19" r="3"/><path d="M12 12l-5-2V7M12 14l5-2V9"/><rect x="5" y="5" width="4" height="2"/><circle cx="17" cy="8" r="1.2"/>',
+  warn:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+  server:'<rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  tv:'<rect x="2" y="5" width="20" height="13" rx="2"/><path d="m8 2 4 3 4-3M7 21h10"/>',
+  dups:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  cloud:'<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.3 12 3.5 3.5 0 0 0 6 19z"/>',
+  link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  phone:'<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2 2"/>',
+  logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+  upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  move:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  trash:'<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/>',
+  x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  back:'<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  eject:'<path d="M5 15h14L12 6zM5 19h14"/>',
+  pin:'<path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/>',
+  importIc:'<path d="M12 3v12M7 10l5 5 5-5"/><rect x="3" y="17" width="18" height="4" rx="1"/>',
+};
+function svg(n) { return `<svg class="ico" viewBox="0 0 24 24">${ICONS[n] || ICONS.file}</svg>`; }
+function paintIcons(root) { (root || document).querySelectorAll('i[data-ic]:not([data-done])').forEach(i => { i.innerHTML = svg(i.dataset.ic); i.dataset.done = '1'; }); }
+new MutationObserver(() => paintIcons()).observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener('DOMContentLoaded', () => paintIcons());
+function ftype(it) {
+  if (it.type === 'drive') return it.ok === false ? 'warn' : (it.usb ? 'usb' : 'drive');
+  if (it.type === 'dir') return 'folder';
   const e = it.name.split('.').pop().toLowerCase();
-  if (it.kind === 'image') return '🖼️';
-  if (it.kind === 'video') return '🎬';
-  if (['mp3','wav','m4a','ogg','flac'].includes(e)) return '🎵';
-  if (e === 'pdf') return '📕';
-  if (['zip','rar','7z','tar','gz'].includes(e)) return '🗜️';
-  if (['doc','docx','txt','md','rtf'].includes(e)) return '📝';
-  if (['xls','xlsx','csv'].includes(e)) return '📊';
-  return '📄';
+  if (it.kind === 'image') return 'image';
+  if (it.kind === 'video') return 'video';
+  if (['mp3','wav','m4a','ogg','flac','aac'].includes(e)) return 'audio';
+  if (e === 'pdf') return 'pdf';
+  if (['zip','rar','7z','tar','gz'].includes(e)) return 'zip';
+  if (['doc','docx','txt','md','rtf','odt'].includes(e)) return 'doc';
+  if (['xls','xlsx','csv','ods'].includes(e)) return 'sheet';
+  if (['ppt','pptx','key'].includes(e)) return 'slide';
+  if (e === 'apk') return 'apk';
+  return 'file';
 }
+function icon(it) { const t = ftype(it); return `<span class="fi ft-${t}">${svg(t)}</span>`; }
 
 async function api(action, data, method) {
   const opts = { method: method || (data ? 'POST' : 'GET'), headers: {} };
@@ -77,7 +127,7 @@ function confirmBox(title, msg, okText, danger) {
 }
 
 // ---------- auth ----------
-function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#lUser').focus(); }
+function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); $('#lUser').focus(); api('info', null, 'GET').then(j => { if (j.version) document.querySelectorAll('.verText').forEach(e => e.textContent = j.version); }).catch(() => {}); }
 function logout() { token = ''; localStorage.removeItem('pc_token'); showLogin(); }
 $('#loginForm').onsubmit = async (e) => {
   e.preventDefault(); $('#lErr').textContent = '';
@@ -95,6 +145,10 @@ async function start() {
     document.querySelectorAll('.admin-menu').forEach(e => e.classList.toggle('hidden', !me.admin));
     chunk = me.chunk || chunk;
     $('#ver').textContent = me.version;
+    $('#whoName').textContent = me.user; $('#avatar').textContent = (me.user || '?').slice(0, 1);
+    $('#whoRole').textContent = me.admin ? 'Administrator' : 'User';
+    renderSideDrives(me.drives || []);
+    startSideLoad();
     $('#disk').textContent = me.user + ' · ' + (me.drives ? me.drives.length + ' drive' + (me.drives.length === 1 ? '' : 's') + ' · ' : '') + fmtSize(me.disk.free) + ' free';
     // One drive only: open it straight away
     if (!location.hash && me.drives && me.drives.length === 1) location.hash = encodeURIComponent(me.drives[0].path);
@@ -132,13 +186,33 @@ function render() {
   $('#crumbs').querySelectorAll('a').forEach(a => a.onclick = () => go(a.dataset.p));
 
   const list = $('#list');
-  list.className = 'list' + (grid ? ' grid' : '');
-  $('#viewBtn').textContent = grid ? '☰' : '▦';
+  const atRoot = cwd === '' && !searchQ;
+  list.className = 'list' + (atRoot ? ' drives' : grid ? ' grid' : '');
+  $('#viewBtn').innerHTML = svg(grid ? 'list' : 'grid');
+  $('#viewBtn').classList.toggle('hidden', atRoot);
   $('#empty').classList.toggle('hidden', items.length > 0);
+  setNav('files'); sideActive();
+  if (atRoot) {
+    list.innerHTML = items.map((it, i) => {
+      const used = it.total - it.free, p = it.total ? Math.round(used / it.total * 100) : 0;
+      const c = it.usb ? 'var(--usb)' : p >= 90 ? 'var(--danger)' : p >= 75 ? 'var(--warn)' : 'var(--ok)';
+      return `<div class="dcard${it.usb ? ' usb' : ''}" data-i="${i}">
+        ${it.usb ? '<span class="chip usb chip-abs">USB</span>' : it.backup ? '<span class="chip gold chip-abs">Photo backup</span>' : ''}
+        <div class="ring" style="--p:${it.ok === false ? 0 : p};--c:${c}"><div>${it.ok === false ? '!' : p + '%'}</div></div>
+        <div class="dn"><b>${svg(it.usb ? 'usb' : 'drive')}${esc(it.name)}</b>
+          ${it.ok === false ? '<small style="color:var(--danger)">Not available — check the disk</small>'
+            : `<div class="free">${fmtSize(it.free)} <span class="muted small" style="font-weight:500">free</span></div><small>${fmtSize(used)} used of ${fmtSize(it.total)}${it.sd ? ' · ⚠ on SD card' : ''}</small>`}
+        </div></div>`;
+    }).join('');
+    list.querySelectorAll('.dcard').forEach(c => c.onclick = () => go(items[+c.dataset.i].path));
+    updateSelBar();
+    document.querySelector('.bar-actions').classList.add('hidden');
+    return;
+  }
   list.innerHTML = items.map((it, i) => `
     <div class="row${selected.has(it.path) ? ' sel' : ''}" data-i="${i}">
       <input type="checkbox" class="ck" ${selected.has(it.path) ? 'checked' : ''}>
-      <div class="ic">${it.thumb ? `<img loading="lazy" src="${esc(it.thumb)}" onerror="this.replaceWith(document.createTextNode('${icon(it)}'))">` : icon(it)}</div>
+      <div class="ic">${icon(it)}${it.thumb ? `<img loading="lazy" src="${esc(it.thumb)}" onerror="this.remove()">` : ''}</div>
       ${it.kind === 'video' && grid ? '<span class="badge">▶</span>' : ''}
       <div class="nm"><b title="${esc(it.name)}">${esc(it.name)}</b>
         <small>${it.type === 'drive' ? (it.ok === false ? 'Not available — check the disk' : fmtSize(it.free) + ' free of ' + fmtSize(it.total) + (it.backup ? ' · 📷 photo backup' : '') + (it.sd ? ' · ⚠ on SD card' : '')) : (it.type === 'dir' ? 'Folder' : fmtSize(it.size)) + ' · ' + fmtDate(it.mtime)}${searchQ ? ' · /' + esc(it.path.split('/').slice(0, -1).join('/')) : ''}</small></div>
@@ -487,8 +561,19 @@ let sT;
 $('#search').oninput = (e) => { clearTimeout(sT); sT = setTimeout(() => { searchQ = e.target.value.trim(); load(); }, 350); };
 $('#menuBtn').onclick = (e) => { e.stopPropagation(); $('#menu').classList.toggle('hidden'); };
 document.addEventListener('click', () => $('#menu').classList.add('hidden'));
-$('#menu').onclick = async (e) => {
-  const m = e.target.dataset.m; if (!m) return;
+function closePanels() { document.querySelectorAll('.panel:not(.hidden) .phead .btn').forEach(b => b.click()); }
+function setNav(n) { document.querySelectorAll('.nav-i').forEach(b => b.classList.toggle('active', b.dataset.nav === n)); }
+function closeSide() { $('#side').classList.remove('open'); $('#scrim').classList.add('hidden'); }
+$('#sideBtn').onclick = () => { $('#side').classList.add('open'); $('#scrim').classList.remove('hidden'); };
+$('#scrim').onclick = closeSide;
+$('#side').onclick = async (e) => {
+  const b = e.target.closest('[data-m],[data-nav]'); if (!b) return;
+  closeSide();
+  if (b.dataset.nav === 'files') { closePanels(); go(''); return; }
+  if (b.dataset.m) { if (!['password', 'logout', 'shares'].includes(b.dataset.m)) closePanels(); runMenu(b.dataset.m); if (b.dataset.nav) setNav(b.dataset.nav); }
+};
+$('#menu').onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) { closePanels(); runMenu(b.dataset.m); } };
+async function runMenu(m) {
   if (m === 'logout') logout();
   if (m === 'password') changePassword();
   if (m === 'shares') manageShares();
@@ -496,7 +581,7 @@ $('#menu').onclick = async (e) => {
   if (m === 'tv') openTV();
   if (m === 'dups') openDups(cwd);
   if (m === 'gdrive') openGDrive();
-};
+}
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
     <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Save</button></div>`,
@@ -517,7 +602,7 @@ async function manageShares() {
   } });
 }
 $('#selBar').onclick = (e) => {
-  const s = e.target.dataset.s; if (!s) return;
+  const sb = e.target.closest('[data-s]'); if (!sb) return; const s = sb.dataset.s;
   const paths = [...selected];
   if (s === 'clear') { selected.clear(); render(); }
   if (s === 'delete') del(paths);
@@ -553,13 +638,22 @@ async function loadStatus(full) {
     <div class="cardx"><div class="lbl">Memory</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
     <div class="cardx"><div class="lbl">Uptime</div><div class="val">${fmtUp(st.uptime)}</div><div class="sub">${esc(st.model)}</div></div>`;
   $('#srvInfo').innerHTML = (st.missing && st.missing.length ? '<div class="card2" style="color:#b45309"><b>⚠ Server check</b><br>' + st.missing.map(esc).join('<br>') + '</div>' : '') + esc(`${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`);
+  $('#impCard').innerHTML = importCard(st.import);
+  if ($('#impStop')) $('#impStop').onclick = async () => { await api('usb_import_stop', null, 'GET'); loadStatus(false); };
   $('#driveList').innerHTML = st.drives.map(d => {
     const used = d.total - d.free, p = pct(used, d.total);
-    return `<div class="drow"><div class="t"><div><b>💽 ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.sd ? '<span class="tag red" title="This folder is on the boot SD card, not on a separate disk">⚠ on SD card</span>' : ''}</div>
+    if (d.usb) return `<div class="drow usb"><div class="t"><div><b>${svg('usb')} ${esc(d.name)}</b><span class="tag usb">USB</span></div>
+      <div class="acts"><button class="btn sm usb" data-ui="${esc(d.name)}">${svg('importIc')} Import photos &amp; videos</button>${ME.admin ? `<button class="btn sm" data-uk="${esc(d.name)}">${svg('pin')} Keep as drive</button><button class="btn sm" data-ue="${esc(d.name)}">${svg('eject')} Eject</button>` : ''}</div></div>
+      <div class="meta">${fmtSize(used)} used · <b>${fmtSize(d.free)} free</b> of ${fmtSize(d.total)}</div>${bar(p)}</div>`;
+    return `<div class="drow"><div class="t"><div><b>${svg('drive')} ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.sd ? '<span class="tag red" title="This folder is on the boot SD card, not on a separate disk">⚠ on SD card</span>' : ''}</div>
       ${ME.admin ? `<div class="acts"><button class="btn sm" data-de="${esc(d.name)}">Edit</button><button class="btn sm danger" data-dd="${esc(d.name)}">Remove</button></div>` : ''}</div>
       <div class="meta">${d.ok ? fmtSize(used) + ' used · <b>' + fmtSize(d.free) + ' free</b> of ' + fmtSize(d.total) + ' (' + p + '%)' : 'Disk missing or not writable'}${d.dir ? ' · ' + esc(d.dir) : ''}${d.mount ? ' · disk: ' + esc(d.mount) : ''}</div>
       ${bar(p)}</div>`;
   }).join('');
+  const byName = (n) => st.drives.find(d => d.name === n);
+  $('#driveList').querySelectorAll('[data-ui]').forEach(b => b.onclick = () => usbImport(byName(b.dataset.ui)));
+  $('#driveList').querySelectorAll('[data-uk]').forEach(b => b.onclick = () => usbKeep(byName(b.dataset.uk)));
+  $('#driveList').querySelectorAll('[data-ue]').forEach(b => b.onclick = () => usbEject(byName(b.dataset.ue)));
   if (ME.admin) {
     $('#driveList').querySelectorAll('[data-de]').forEach(b => b.onclick = () => driveDialog(st.drives.find(d => d.name === b.dataset.de)));
     $('#driveList').querySelectorAll('[data-dd]').forEach(b => b.onclick = () => removeDrive(b.dataset.dd));
@@ -794,4 +888,69 @@ function updateGDProgress(st) {
 }
 
 if (token) start(); else showLogin();
+
+
+// ================= Sidebar: drives + live CPU / RAM =================
+function renderSideDrives(drives) {
+  window._sideDrives = drives;
+  $('#sideDrives').innerHTML = drives.map(d => {
+    const p = d.total ? Math.round((d.total - d.free) / d.total * 100) : 0;
+    return `<button class="sd${d.usb ? ' usb' : ''}" data-p="${esc(d.path)}" title="${esc(d.name)} · ${fmtSize(d.free)} free">
+      <div class="r">${svg(d.usb ? 'usb' : d.ok === false ? 'warn' : 'drive')}<span>${esc(d.name)}</span><em>${d.ok === false ? 'offline' : fmtSize(d.free)}</em></div>
+      <div class="meter"><i style="width:${p}%;${!d.usb && p >= 90 ? 'background:var(--danger)' : !d.usb && p >= 75 ? 'background:var(--warn)' : ''}"></i></div></button>`;
+  }).join('') || '<div class="muted small" style="padding:8px 12px">No drives</div>';
+  $('#sideDrives').querySelectorAll('.sd').forEach(b => b.onclick = () => { closeSide(); closePanels(); go(b.dataset.p); });
+  sideActive();
+}
+function sideActive() { const top = (cwd || '').split('/')[0]; document.querySelectorAll('.sd').forEach(b => b.classList.toggle('active', !!top && b.dataset.p === top)); }
+let sideTimer = null, sideN = 0;
+function startSideLoad() {
+  clearInterval(sideTimer);
+  const tick = async () => {
+    if (document.hidden || !token) return;
+    try {
+      const j = await api('load', null, 'GET');
+      const set = (id, v) => { $('#' + id).textContent = v === null || v === undefined ? '–' : v + '%'; const b = $('#' + id + 'Bar'); b.style.width = (v || 0) + '%'; b.style.background = v >= 90 ? 'var(--danger)' : v >= 70 ? 'var(--warn)' : 'var(--ok)'; };
+      set('slCpu', j.cpu); set('slRam', j.mem);
+      if (++sideN % 6 === 0) { const me = await api('me', null, 'GET'); ME = Object.assign(ME, me); renderSideDrives(me.drives || []); if (cwd === '' && !searchQ && $('#server').classList.contains('hidden')) load(); }
+    } catch (e) { /* offline: keep last values */ }
+  };
+  tick(); sideTimer = setInterval(tick, 5000);
+}
+
+// ================= USB / plugged-in disks (server panel) =================
+async function usbImport(d) {
+  const targets = (window._drives || []).filter(x => !x.usb && x.ok !== false);
+  if (!targets.length) return toast('No Pi Cloud drive to copy into');
+  const def = (targets.find(x => x.backup) || targets[0]).name;
+  const r = await dialog(`<h3>Import from ${esc(d.name)}</h3>
+    <p>Copied on the server itself — fast, your computer isn't needed. Files already in Pi Cloud are skipped; nothing is deleted from the camera / disk.</p>
+    <label class="small muted">Copy into</label><select id="imDest">${targets.map(t => `<option ${t.name === def ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+    <label class="chk"><input type="checkbox" id="imAll"> Copy all files (off = only photos &amp; videos, incl. 360 .insv / .insp and RAW)</label>
+    <p class="muted small">Folder: &lt;drive&gt; / Camera Import / ${esc(d.name.replace(/^USB /, ''))} / Photos | Videos / month</p>
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn usb" data-v="ok">Start import</button></div>`,
+    { value: () => ({ dest: $('#imDest').value, all: $('#imAll').checked ? '1' : '0' }) });
+  if (!r) return;
+  try { await api('usb_import', { name: d.name, dest: r.dest, all: r.all }); toast('Import started'); loadStatus(false); } catch (e) { toast(e.message); }
+}
+async function usbEject(d) {
+  if (!await confirmBox('Eject ' + d.name + '?', 'Unmounts it safely so you can unplug it. Nothing is deleted.', 'Eject')) return;
+  try { await api('drive_eject', { name: d.name }); toast('Ejected — you can unplug it now'); loadStatus(true); } catch (e) { toast(e.message); }
+}
+async function usbKeep(d) {
+  const n = await ask('Keep as a Pi Cloud drive — name', d.name.replace(/^USB /, ''), 'Keep');
+  if (!n) return;
+  try { await api('disk_keep', { name: d.name, newname: n }); toast('“' + n + '” added to your drives'); loadStatus(true); } catch (e) { toast(e.message); }
+}
+function importCard(j) {
+  if (!j || !j.src) return '';
+  const fresh = j.running || (j.finished && Date.now() / 1000 - j.finished < 3600);
+  if (!fresh) return '';
+  const p = j.bytes ? Math.round(j.doneBytes / j.bytes * 100) : 0;
+  return `<div class="card2 usb" style="margin-top:14px"><div class="t" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+    <b>${j.running ? 'Importing' : esc(j.phase)} · ${esc(j.src)} → ${esc(j.dest)}</b>${j.running ? '<button class="btn sm" id="impStop">Stop</button>' : ''}</div>
+    ${j.running ? `<div class="meter" style="margin:10px 0 6px"><i style="width:${p}%;background:var(--usb)"></i></div>` : ''}
+    <div class="muted small">${j.running && !j.files ? esc(j.phase) : `${j.running ? p + '% · ' : ''}${j.done} of ${j.files} files · ${fmtSize(j.doneBytes)} of ${fmtSize(j.bytes)} · ${j.copied} copied · ${j.skipped} already in Pi Cloud${j.errors ? ' · ' + j.errors + ' errors' : ''}`}</div>
+    ${j.running && j.current ? `<div class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.current)}</div>` : ''}</div>`;
+}
 })();

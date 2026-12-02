@@ -3,83 +3,123 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0f172a">
-<title>Pi Cloud</title>
-<link rel="stylesheet" href="style.css?v=1.6.0">
+<meta name="theme-color" content="#0b1220">
+<title>Pi Cloud · Oxygen IoT</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css?v=1.7.1">
 </head>
 <body>
 
 <!-- Login -->
 <section id="login" class="login hidden">
-  <form id="loginForm" class="card">
+  <div class="login-glow"></div>
+  <form id="loginForm" class="login-card">
     <img src="logo_full.png" class="logo-img" alt="O2 Monitor &amp; Control">
     <h1>Pi Cloud</h1>
-    <p class="brandline">by Oxygen IoT</p>
-    <input id="lUser" placeholder="Username" autocomplete="username" required>
-    <input id="lPass" type="password" placeholder="Password" autocomplete="current-password" required>
-    <button class="btn primary" type="submit">Sign in</button>
+    <p class="brandline">PRIVATE CLOUD · BY OXYGEN IOT</p>
+    <label class="field"><span>Username</span><input id="lUser" autocomplete="username" required></label>
+    <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.7.1</span></p>
   </form>
 </section>
 
 <!-- App -->
-<section id="app" class="hidden">
-  <header class="top">
-    <div class="brand" id="homeBtn"><img src="logo.png" alt=""> <b>Pi Cloud</b></div>
-    <input id="search" type="search" placeholder="Search in this folder…">
-    <div class="top-actions">
-      <button class="btn" id="viewBtn" title="Grid / list">▦</button>
-      <button class="btn" id="menuBtn" title="Menu">⋮</button>
+<section id="app" class="shell hidden">
+  <aside id="side" class="side">
+    <div class="side-brand" id="homeBtn">
+      <img src="logo.png" alt="">
+      <div><b>Pi Cloud</b><small>by Oxygen IoT</small></div>
     </div>
-    <div id="menu" class="menu hidden">
-      <button data-m="server">🖥 Server &amp; drives</button>
-      <button data-m="tv">📺 TV videos</button>
-      <button data-m="dups">🧹 Find duplicates</button>
-      <button data-m="gdrive" class="admin-menu">☁ Google Drive import</button>
-      <button data-m="shares">🔗 My share links</button>
-      <a class="menu-link" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk">📱 Get the Android app</a>
-      <button data-m="password">🔑 Change password</button>
-      <button data-m="logout">↩ Sign out</button>
-    </div>
-  </header>
 
-  <div class="bar">
-    <nav id="crumbs" class="crumbs"></nav>
-    <div class="bar-actions">
-      <button class="btn" id="newFolderBtn">＋ Folder</button>
-      <label class="btn primary">⬆ Upload<input id="fileInput" type="file" multiple hidden></label>
-      <label class="btn" title="Upload a whole folder">📂<input id="dirInput" type="file" webkitdirectory multiple hidden></label>
+    <nav class="nav">
+      <button class="nav-i active" data-nav="files"><i data-ic="folder"></i>Files</button>
+      <button class="nav-i" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
+      <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
+      <button class="nav-i" data-m="dups" data-nav="dups"><i data-ic="dups"></i>Duplicates</button>
+      <button class="nav-i admin-menu" data-m="gdrive" data-nav="gdrive"><i data-ic="cloud"></i>Google Drive</button>
+      <button class="nav-i" data-m="shares"><i data-ic="link"></i>Share links</button>
+    </nav>
+
+    <div class="side-h">Drives</div>
+    <div id="sideDrives" class="side-drives"></div>
+
+    <div class="side-foot">
+      <div class="side-load" id="sideLoad">
+        <div><span>CPU</span><b id="slCpu">–</b><div class="meter sm"><i id="slCpuBar"></i></div></div>
+        <div><span>RAM</span><b id="slRam">–</b><div class="meter sm"><i id="slRamBar"></i></div></div>
+      </div>
+      <a class="side-link" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk"><i data-ic="phone"></i>Android app</a>
+      <div class="side-user">
+        <div class="avatar" id="avatar">?</div>
+        <div class="who"><b id="whoName"></b><small id="whoRole"></small></div>
+        <button class="icon-btn" data-m="password" title="Change password"><i data-ic="key"></i></button>
+        <button class="icon-btn" data-m="logout" title="Sign out"><i data-ic="logout"></i></button>
+      </div>
     </div>
+  </aside>
+  <div id="scrim" class="scrim hidden"></div>
+
+  <div class="main">
+    <header class="top">
+      <button class="icon-btn only-mobile" id="sideBtn" title="Menu"><i data-ic="menu"></i></button>
+      <div class="search"><i data-ic="search"></i><input id="search" type="search" placeholder="Search in this folder…"></div>
+      <div class="top-actions">
+        <button class="icon-btn" id="viewBtn" title="Grid / list"><i data-ic="grid"></i></button>
+        <button class="icon-btn only-mobile" id="menuBtn" title="More"><i data-ic="more"></i></button>
+      </div>
+      <div id="menu" class="menu hidden">
+        <button data-m="server"><i data-ic="server"></i>Server &amp; drives</button>
+        <button data-m="tv"><i data-ic="tv"></i>TV videos</button>
+        <button data-m="dups"><i data-ic="dups"></i>Find duplicates</button>
+        <button data-m="gdrive" class="admin-menu"><i data-ic="cloud"></i>Google Drive import</button>
+        <button data-m="shares"><i data-ic="link"></i>My share links</button>
+        <a class="menu-link" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk"><i data-ic="phone"></i>Get the Android app</a>
+        <button data-m="password"><i data-ic="key"></i>Change password</button>
+        <button data-m="logout"><i data-ic="logout"></i>Sign out</button>
+      </div>
+    </header>
+
+    <div class="bar">
+      <nav id="crumbs" class="crumbs"></nav>
+      <div class="bar-actions">
+        <button class="btn" id="newFolderBtn"><i data-ic="folderplus"></i><span>New folder</span></button>
+        <label class="btn" title="Upload a whole folder"><i data-ic="folderup"></i><span>Folder</span><input id="dirInput" type="file" webkitdirectory multiple hidden></label>
+        <label class="btn primary"><i data-ic="upload"></i><span>Upload</span><input id="fileInput" type="file" multiple hidden></label>
+      </div>
+    </div>
+
+    <div id="selBar" class="selbar hidden">
+      <span id="selCount"></span>
+      <button class="btn" data-s="download"><i data-ic="download"></i><span>Download</span></button>
+      <button class="btn" data-s="move"><i data-ic="move"></i><span>Move</span></button>
+      <button class="btn" data-s="copy"><i data-ic="copy"></i><span>Copy</span></button>
+      <button class="btn" data-s="tv"><i data-ic="tv"></i><span>Add to TV</span></button>
+      <button class="btn danger" data-s="delete"><i data-ic="trash"></i><span>Delete</span></button>
+      <button class="icon-btn" data-s="clear" title="Clear selection"><i data-ic="x"></i></button>
+    </div>
+
+    <main id="list" class="list"></main>
+    <div id="empty" class="empty hidden"><i data-ic="upload"></i><b>This folder is empty</b><span class="muted">Drop files here or use Upload.</span></div>
+
+    <footer class="foot">
+      <span id="disk"></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.1</span></span>
+    </footer>
   </div>
-
-  <div id="selBar" class="selbar hidden">
-    <span id="selCount"></span>
-    <button class="btn" data-s="download">⬇ Download</button>
-    <button class="btn" data-s="move">➜ Move</button>
-    <button class="btn" data-s="copy">⧉ Copy</button>
-    <button class="btn" data-s="tv">📺 Add to TV</button>
-    <button class="btn danger" data-s="delete">🗑 Delete</button>
-    <button class="btn" data-s="clear">✕</button>
-  </div>
-
-  <main id="list" class="list"></main>
-  <div id="empty" class="empty hidden">This folder is empty.<br><span class="muted">Drop files here or tap Upload.</span></div>
-
-  <footer class="foot">
-    <span id="disk"></span>
-    <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.6.0</span></span>
-  </footer>
 </section>
 
 <!-- Server dashboard -->
 <section id="server" class="panel hidden">
-  <header class="phead"><button class="btn" id="srvBack">← Back</button><h2>Server</h2><span id="srvHost" class="muted"></span></header>
+  <header class="phead"><button class="btn ghost" id="srvBack"><i data-ic="back"></i>Back</button><h2>Server</h2><span id="srvHost" class="muted"></span></header>
   <div class="pbody">
     <div class="cards" id="cards"></div>
-    <div class="sec"><h3>Drives</h3><button class="btn primary admin-only" id="addDrive">＋ Add drive</button></div>
+    <div id="impCard"></div>
+    <div class="sec"><h3>Drives</h3><button class="btn primary admin-only" id="addDrive"><i data-ic="plus"></i>Add drive</button></div>
     <div id="driveList"></div>
     <div class="admin-only">
-      <div class="sec"><h3>Users</h3><button class="btn primary" id="addUser">＋ Add user</button></div>
+      <div class="sec"><h3>Users</h3><button class="btn primary" id="addUser"><i data-ic="plus"></i>Add user</button></div>
       <div id="userList"></div>
     </div>
     <p class="muted small" id="srvInfo"></p>
@@ -88,16 +128,16 @@
 
 <!-- TV -->
 <section id="tvp" class="panel hidden">
-  <header class="phead"><button class="btn" id="tvBack">← Back</button><h2>📺 TV videos</h2></header>
+  <header class="phead"><button class="btn ghost" id="tvBack"><i data-ic="back"></i>Back</button><h2>TV videos</h2></header>
   <div class="pbody">
     <div class="tvhelp card2">
       <b>Watch on Firestick / smart TV</b>
       <ol>
-        <li>Set a TV PIN: <button class="btn sm" id="tvPin">Set TV PIN</button> <span id="tvPinState" class="muted"></span></li>
-        <li>On the TV, open the Silk browser at <b id="tvUrl"></b> and sign in with your username + TV PIN.</li>
-        <li>Videos the TV browser can't play: in <b>VLC</b> → Browsing → New stream, enter <b id="tvM3u"></b></li>
+        <li><b>Easiest at home:</b> VLC → Local Network → <b>Pi Cloud TV</b> (no PIN needed). Kodi: Videos → Add source → UPnP devices.</li>
+        <li>Or set a TV PIN: <button class="btn sm" id="tvPin">Set TV PIN</button> <span id="tvPinState" class="muted"></span>, then open <b id="tvUrl"></b> in the TV's Silk browser.</li>
+        <li>In <b>VLC</b> → Browsing → New stream: <b id="tvM3u"></b></li>
       </ol>
-      <p class="muted small">Add videos here: select them in a folder and press <b>📺 Add to TV</b>. Only these videos show on the TV.</p>
+      <p class="muted small">Add videos: select them in a folder and press <b>Add to TV</b>. Only these videos show on the TV.</p>
     </div>
     <div id="tvList"></div>
   </div>
@@ -105,31 +145,31 @@
 
 <!-- Google Drive import -->
 <section id="gdp" class="panel hidden">
-  <header class="phead"><button class="btn" id="gdBack">← Back</button><h2>☁ Google Drive import</h2></header>
+  <header class="phead"><button class="btn ghost" id="gdBack"><i data-ic="back"></i>Back</button><h2>Google Drive import</h2></header>
   <div class="pbody" id="gdBody"></div>
 </section>
 
 <!-- Duplicates -->
 <section id="dupp" class="panel hidden">
-  <header class="phead"><button class="btn" id="dupBack">← Back</button><h2>🧹 Duplicate files</h2><span id="dupScope" class="muted"></span></header>
+  <header class="phead"><button class="btn ghost" id="dupBack"><i data-ic="back"></i>Back</button><h2>Duplicate files</h2><span id="dupScope" class="muted"></span></header>
   <div class="pbody"><div id="dupBody"></div></div>
   <div id="dupBar" class="dupbar hidden"><button class="btn danger solid" id="dupDel"></button></div>
 </section>
 
 <!-- Upload panel -->
 <div id="upPanel" class="uppanel hidden">
-  <div class="uphead"><b id="upTitle">Uploads</b><button class="btn sm" id="upClose">✕</button></div>
+  <div class="uphead"><b id="upTitle">Uploads</b><button class="icon-btn" id="upClose"><i data-ic="x"></i></button></div>
   <div id="loadStrip" class="loadstrip hidden"></div>
   <div id="upList" class="uplist"></div>
 </div>
 
 <!-- Drop overlay -->
-<div id="drop" class="drop hidden"><div>Drop to upload</div></div>
+<div id="drop" class="drop hidden"><div><i data-ic="upload"></i>Drop to upload</div></div>
 
 <!-- Preview -->
 <div id="viewer" class="viewer hidden">
   <div class="vtop"><span id="vName"></span>
-    <div><a class="btn" id="vDl">⬇</a><button class="btn" id="vShare">🔗</button><button class="btn" id="vClose">✕</button></div>
+    <div><a class="icon-btn light" id="vDl" title="Download"><i data-ic="download"></i></a><button class="icon-btn light" id="vShare" title="Share link"><i data-ic="link"></i></button><button class="icon-btn light" id="vClose" title="Close"><i data-ic="x"></i></button></div>
   </div>
   <button class="vnav prev" id="vPrev">‹</button>
   <div id="vBody" class="vbody"></div>
@@ -141,6 +181,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.6.0"></script>
+<script src="app.js?v=1.7.1"></script>
 </body>
 </html>
