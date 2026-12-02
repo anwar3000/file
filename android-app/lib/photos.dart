@@ -20,6 +20,7 @@ class _PhotosPageState extends State<PhotosPage> {
   final List<CloudItem> items = [];
   int total = 0;
   bool loading = false, allDrives = false;
+  String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos
   String? scope; // e.g. "HDD/Camera Backup"
   String? error;
 
@@ -55,7 +56,7 @@ class _PhotosPageState extends State<PhotosPage> {
     if (loading) return;
     setState(() { loading = true; error = null; });
     try {
-      final j = await Api.I.get('media', {'path': scope ?? '', 'offset': '${items.length}', 'limit': '150'}, const Duration(seconds: 60));
+      final j = await Api.I.get('media', {'path': scope ?? '', 'kind': kind, 'offset': '${items.length}', 'limit': '150'}, const Duration(seconds: 60));
       total = (j['total'] as num).toInt();
       items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
     } on ApiError catch (e) {
@@ -74,6 +75,32 @@ class _PhotosPageState extends State<PhotosPage> {
     if (d == null) return;
     final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a));
     UploadCenter.I.addFiles(jobs);
+  }
+
+  Future<void> _organize() async {
+    final d = await BackupService.I.targetDrive();
+    if (d == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Sort old backups?'),
+        content: Text('Moves photos and videos already in "$d / Camera Backup / <phone> / YYYY-MM" into the Photos and Videos folders. '
+            'Nothing is deleted. Identical copies are merged.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sort now')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final j = await Transfer.track('Sorting backups into Photos / Videos…',
+          () => Api.I.post('organize_backup', {'path': '$d/Camera Backup'}));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sorted ${j['moved']} files into Photos / Videos')));
+      _reload();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   String _month(int ts) {
@@ -100,6 +127,27 @@ class _PhotosPageState extends State<PhotosPage> {
           onRefresh: _reload,
           child: CustomScrollView(slivers: [
             SliverToBoxAdapter(child: _header(wide)),
+            // Photos | Videos tabs
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'image', icon: Icon(Icons.photo_rounded), label: Text('Photos')),
+                    ButtonSegment(value: 'video', icon: Icon(Icons.videocam_rounded), label: Text('Videos')),
+                  ],
+                  selected: {kind},
+                  onSelectionChanged: (v) { kind = v.first; _reload(); },
+                ),
+              ),
+            ),
+            if (!loading && error == null && items.isEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Text(kind == 'video' ? 'No videos here yet' : 'No photos here yet', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                ),
+              ),
             if (error != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center))),
             for (final e in groups.entries) ...[
               SliverToBoxAdapter(
@@ -151,6 +199,11 @@ class _PhotosPageState extends State<PhotosPage> {
               const SizedBox(width: 10),
               const Expanded(child: Text('Photos', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
               const ConnChip(),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+                onSelected: (_) => _organize(),
+                itemBuilder: (_) => const [PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos'))],
+              ),
               IconButton(
                 tooltip: 'Backup settings',
                 icon: const Icon(Icons.tune_rounded, color: Colors.white),
@@ -169,7 +222,7 @@ class _PhotosPageState extends State<PhotosPage> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(b.status.isEmpty ? 'Phone backup' : b.status,
                           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600), maxLines: 2),
-                      Text('$total on cloud${b.pending > 0 ? ' · ${b.pending} waiting' : ''} · ${b.wifiOnly ? 'Wi-Fi only' : 'Wi-Fi + mobile data'}',
+                      Text('$total ${kind == 'video' ? 'videos' : 'photos'} on cloud${b.pending > 0 ? ' · ${b.pending} waiting' : ''} · ${b.wifiOnly ? 'Wi-Fi only' : 'Wi-Fi + mobile data'}',
                           style: const TextStyle(color: Colors.white70, fontSize: 12)),
                     ]),
                   ),

@@ -518,6 +518,7 @@ try {
         $u = require_user();
         $rel = clean_rel(param('path'));
         $offset = max(0, (int)param('offset')); $limit = min(300, max(1, (int)param('limit') ?: 120));
+        $want = param('kind'); // '' = all, 'image' = photos only, 'video' = videos only
         $roots = [];
         if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
@@ -527,7 +528,9 @@ try {
             $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
                 RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
             foreach ($it as $f) {
-                if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+                if (!$f->isFile()) continue;
+                $mk = media_kind($f->getFilename());
+                if ($mk === '' || ($want !== '' && $mk !== $want)) continue;
                 $all[] = [$f->getMTime(), $f->getPathname(), $baseRel, $base];
                 if (count($all) >= 200000) break 2;
             }
@@ -539,6 +542,35 @@ try {
             $page[] = item_info($x[1], basename($x[1]), dirname($r));
         }
         json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page)]);
+
+    case 'organize_backup':
+        // Camera Backup/<phone>/<YYYY-MM>/file  ->  Camera Backup/<phone>/<Photos|Videos>/<YYYY-MM>/file
+        $u = require_user();
+        $rel = clean_rel(param('path')); // e.g. "Disk 03/Camera Backup"
+        $base = abs_path($u, $rel);
+        if (!is_dir($base)) fail('Folder not found', 404);
+        @set_time_limit(0);
+        $moved = 0; $skipped = 0;
+        foreach (scandir($base) as $phone) {
+            if ($phone[0] === '.' || !is_dir("$base/$phone")) continue;
+            foreach (scandir("$base/$phone") as $month) {
+                if (!preg_match('/^\d{4}-\d{2}$/', $month) || !is_dir("$base/$phone/$month")) continue;
+                foreach (scandir("$base/$phone/$month") as $f) {
+                    $src = "$base/$phone/$month/$f";
+                    if (!is_file($src)) continue;
+                    $k = media_kind($f);
+                    if ($k === '') { $skipped++; continue; }
+                    $dir = "$base/$phone/" . ($k === 'video' ? 'Videos' : 'Photos') . "/$month";
+                    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+                    $dst = "$dir/$f";
+                    if (is_file($dst) && fsize($dst) == fsize($src)) { @unlink($src); $moved++; continue; } // same file already there
+                    $dst = unique_path($dst);
+                    if (@rename($src, $dst)) { fp_put($dst); $moved++; }
+                }
+                @rmdir("$base/$phone/$month"); // only removes it if now empty
+            }
+        }
+        json_out(['ok' => true, 'moved' => $moved, 'skipped' => $skipped]);
 
     case 'load':
         require_user();
