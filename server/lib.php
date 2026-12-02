@@ -436,7 +436,13 @@ function send_thumb($f, $max = 320) {
     $t = $dir . '/' . substr($key, 0, 2) . '/' . $key . '.jpg';
     if (!is_file($t)) {
         @mkdir(dirname($t), 0770, true);
-        if (!make_thumb($f, $t, $max)) { http_response_code(204); exit; }
+        // At most 2 previews are made at the same time (a Pi freezes if a photo folder starts dozens of ffmpeg jobs)
+        $lock = thumb_slot();
+        if ($lock === null) { http_response_code(503); header('Retry-After: 3'); exit; }
+        clearstatcache(true, $t);
+        $ok = is_file($t) || make_thumb($f, $t, $max);   // another request may have made it meanwhile
+        flock($lock, LOCK_UN); fclose($lock);
+        if (!$ok) { http_response_code(204); exit; }
     }
     while (ob_get_level()) ob_end_clean();
     header('Content-Type: image/jpeg');
@@ -444,6 +450,19 @@ function send_thumb($f, $max = 320) {
     header('Cache-Control: private, max-age=604800, immutable');
     readfile($t);
     exit;
+}
+// Waits up to ~25 s for one of 2 preview "slots"; returns the held lock, or null if the server is busy
+function thumb_slot() {
+    $dir = SYS_DIR . '/thumbs';
+    for ($i = 0; $i < 100; $i++) {
+        for ($n = 0; $n < 2; $n++) {
+            $h = @fopen("$dir/.slot$n", 'c');
+            if ($h && flock($h, LOCK_EX | LOCK_NB)) return $h;
+            if ($h) fclose($h);
+        }
+        usleep(250000);
+    }
+    return null;
 }
 function ffmpeg_bin() {
     static $ff = null;
@@ -461,7 +480,7 @@ function make_thumb($src, $dst, $max = 320) {
     if ($kind === 'video') {
         if ($ff === '') return false;
         foreach (['-ss 1 ', ''] as $seek) { // very short clips: first frame
-            @shell_exec(escapeshellarg($ff) . ' -loglevel error -y ' . $seek . '-i ' . escapeshellarg($src) .
+            @shell_exec('nice -n 15 ' . escapeshellarg($ff) . ' -threads 1 -loglevel error -y ' . $seek . '-i ' . escapeshellarg($src) .
                 ' -frames:v 1 -vf "scale=' . $max . ':-2" -q:v 4 ' . escapeshellarg($dst) . ' 2>&1');
             if (is_file($dst) && fsize($dst) > 0) return true;
         }
@@ -475,7 +494,7 @@ function make_thumb($src, $dst, $max = 320) {
     if (($big || !function_exists('imagecreatetruecolor')) && $ff !== '') {
         $rot = ['3' => ',transpose=1,transpose=1', '6' => ',transpose=1', '8' => ',transpose=2'];
         $vf = "scale='min($max,iw)':'min($max,ih)':force_original_aspect_ratio=decrease" . (isset($rot[(string)$o]) ? $rot[(string)$o] : '');
-        @shell_exec(escapeshellarg($ff) . ' -loglevel error -y -noautorotate -i ' . escapeshellarg($src) .
+        @shell_exec('nice -n 15 ' . escapeshellarg($ff) . ' -threads 1 -loglevel error -y -noautorotate -i ' . escapeshellarg($src) .
             ' -frames:v 1 -vf "' . $vf . '" -q:v 3 ' . escapeshellarg($dst) . ' 2>&1');
         if (is_file($dst) && fsize($dst) > 0) return true;
     }
