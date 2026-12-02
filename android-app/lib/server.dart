@@ -10,7 +10,7 @@ import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
-const kAppVersion = '1.5.3';
+const kAppVersion = '1.5.4';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -134,6 +134,17 @@ class _ServerScreenState extends State<ServerScreen> {
                   child: Text('${s['os']} · ${s['model']}\nUp ${_uptime(s['uptime'] ?? 0)} · refreshes every 5 s',
                       style: const TextStyle(color: Colors.grey, fontSize: 12)),
                 ),
+                if (((s['missing'] as List?) ?? []).isNotEmpty)
+                  Card(
+                    color: const Color(0xFFFFF7ED),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('⚠ Server check', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+                        for (final m in (s['missing'] as List)) SelectableText('• $m', style: const TextStyle(fontSize: 12, color: Color(0xFF7C2D12))),
+                      ]),
+                    ),
+                  ),
                 if ((s['throttled'] ?? '') != '' && s['throttled'] != 'throttled=0x0')
                   const Padding(
                     padding: EdgeInsets.all(4),

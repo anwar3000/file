@@ -552,7 +552,7 @@ async function loadStatus(full) {
     <div class="cardx"><div class="lbl">Temperature</div><div class="val">${t === null ? '–' : t + ' °C'}</div>${bar(t === null ? 0 : Math.min(100, Math.round(t / 85 * 100)))}<div class="sub">${t === null ? 'no sensor' : t >= 80 ? '🔥 Too hot — add cooling' : t >= 70 ? 'Warm' : 'OK'}</div></div>
     <div class="cardx"><div class="lbl">Memory</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
     <div class="cardx"><div class="lbl">Uptime</div><div class="val">${fmtUp(st.uptime)}</div><div class="sub">${esc(st.model)}</div></div>`;
-  $('#srvInfo').textContent = `${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`;
+  $('#srvInfo').innerHTML = (st.missing && st.missing.length ? '<div class="card2" style="color:#b45309"><b>⚠ Server check</b><br>' + st.missing.map(esc).join('<br>') + '</div>' : '') + esc(`${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`);
   $('#driveList').innerHTML = st.drives.map(d => {
     const used = d.total - d.free, p = pct(used, d.total);
     return `<div class="drow"><div class="t"><div><b>💽 ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.sd ? '<span class="tag red" title="This folder is on the boot SD card, not on a separate disk">⚠ on SD card</span>' : ''}</div>

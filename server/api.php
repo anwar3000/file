@@ -276,6 +276,14 @@ try {
         $st = sys_status();
         $st['drives'] = drive_items($u);
         $st['admin'] = !empty($u['admin']);
+        // Server check: tools Pi Cloud needs (shown as warnings in the apps)
+        $st['missing'] = [];
+        if (!function_exists('imagecreatetruecolor') && ffmpeg_bin() === '') $st['missing'][] = 'Photo previews: install php-gd or ffmpeg (sudo apt install -y php7.3-gd ffmpeg)';
+        if (ffmpeg_bin() === '') $st['missing'][] = 'Video thumbnails and big-photo previews: install ffmpeg (sudo apt install -y ffmpeg)';
+        if (!function_exists('exif_read_data')) $st['missing'][] = 'Photo rotation: PHP exif missing';
+        if (!class_exists('ZipArchive')) $st['missing'][] = 'Folder download as zip: install php-zip';
+        $thumbs = SYS_DIR . '/thumbs';
+        if (is_dir($thumbs) && !is_writable($thumbs)) $st['missing'][] = 'Preview cache not writable: sudo chown -R www-data ' . SYS_DIR;
         if (!empty($u['admin'])) {
             $st['disks'] = disk_list();
             $paths = [];

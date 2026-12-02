@@ -12,6 +12,10 @@ apt-get update -qq || true
 # Thumbnails (gd, exif), folder zip download (zip), video thumbnails (ffmpeg)
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true
+# Report anything still missing (photo previews need php-gd or ffmpeg)
+php -m | grep -qi '^gd$' || echo "WARNING: php-gd not installed: run  sudo apt install -y php${PHPV}-gd"
+command -v ffmpeg >/dev/null || echo "WARNING: ffmpeg not installed: run  sudo apt install -y ffmpeg"
+systemctl restart apache2 2>/dev/null || true
 a2enmod headers >/dev/null || true
 
 # rclone: Google Drive import (downloads straight to this server, not through Cloudflare)
