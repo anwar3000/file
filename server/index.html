@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.8.4">
+<link rel="stylesheet" href="style.css?v=1.8.5">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.8.4</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.8.5</span></p>
   </form>
 </section>
 
@@ -111,7 +111,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.8.4</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.8.5</span></span>
     </footer>
   </div>
 </section>
@@ -150,6 +150,13 @@
         <div id="stRes" class="stres"></div>
         <button class="btn primary big" id="stBtn" style="max-width:240px">Run test</button>
         <div id="stHist" class="muted small" style="margin-top:14px"></div>
+      </div>
+      <div class="card2" style="text-align:center;padding:28px">
+        <b style="font-size:18px">Disk speed test</b>
+        <p class="muted small">Writes a 256 MB test file on the chosen drive, reads it back and deletes it. Shows how fast that disk itself is.</p>
+        <div class="chk" style="justify-content:center;gap:10px;max-width:420px;margin:0 auto"><select id="dsDrive"></select><button class="btn primary" id="dsBtn">Test disk</button></div>
+        <div id="dsRes" class="stres"></div>
+        <div id="dsHist" class="muted small"></div>
       </div>
     </div>
 
@@ -233,6 +240,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.8.4"></script>
+<script src="app.js?v=1.8.5"></script>
 </body>
 </html>

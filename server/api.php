@@ -713,6 +713,34 @@ try {
         $u = require_user();
         json_out(['items' => act_list($u)]);
 
+    case 'disk_speedtest':
+        // Write / read speed of one drive: a 256 MB test file is written and read back, then deleted
+        $u = require_user();
+        $drives = user_drives($u); $dn = param('drive');
+        if (!isset($drives[$dn])) fail('Drive not found', 404);
+        if (drive_unmounted($drives[$dn])) fail('That drive is not mounted');
+        $root = drive_root($u, $drives[$dn]);
+        if (dspace($root) < 1024 * 1024 * 1024) fail('Less than 1 GB free on that drive');
+        @set_time_limit(300);
+        $f = rtrim($root, '/') . '/.picloud-speedtest-' . bin2hex(random_bytes(3));
+        $mb = 256;
+        $dd = function ($args) {
+            $t = microtime(true);
+            exec('nice -n 5 dd ' . $args . ' 2>&1', $o, $rc);
+            return [$rc, microtime(true) - $t, implode(' ', $o)];
+        };
+        // write straight to the disk (no memory cache), fall back to "write then flush" where direct I/O is not supported
+        list($rc, $tw) = $dd('if=/dev/zero of=' . escapeshellarg($f) . " bs=4M count=" . ($mb / 4) . ' oflag=direct conv=fdatasync');
+        if ($rc !== 0) list($rc, $tw, $out) = $dd('if=/dev/zero of=' . escapeshellarg($f) . " bs=4M count=" . ($mb / 4) . ' conv=fdatasync');
+        if ($rc !== 0) { @unlink($f); fail('Could not write the test file: ' . substr($out ?? '', 0, 200), 500); }
+        list($rc, $tr) = $dd('if=' . escapeshellarg($f) . ' of=/dev/null bs=4M iflag=direct');
+        $cached = false;
+        if ($rc !== 0) { list($rc, $tr) = $dd('if=' . escapeshellarg($f) . ' of=/dev/null bs=4M'); $cached = true; }
+        @unlink($f);
+        $fs = trim((string)shell_exec('findmnt -no FSTYPE -T ' . escapeshellarg($root) . ' 2>/dev/null'));
+        json_out(['drive' => $dn, 'mb' => $mb, 'fs' => $fs, 'write' => round($mb / max(0.01, $tw), 1),
+                  'read' => $rc === 0 ? round($mb / max(0.01, $tr), 1) : null, 'readCached' => $cached]);
+
     case 'perf_history':
         require_user();
         $r = ['1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800][param('range')] ?? 3600;

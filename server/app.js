@@ -695,7 +695,7 @@ function srvTab(t) {
   if (t === 'disks') loadDisks();
   if (t === 'network') loadNet();
   if (t === 'users') loadUsers();
-  if (t === 'speed') showSpeedHist();
+  if (t === 'speed') { showSpeedHist(); fillDiskSelect(); }
 }
 $('#srvTabs').onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) srvTab(b.dataset.st); };
 $('#srvBack').onclick = () => { $('#server').classList.add('hidden'); clearInterval(srvTimer); clearInterval(perfTimer); perfTimer = null; load(); };
@@ -1265,4 +1265,25 @@ function renderActs() {
 $('#actPill').onclick = (e) => { e.stopPropagation(); renderActs(); $('#actMenu').classList.toggle('hidden'); };
 document.addEventListener('click', (e) => { if (!e.target.closest('#actMenu')) $('#actMenu').classList.add('hidden'); });
 pollActivity();
+
+// ================= Disk speed test (per drive) =================
+const dsRuns = [];
+function fillDiskSelect() {
+  const ds = (window._drives || window._sideDrives || []).filter(d => d.ok !== false);
+  const cur = $('#dsDrive').value;
+  $('#dsDrive').innerHTML = ds.map(d => `<option ${d.name === cur ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+}
+$('#dsBtn').onclick = async () => {
+  const dn = $('#dsDrive').value; if (!dn) return;
+  const b = $('#dsBtn'); b.disabled = true;
+  const g = (lbl, v, note) => `<div class="g"><span>${lbl}</span><b>${v === null ? '…' : v + ' <small style="font-size:15px">MB/s</small>'}</b><span>${note || ''}</span></div>`;
+  $('#dsRes').innerHTML = g('✍ Write', null, 'testing ' + esc(dn) + '…') + g('📖 Read', null, '');
+  try {
+    const r = await api('disk_speedtest', { drive: dn });
+    $('#dsRes').innerHTML = g('✍ Write', r.write, esc(r.drive) + (r.fs ? ' · ' + esc(r.fs) : '')) + g('📖 Read', r.read, r.readCached ? 'from memory cache — may look faster' : esc(r.drive));
+    dsRuns.unshift(`${new Date().toLocaleTimeString()} · ${esc(r.drive)}: write ${r.write} / read ${r.read} MB/s`);
+    $('#dsHist').innerHTML = dsRuns.slice(0, 6).join('<br>');
+  } catch (e) { $('#dsRes').textContent = 'Test failed: ' + e.message; }
+  b.disabled = false;
+};
 })();
