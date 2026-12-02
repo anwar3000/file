@@ -616,7 +616,7 @@ function prepare_folder($p) {
     if (!in_bases($p) || in_array($p, drive_bases(), true)) fail('Choose a folder inside ' . DRIVE_BASES);
     if (is_dir($p) && is_writable($p)) return;
     if (!is_dir($p) && @mkdir($p, 0775, true) && is_writable($p)) return;
-    $out = @shell_exec('sudo -n /usr/local/bin/picloud-prepare ' . escapeshellarg($p) . ' 2>&1');
+    list(, $out) = root_run('picloud-prepare', [$p]);
     clearstatcache();
     if (!is_dir($p) || !is_writable($p)) {
         fail('Pi Cloud cannot write to ' . $p . '. On the Pi run: sudo bash pi-setup/install.sh  (installs the folder helper)'
@@ -1130,4 +1130,32 @@ function perf_history($secs, $max = 360) {
         $out[] = $avg;
     }
     return $out;
+}
+
+
+// ================= Run an admin helper as root =================
+// Newer Ubuntu sandboxes Apache (sudo blocked, /etc read-only), so requests go through a small root queue
+// (picloud-rootq, started by systemd). Older systems without the queue use sudo directly.
+// Returns [exit code, output].
+function root_run($tool, array $args, $timeout = 60) {
+    $q = SYS_DIR . '/rootq';
+    if (is_file('/etc/picloud/rootq') && is_dir($q) && is_writable($q)) {
+        $id = bin2hex(random_bytes(8));
+        file_put_contents("$q/$id.tmp", json_encode(['tool' => $tool, 'args' => array_values(array_map('strval', $args))]));
+        rename("$q/$id.tmp", "$q/$id.req");
+        $end = microtime(true) + $timeout;
+        while (microtime(true) < $end) {
+            usleep(150000);
+            if (is_file("$q/$id.res")) {
+                $r = json_decode((string)@file_get_contents("$q/$id.res"), true); @unlink("$q/$id.res");
+                return [(int)($r['rc'] ?? 1), (string)($r['out'] ?? '')];
+            }
+        }
+        @unlink("$q/$id.req");
+        return [124, 'The server helper did not answer (is picloud-rootq.path running? sudo bash pi-setup/install.sh)'];
+    }
+    $cmd = 'sudo -n /usr/local/bin/' . $tool;
+    foreach ($args as $a) $cmd .= ' ' . escapeshellarg((string)$a);
+    exec($cmd . ' 2>&1', $o, $rc);
+    return [$rc, implode("\n", $o)];
 }

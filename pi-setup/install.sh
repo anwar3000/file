@@ -25,7 +25,7 @@ a2enmod headers >/dev/null || true
 # Newer Ubuntu runs Apache with /proc hidden (ProcSubset=pid): the dashboard then shows no CPU / RAM / uptime
 for svc in apache2 $(systemctl list-unit-files 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}' | sed 's/.service$//'); do
   mkdir -p /etc/systemd/system/$svc.service.d
-  printf '[Service]\nProcSubset=all\nProtectProc=default\nNoNewPrivileges=no\nRestrictSUIDSGID=no\n' > /etc/systemd/system/$svc.service.d/picloud-proc.conf
+  printf '[Service]\nProcSubset=all\nProtectProc=default\n' > /etc/systemd/system/$svc.service.d/picloud-proc.conf
 done
 systemctl daemon-reload
 
@@ -78,6 +78,25 @@ install -m 755 -o root -g root "$HERE/picloud-prepare" /usr/local/bin/picloud-pr
 apt-get install -y acl exfatprogs fdisk >/dev/null 2>&1 || apt-get install -y acl exfat-utils >/dev/null 2>&1 || true
 install -m 755 -o root -g root "$HERE/picloud-automount" /usr/local/bin/picloud-automount
 install -m 755 -o root -g root "$HERE/picloud-net" /usr/local/bin/picloud-net
+# Root helper queue: lets the (sandboxed) web server ask for disk / network actions without sudo
+install -m 755 -o root -g root "$HERE/picloud-rootq" /usr/local/bin/picloud-rootq
+RQ="$DATA/system/rootq"; mkdir -p "$RQ" /etc/picloud; chown www-data:www-data "$RQ"; chmod 770 "$RQ"
+cat > /etc/systemd/system/picloud-rootq.service <<UNIT
+[Unit]
+Description=Pi Cloud admin helper queue
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/picloud-rootq $RQ
+UNIT
+cat > /etc/systemd/system/picloud-rootq.path <<UNIT
+[Unit]
+Description=Pi Cloud admin helper queue (watch)
+[Path]
+PathExistsGlob=$RQ/*.req
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload; systemctl enable --now picloud-rootq.path >/dev/null 2>&1 && touch /etc/picloud/rootq
 cat > /etc/udev/rules.d/99-picloud-automount.rules <<'UDEV'
 ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/picloud-automount add %k"
 ACTION=="remove", SUBSYSTEM=="block", RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/picloud-automount remove %k"

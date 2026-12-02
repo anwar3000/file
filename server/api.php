@@ -339,7 +339,7 @@ try {
     case 'disks':
         // Every disk except the system disk (for "keep as drive" / format)
         require_admin();
-        $o = (string)shell_exec('sudo -n /usr/local/bin/picloud-automount list 2>/dev/null');
+        list(, $o) = root_run('picloud-automount', ['list']);
         $d = json_decode($o, true);
         if (!is_array($d)) fail('Disk tools not installed yet. On the server run: sudo bash pi-setup/install.sh', 500);
         json_out(['disks' => $d]);
@@ -354,7 +354,7 @@ try {
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/', $name)) fail('Drive name: letters, numbers, space . _ - (max 40)');
         $drives = stored_drives();
         foreach ($drives as $d) if (strcasecmp($d['name'], $name) === 0) fail('A drive with that name already exists');
-        exec('sudo -n /usr/local/bin/picloud-automount keep ' . escapeshellarg($usb['path']) . ' ' . escapeshellarg(str_replace(' ', '-', $name)) . ' 2>&1', $o, $rc);
+        list($rc, $out) = root_run('picloud-automount', ['keep', $usb['path'], str_replace(' ', '-', $name)]); $o = explode("\n", trim($out));
         $tgt = trim((string)end($o));
         if ($rc !== 0 || strpos($tgt, '/mnt/') !== 0) fail('Could not keep the disk: ' . trim(implode(' ', $o)), 500);
         $drives[] = ['name' => $name, 'path' => $tgt, 'backup' => false];
@@ -368,14 +368,14 @@ try {
         if (!preg_match('/^[a-z0-9]+$/', $dev)) fail('Bad disk name');
         if (param('confirm') !== $dev) fail('Type the disk name to confirm');
         @set_time_limit(600);
-        exec('sudo -n /usr/local/bin/picloud-automount format ' . escapeshellarg($dev) . ' ' . $fs . ' ' . escapeshellarg(param('label')) . ' 2>&1', $o, $rc);
+        list($rc, $out) = root_run('picloud-automount', ['format', $dev, $fs, param('label')], 600); $o = explode("\n", trim($out));
         if ($rc !== 0) fail('Format failed: ' . trim(implode(' ', $o)), 500);
         json_out(['ok' => true, 'mount' => trim((string)end($o))]);
 
     case 'net_status':
         // Network settings (admin): interfaces, addresses, fixed / automatic
         require_admin();
-        $raw = (string)shell_exec('sudo -n /usr/local/bin/picloud-net show 2>&1');
+        list(, $raw) = root_run('picloud-net', ['show']);
         $j = json_decode($raw, true);
         if (!is_array($j)) fail(is_file('/usr/local/bin/picloud-net')
             ? 'Network helper error: ' . substr(trim($raw), 0, 300)
@@ -385,12 +385,12 @@ try {
         require_admin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         $mode = param('mode') === 'static' ? 'static' : 'dhcp';
-        exec('sudo -n /usr/local/bin/picloud-net set ' . escapeshellarg(param('iface')) . ' ' . $mode . ' ' . escapeshellarg(param('ip')) . ' 2>&1', $o, $rc);
+        list($rc, $out) = root_run('picloud-net', ['set', param('iface'), $mode, param('ip')]); $o = explode("\n", trim($out));
         if ($rc !== 0) fail(trim(implode(' ', $o)) ?: 'Could not change the network', 400);
         json_out(['ok' => true, 'seconds' => 120]);
     case 'net_confirm':
         require_admin();
-        exec('sudo -n /usr/local/bin/picloud-net confirm 2>&1', $o, $rc);
+        list($rc) = root_run('picloud-net', ['confirm']);
         json_out(['ok' => $rc === 0]);
 
     case 'drive_eject':
@@ -400,7 +400,7 @@ try {
         $name = param('name'); $dir = null;
         foreach (all_drives() as $d) if ($d['name'] === $name && !empty($d['usb'])) $dir = $d['path'];
         if ($dir === null) fail('Only plugged-in USB disks can be ejected', 400);
-        exec('sudo -n /usr/local/bin/picloud-automount eject ' . escapeshellarg($dir) . ' 2>&1', $o, $rc);
+        list($rc, $out) = root_run('picloud-automount', ['eject', $dir]); $o = explode("\n", trim($out));
         if ($rc !== 0) fail('Could not eject: ' . trim(implode(' ', $o)) . ' (close any open files and try again)', 500);
         tv_sync_dlna();
         json_out(['ok' => true]);
