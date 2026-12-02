@@ -675,6 +675,23 @@ try {
         }
         json_out(['ok' => true, 'moved' => $moved, 'skipped' => $skipped]);
 
+    case 'speedtest':
+        // Network speed test between this device and the server: GET = download N MB, POST = upload (discarded)
+        require_user();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $n = 0; $in = fopen('php://input', 'rb');
+            while (!feof($in)) { $b = fread($in, 1 << 20); if ($b === false) break; $n += strlen($b); }
+            json_out(['ok' => true, 'bytes' => $n]);
+        }
+        $mb = max(1, min(200, (int)param('mb')));
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: application/octet-stream');
+        header('Content-Length: ' . ($mb << 20));
+        header('Cache-Control: no-store');
+        $blk = random_bytes(1 << 20);
+        for ($i = 0; $i < $mb; $i++) { echo $blk; flush(); }
+        exit;
+
     case 'perf_history':
         require_user();
         $r = ['1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800][param('range')] ?? 3600;

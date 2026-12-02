@@ -1150,4 +1150,24 @@ async function netDialog(n) {
     netPending = true; setTimeout(loadNet, 4000);
   } catch (e) { toast(e.message); }
 }
+
+// ================= Network speed test (this device <-> server) =================
+$('#stBtn').onclick = async () => {
+  const b = $('#stBtn'); b.disabled = true; const out = $('#stRes');
+  const mbit = (bytes, ms) => (bytes * 8 / (ms / 1000) / 1e6).toFixed(0) + ' Mbit/s (' + fmtSize(bytes / (ms / 1000)) + '/s)';
+  try {
+    out.textContent = 'Testing download…';
+    const mb = location.hostname.match(/^(\d+\.){3}\d+$/) ? 100 : 30;
+    let t = performance.now();
+    const r = await fetch(API + '?action=speedtest&mb=' + mb, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+    const n = (await r.arrayBuffer()).byteLength; const down = mbit(n, performance.now() - t);
+    out.innerHTML = `⬇ <b>${down}</b> · testing upload…`;
+    const body = new Uint8Array((mb >> 1) << 20); crypto.getRandomValues(body.subarray(0, 65536));
+    t = performance.now();
+    await fetch(API + '?action=speedtest', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body });
+    const up = mbit(body.length, performance.now() - t);
+    out.innerHTML = `⬇ Download <b>${down}</b><br>⬆ Upload <b>${up}</b><br><span class="muted">${location.host}</span>`;
+  } catch (e) { out.textContent = 'Test failed: ' + e.message; }
+  b.disabled = false;
+};
 })();

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1220">
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="style.css?v=1.7.8">
+<link rel="stylesheet" href="style.css?v=1.7.9">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.7.8</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.7.9</span></p>
   </form>
 </section>
 
@@ -107,7 +107,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.8</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.9</span></span>
     </footer>
   </div>
 </section>
@@ -138,6 +138,11 @@
     </div>
   </header>
   <div class="pbody">
+    <div class="card2" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px"><b>Network speed test</b><div class="muted small" id="stInfo">Measures the speed between this device and the server. At home, use the home address (http://192.168.10.251:4046) to test your home network.</div></div>
+      <div id="stRes" class="small"></div>
+      <button class="btn primary" id="stBtn">Run test</button>
+    </div>
     <div id="perfNote" class="muted small" style="margin-bottom:12px"></div>
     <div class="charts" id="charts"></div>
   </div>
@@ -199,6 +204,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.7.8"></script>
+<script src="app.js?v=1.7.9"></script>
 </body>
 </html>
