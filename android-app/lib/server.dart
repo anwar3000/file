@@ -10,7 +10,7 @@ import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
-const kAppVersion = '1.6.3';
+const kAppVersion = '1.6.4';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -72,34 +72,98 @@ class _ServerScreenState extends State<ServerScreen> {
       true;
 
   // ---------- UI helpers ----------
-  Widget _meter(double p) => Meter(p);
 
   Widget _card(String label, String value, double? p, String sub, IconData ic, List<Color> g) => Container(
-        margin: const EdgeInsets.all(4),
-        padding: const EdgeInsets.all(12),
+        margin: const EdgeInsets.all(3),
+        padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
         decoration: BoxDecoration(
           gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [BoxShadow(color: g.last.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 4))],
+          borderRadius: BorderRadius.circular(14),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Row(children: [
-            Icon(ic, color: Colors.white, size: 18),
-            const SizedBox(width: 6),
-            Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
+            Icon(ic, color: Colors.white, size: 13),
+            const SizedBox(width: 4),
+            Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.clip, style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w600))),
           ]),
-          const Spacer(),
-          Text(value, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+              child: Text(value, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold))),
           if (p != null)
             ClipRRect(
-              borderRadius: BorderRadius.circular(5),
-              child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 5, color: Colors.white, backgroundColor: Colors.white24),
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 4, color: Colors.white, backgroundColor: Colors.white24),
             ),
-          const SizedBox(height: 4),
-          Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
         ]),
       );
+
+  // ---- storage graphics ----
+  static Color _useColor(double p) => p >= 90 ? const Color(0xFFEF4444) : p >= 75 ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
+
+  Widget _donut(double p, double size, {double stroke = 7, double font = 13}) => SizedBox(
+        width: size,
+        height: size,
+        child: Stack(alignment: Alignment.center, children: [
+          SizedBox.expand(
+            child: CircularProgressIndicator(
+              value: (p / 100).clamp(0.0, 1.0).toDouble(),
+              strokeWidth: stroke,
+              strokeCap: StrokeCap.round,
+              color: _useColor(p),
+              backgroundColor: _useColor(p).withOpacity(0.15),
+            ),
+          ),
+          Text('${p.toStringAsFixed(0)}%', style: TextStyle(fontSize: font, fontWeight: FontWeight.bold)),
+        ]),
+      );
+
+  /// Whole-storage summary: one ring for all disks together + a coloured bar per disk.
+  Widget _storageSummary(List drives) {
+    final disks = <String, Map>{};
+    for (final d in drives) {
+      if (d['ok'] == false) continue;
+      disks.putIfAbsent('${d['mount'] ?? d['name']}', () => d as Map); // drives on the same disk counted once
+    }
+    num total = 0, free = 0;
+    for (final d in disks.values) { total += d['total'] as num; free += d['free'] as num; }
+    final used = total - free;
+    final p = _pct(used, total);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(children: [
+          _donut(p, 86, stroke: 10, font: 18),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Storage', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w600)),
+              Text('${fmtSize(free)} free', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: _useColor(p))),
+              Text('${fmtSize(used)} used of ${fmtSize(total)}${disks.length > 1 ? ' · ${disks.length} disks' : ''}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(height: 8),
+              // used / free bar
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: SizedBox(
+                  height: 12,
+                  child: Row(children: [
+                    if (used > 0) Expanded(flex: (used / (total > 0 ? total : 1) * 1000).round().clamp(1, 1000), child: Container(color: _useColor(p))),
+                    if (free > 0) Expanded(flex: (free / (total > 0 ? total : 1) * 1000).round().clamp(1, 1000), child: Container(color: _useColor(p).withOpacity(0.15))),
+                  ]),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(children: [
+                _dot(_useColor(p)), const Text(' Used   ', style: TextStyle(fontSize: 11)),
+                _dot(_useColor(p).withOpacity(0.25)), const Text(' Free', style: TextStyle(fontSize: 11)),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _dot(Color c) => Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)));
 
   String _uptime(int s) {
     final d = s ~/ 86400, h = s % 86400 ~/ 3600, m = s % 3600 ~/ 60;
@@ -122,18 +186,19 @@ class _ServerScreenState extends State<ServerScreen> {
           : RefreshIndicator(
               onRefresh: () => _load(full: true),
               child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-                GridView.count(
-                  crossAxisCount: MediaQuery.of(context).size.width > 600 ? 4 : 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  childAspectRatio: 1.45,
-                  children: _cards(s),
+                // compact live tiles in one row (half the old height)
+                SizedBox(
+                  height: MediaQuery.of(context).size.width > 600 ? 84 : 74,
+                  child: Row(children: [for (final c in _cards(s)) Expanded(child: c)]),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                  child: Text('${s['os']} · ${s['model']}\nUp ${_uptime(s['uptime'] ?? 0)} · refreshes every 5 s',
-                      style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+                  child: Text('${s['model']} · up ${_uptime(s['uptime'] ?? 0)} · live',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.grey, fontSize: 11)),
                 ),
+                _storageSummary(s['drives'] as List),
+                const _Header('Drives'),
+                for (final d in (s['drives'] as List)) _driveTile(d as Map<String, dynamic>, admin),
                 if (((s['missing'] as List?) ?? []).isNotEmpty)
                   Card(
                     color: const Color(0xFFFFF7ED),
@@ -174,8 +239,6 @@ class _ServerScreenState extends State<ServerScreen> {
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DuplicatesScreen())).then((_) => _load()),
                   ),
                 ),
-                const _Header('Drives'),
-                for (final d in (s['drives'] as List)) _driveTile(d as Map<String, dynamic>, admin),
                 if (admin) ...[
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),
@@ -224,10 +287,10 @@ class _ServerScreenState extends State<ServerScreen> {
       _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores', Icons.memory_rounded, const [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
       _card('Load', load[0].toStringAsFixed(2), (load[0] / cores * 100).clamp(0.0, 100.0).toDouble(), load.map((e) => e.toStringAsFixed(2)).join(' / '),
           Icons.speed_rounded, const [Color(0xFF06B6D4), Color(0xFF3B82F6)]),
-      _card('Temperature', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : temp / 85 * 100,
+      _card('Temp', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : temp / 85 * 100,
           temp == null ? 'no sensor' : (temp >= 80 ? '🔥 Too hot' : temp >= 70 ? 'Warm' : 'OK'), Icons.thermostat_rounded,
           temp != null && temp >= 70 ? const [Color(0xFFF59E0B), Color(0xFFEF4444)] : const [Color(0xFF10B981), Color(0xFF059669)]),
-      _card('Memory', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}', Icons.developer_board_rounded,
+      _card('RAM', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}', Icons.developer_board_rounded,
           const [Color(0xFFEC4899), Color(0xFF8B5CF6)]),
     ];
   }
@@ -236,14 +299,20 @@ class _ServerScreenState extends State<ServerScreen> {
     final total = (d['total'] as num).toInt(), free = (d['free'] as num).toInt();
     final used = total - free;
     final ok = d['ok'] != false;
+    final p = _pct(used, total);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 6, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Icon(ok ? Icons.storage : Icons.warning_amber, color: Colors.indigo),
-            const SizedBox(width: 8),
-            Expanded(child: Text(d['name'], style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ok ? _donut(p, 48, stroke: 6, font: 11) : const Icon(Icons.warning_amber, color: Colors.red, size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(d['name'], style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                if (ok) Text('${fmtSize(free)} free', style: TextStyle(fontWeight: FontWeight.w600, color: _useColor(p))),
+              ]),
+            ),
             if (d['backup'] == true) const Chip(label: Text('📷 backup'), visualDensity: VisualDensity.compact),
             if (admin)
               PopupMenuButton<String>(
@@ -257,13 +326,19 @@ class _ServerScreenState extends State<ServerScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(ok ? '${fmtSize(free)} free of ${fmtSize(total)} · ${fmtSize(used)} used' : 'Not available — disk missing or not writable',
-                  style: TextStyle(color: ok ? Colors.black87 : Colors.red)),
+              const SizedBox(height: 6),
+              Text(ok ? '${fmtSize(used)} used of ${fmtSize(total)}' : 'Not available — disk missing or not writable',
+                  style: TextStyle(fontSize: 12, color: ok ? null : Colors.red)),
               if (d['dir'] != null) Text('${d['dir']}${d['mount'] != null ? '  ·  disk ${d['mount']}' : ''}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
               if (d['sd'] == true)
                 const Text('⚠ On the SD card, not a separate disk — is the HDD mounted?', style: TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              _meter(_pct(used, total)),
+              if (ok)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 8,
+                      color: _useColor(p), backgroundColor: _useColor(p).withOpacity(0.15)),
+                ),
             ]),
           ),
         ]),
