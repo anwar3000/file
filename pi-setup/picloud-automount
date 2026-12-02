@@ -26,6 +26,10 @@ add() {
   local TYPE UUID LABEL
   TYPE=$(blkid -s TYPE -o value "$dev"); UUID=$(blkid -s UUID -o value "$dev"); LABEL=$(blkid -s LABEL -o value "$dev")
   case "$TYPE" in exfat|vfat|ntfs|ext4|ext3|ext2|btrfs|xfs|hfsplus) ;; *) return 0;; esac
+  # skip small system partitions (EFI / recovery / boot, under 1 GB) so only real storage shows up
+  local SZ PT; SZ=$(lsblk -bdno SIZE "$dev" 2>/dev/null); PT=$(lsblk -dno PARTTYPE "$dev" 2>/dev/null)
+  [ -n "$SZ" ] && [ "$SZ" -lt 1073741824 ] && return 0
+  case "$PT" in c12a7328-f81f-11d2-ba4b-00a0c93ec93b|de94bba4-06d1-4d40-a16a-bfd50179d6ac|0x27|0xef) return 0;; esac
   # never the system disk, never a disk you set up in /etc/fstab, never twice
   local pk; pk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -1)
   sysdisk | grep -qx -e "$k" -e "${pk:-none}" && return 0
