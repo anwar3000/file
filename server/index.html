@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1220">
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="style.css?v=1.7.9">
+<link rel="stylesheet" href="style.css?v=1.8.0">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.7.9</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.8.0</span></p>
   </form>
 </section>
 
@@ -107,7 +107,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.9</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.8.0</span></span>
     </footer>
   </div>
 </section>
@@ -115,36 +115,61 @@
 <!-- Server dashboard -->
 <section id="server" class="panel hidden">
   <header class="phead"><button class="btn ghost" id="srvBack"><i data-ic="back"></i>Back</button><h2>Server</h2><span id="srvHost" class="muted"></span></header>
+  <nav class="stabs" id="srvTabs">
+    <button data-st="overview" class="on"><i data-ic="server"></i>Overview</button>
+    <button data-st="perf"><i data-ic="chart"></i>Performance</button>
+    <button data-st="speed"><i data-ic="move"></i>Speed test</button>
+    <button data-st="drives"><i data-ic="drive"></i>Drives</button>
+    <button data-st="disks" class="admin-only"><i data-ic="usb"></i>Disks &amp; format</button>
+    <button data-st="network" class="admin-only"><i data-ic="link"></i>Network</button>
+    <button data-st="users" class="admin-only"><i data-ic="key"></i>Users &amp; access</button>
+  </nav>
   <div class="pbody">
-    <div class="cards" id="cards"></div>
-    <div id="impCard"></div>
-    <div class="sec"><h3>Drives</h3><button class="btn primary admin-only" id="addDrive"><i data-ic="plus"></i>Add drive</button></div>
-    <div id="driveList"></div>
-    <div class="admin-only">
-      <div class="sec"><h3>Network</h3><span class="muted small">Fixed addresses for the server</span></div>
+    <div class="stab" data-tab="overview">
+      <div class="cards" id="cards"></div>
+      <div id="impCard"></div>
+      <p class="muted small" id="srvInfo" style="margin-top:14px"></p>
+    </div>
+
+    <div class="stab hidden" data-tab="perf">
+      <div class="seg light" id="perfRange">
+        <button data-r="live" class="on">Live</button><button data-r="1h">1 h</button><button data-r="6h">6 h</button><button data-r="24h">24 h</button><button data-r="7d">7 days</button>
+      </div>
+      <div id="perfNote" class="muted small" style="margin-bottom:12px"></div>
+      <div class="charts" id="charts"></div>
+    </div>
+
+    <div class="stab hidden" data-tab="speed">
+      <div class="card2" style="text-align:center;padding:28px">
+        <b style="font-size:18px">Network speed test</b>
+        <p class="muted small" id="stInfo">Measures the speed between this device and the server.<br>At home, open Pi Cloud on the cable address (http://192.168.10.251:4046) to test your home network; via cloud.thepetals.cc it tests your internet.</p>
+        <div id="stRes" class="stres"></div>
+        <button class="btn primary big" id="stBtn" style="max-width:240px">Run test</button>
+        <div id="stHist" class="muted small" style="margin-top:14px"></div>
+      </div>
+    </div>
+
+    <div class="stab hidden" data-tab="drives">
+      <div class="sec" style="margin-top:0"><h3>Drives</h3><button class="btn primary admin-only" id="addDrive"><i data-ic="plus"></i>Add drive</button></div>
+      <div id="driveList"></div>
+    </div>
+
+    <div class="stab hidden" data-tab="disks">
+      <div class="sec" style="margin-top:0"><h3>Disks plugged into the server</h3><button class="btn" id="disksReload">Refresh</button></div>
+      <p class="muted small">The system disk is hidden. New disks are mounted automatically and appear in orange under Drives. Formatting erases a disk completely.</p>
+      <div id="diskList"></div>
+    </div>
+
+    <div class="stab hidden" data-tab="network">
+      <div class="sec" style="margin-top:0"><h3>Network</h3><span class="muted small">Fixed or automatic address for cable and Wi-Fi</span></div>
       <div id="netList"></div>
-      <div class="sec"><h3>Users</h3><button class="btn primary" id="addUser"><i data-ic="plus"></i>Add user</button></div>
+    </div>
+
+    <div class="stab hidden" data-tab="users">
+      <div class="sec" style="margin-top:0"><h3>Users &amp; access</h3><button class="btn primary" id="addUser"><i data-ic="plus"></i>Add user</button></div>
+      <p class="muted small">Administrators can manage drives, disks, network and users. Each user can be limited to some drives, or to an own folder.</p>
       <div id="userList"></div>
     </div>
-    <p class="muted small" id="srvInfo"></p>
-  </div>
-</section>
-
-<!-- Performance graphs -->
-<section id="perfp" class="panel hidden">
-  <header class="phead"><button class="btn ghost" id="perfBack"><i data-ic="back"></i>Back</button><h2>Performance</h2><span id="perfHost" class="muted"></span>
-    <div class="seg" id="perfRange">
-      <button data-r="live" class="on">Live</button><button data-r="1h">1 h</button><button data-r="6h">6 h</button><button data-r="24h">24 h</button><button data-r="7d">7 days</button>
-    </div>
-  </header>
-  <div class="pbody">
-    <div class="card2" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-      <div style="flex:1;min-width:220px"><b>Network speed test</b><div class="muted small" id="stInfo">Measures the speed between this device and the server. At home, use the home address (http://192.168.10.251:4046) to test your home network.</div></div>
-      <div id="stRes" class="small"></div>
-      <button class="btn primary" id="stBtn">Run test</button>
-    </div>
-    <div id="perfNote" class="muted small" style="margin-bottom:12px"></div>
-    <div class="charts" id="charts"></div>
   </div>
 </section>
 
@@ -204,6 +229,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.7.9"></script>
+<script src="app.js?v=1.8.0"></script>
 </body>
 </html>

@@ -192,7 +192,7 @@ function render() {
   $('#viewBtn').innerHTML = svg(grid ? 'list' : 'grid');
   $('#viewBtn').classList.toggle('hidden', atRoot);
   $('#empty').classList.toggle('hidden', items.length > 0);
-  setNav('files'); sideActive();
+  if (!document.querySelector('.panel:not(.hidden)')) setNav('files'); sideActive();
   if (atRoot) {
     list.innerHTML = items.map((it, i) => {
       const used = it.total - it.free, p = it.total ? Math.round(used / it.total * 100) : 0;
@@ -668,13 +668,28 @@ let srvTimer = null;
 function pct(a, b) { return b > 0 ? Math.min(100, Math.round(a / b * 100)) : 0; }
 function bar(p) { return `<div class="meter ${p >= 90 ? 'bad' : p >= 75 ? 'warn' : ''}"><i style="width:${p}%"></i></div>`; }
 function fmtUp(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + 'd ' : '') + h + 'h ' + m + 'm'; }
-function openServer() {
+let srvTabNow = 'overview';
+function openServer(tab) {
   $('#server').classList.remove('hidden');
   document.querySelectorAll('.admin-only').forEach(e => e.classList.toggle('hidden', !ME.admin));
   loadStatus(true);
   clearInterval(srvTimer); srvTimer = setInterval(() => loadStatus(false), 5000);
+  srvTab(tab || 'overview');
 }
-$('#srvBack').onclick = () => { $('#server').classList.add('hidden'); clearInterval(srvTimer); load(); };
+function srvTab(t) {
+  srvTabNow = t;
+  document.querySelectorAll('#srvTabs [data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === t));
+  document.querySelectorAll('#server .stab').forEach(d => d.classList.toggle('hidden', d.dataset.tab !== t));
+  setNav(t === 'perf' ? 'perf' : 'server');
+  clearInterval(perfTimer); perfTimer = null;
+  if (t === 'perf') { $('#charts').innerHTML = ''; setRange(perfRange); }
+  if (t === 'disks') loadDisks();
+  if (t === 'network') loadNet();
+  if (t === 'users') loadUsers();
+  if (t === 'speed') showSpeedHist();
+}
+$('#srvTabs').onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) srvTab(b.dataset.st); };
+$('#srvBack').onclick = () => { $('#server').classList.add('hidden'); clearInterval(srvTimer); clearInterval(perfTimer); perfTimer = null; load(); };
 async function loadStatus(full) {
   let st;
   try { st = await api('status', null, 'GET'); } catch (e) { toast(e.message); return; }
@@ -1024,12 +1039,7 @@ const PERF = [
   { k: 'temp', t: 'Temperature', unit: '°C', max: 90, c: ['#f97316'] },
   { k: 'load', t: 'Load (1 min)', unit: '', c: ['#8b5cf6'] },
 ];
-function openPerf() {
-  $('#perfp').classList.remove('hidden'); setNav('perf');
-  $('#perfHost').textContent = '';
-  setRange(perfRange);
-}
-$('#perfBack').onclick = () => { $('#perfp').classList.add('hidden'); clearInterval(perfTimer); perfTimer = null; load(); };
+function openPerf() { openServer('perf'); }
 $('#perfRange').onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) setRange(b.dataset.r); };
 function setRange(r) {
   perfRange = r;
@@ -1044,7 +1054,7 @@ function setRange(r) {
   }
 }
 async function livePoll() {
-  if ($('#perfp').classList.contains('hidden')) return;
+  if ($('#server').classList.contains('hidden') || srvTabNow !== 'perf') return;
   let j; try { j = await api('load', null, 'GET'); } catch (e) { return; }
   const p = { t: Date.now() / 1000, cpu: j.cpu, mem: j.mem, temp: j.temp, load: j.load };
   if (j.net && lastCnt) {
@@ -1117,7 +1127,7 @@ function drawChart(c, pts) {
   };
   svgEl.onmouseleave = () => { tip.classList.add('hidden'); cur.style.display = 'none'; };
 }
-window.addEventListener('resize', () => { if (!$('#perfp').classList.contains('hidden')) setRange(perfRange); });
+window.addEventListener('resize', () => { if (!$('#server').classList.contains('hidden') && srvTabNow === 'perf') { $('#charts').innerHTML = ''; setRange(perfRange); } });
 
 // ================= Network: fixed IP addresses (admin) =================
 let netPending = false, netData = null;
@@ -1152,22 +1162,57 @@ async function netDialog(n) {
 }
 
 // ================= Network speed test (this device <-> server) =================
+function showSpeedHist() {
+  let h = []; try { h = JSON.parse(localStorage.getItem('pc_speed') || '[]'); } catch (e) {}
+  $('#stHist').innerHTML = h.length ? 'Earlier tests: ' + h.map(x => `${new Date(x.t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} · ${esc(x.host)} · ⬇ ${x.d} / ⬆ ${x.u} Mbit/s`).join('<br>') : '';
+}
 $('#stBtn').onclick = async () => {
   const b = $('#stBtn'); b.disabled = true; const out = $('#stRes');
-  const mbit = (bytes, ms) => (bytes * 8 / (ms / 1000) / 1e6).toFixed(0) + ' Mbit/s (' + fmtSize(bytes / (ms / 1000)) + '/s)';
+  const mbps = (bytes, ms) => Math.round(bytes * 8 / (ms / 1000) / 1e6);
+  const gauge = (lbl, v, note) => `<div class="g"><span>${lbl}</span><b>${v === null ? '…' : v + ' <small style="font-size:15px">Mbit/s</small>'}</b><span>${note || ''}</span></div>`;
   try {
-    out.textContent = 'Testing download…';
+    out.innerHTML = gauge('⬇ Download', null, 'testing…') + gauge('⬆ Upload', null, '');
     const mb = location.hostname.match(/^(\d+\.){3}\d+$/) ? 100 : 30;
     let t = performance.now();
     const r = await fetch(API + '?action=speedtest&mb=' + mb, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
-    const n = (await r.arrayBuffer()).byteLength; const down = mbit(n, performance.now() - t);
-    out.innerHTML = `⬇ <b>${down}</b> · testing upload…`;
+    const n = (await r.arrayBuffer()).byteLength; const d = mbps(n, performance.now() - t);
+    out.innerHTML = gauge('⬇ Download', d, fmtSize(d * 125000) + '/s') + gauge('⬆ Upload', null, 'testing…');
     const body = new Uint8Array((mb >> 1) << 20); crypto.getRandomValues(body.subarray(0, 65536));
     t = performance.now();
     await fetch(API + '?action=speedtest', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body });
-    const up = mbit(body.length, performance.now() - t);
-    out.innerHTML = `⬇ Download <b>${down}</b><br>⬆ Upload <b>${up}</b><br><span class="muted">${location.host}</span>`;
+    const u = mbps(body.length, performance.now() - t);
+    out.innerHTML = gauge('⬇ Download', d, fmtSize(d * 125000) + '/s') + gauge('⬆ Upload', u, fmtSize(u * 125000) + '/s');
+    let h = []; try { h = JSON.parse(localStorage.getItem('pc_speed') || '[]'); } catch (e) {}
+    h.unshift({ t: Date.now(), host: location.host, d, u }); try { localStorage.setItem('pc_speed', JSON.stringify(h.slice(0, 5))); } catch (e) {}
+    showSpeedHist();
   } catch (e) { out.textContent = 'Test failed: ' + e.message; }
   b.disabled = false;
 };
+
+// ================= Disks & format (admin) =================
+async function loadDisks() {
+  $('#diskList').innerHTML = '<div class="muted small">Loading…</div>';
+  let j; try { j = await api('disks', null, 'GET'); } catch (e) { $('#diskList').innerHTML = `<div class="card2 muted small">${esc(e.message)}</div>`; return; }
+  $('#diskList').innerHTML = j.disks.map(d => `<div class="dk"><div class="h"><div><b>${svg(d.tran === 'usb' ? 'usb' : 'drive')} ${esc(d.model || d.name)}</b> <span class="muted small">· ${fmtSize(d.size)} · /dev/${esc(d.name)}${d.tran ? ' · ' + esc(d.tran.toUpperCase()) : ''}</span></div>
+      <button class="btn sm danger" data-fd="${esc(d.name)}" data-fx="${d.parts.some(p => p.fixed) ? 1 : 0}">Format whole disk</button></div>
+      ${d.parts.map(p => `<div class="p"><span><b>${esc(p.name)}</b> · ${fmtSize(p.size)} · ${p.fs ? esc(p.fs) : 'not formatted'}${p.label ? ' · ' + esc(p.label) : ''} · <span class="muted">${p.fixed ? 'fixed drive ' + esc(p.mount) : p.mount ? 'mounted at ' + esc(p.mount) : 'not mounted'}</span></span>
+        ${p.name !== d.name ? `<button class="btn sm" data-fd="${esc(p.name)}" data-fx="${p.fixed ? 1 : 0}">Format</button>` : ''}</div>`).join('')}</div>`).join('') || '<div class="card2 muted">No other disks found.</div>';
+  $('#diskList').querySelectorAll('[data-fd]').forEach(b => b.onclick = () => formatDisk(b.dataset.fd, b.dataset.fx === '1'));
+}
+$('#disksReload').onclick = loadDisks;
+async function formatDisk(dev, fixed) {
+  if (fixed) return toast(dev + ' holds one of your fixed drives — remove that drive from Pi Cloud first.');
+  const r = await dialog(`<h3 style="color:var(--danger)">Erase and format /dev/${esc(dev)}?</h3>
+    <p><b>Everything on it will be deleted permanently.</b> This cannot be undone.</p>
+    <label class="chk"><input type="radio" name="ffs" value="ext4" checked> ext4 — best for a disk that stays on the server</label>
+    <label class="chk"><input type="radio" name="ffs" value="exfat"> exFAT — also works on Windows / Mac</label>
+    <input id="fLabel" value="PiCloud" maxlength="11" placeholder="Disk name">
+    <label class="small muted">Type <b>${esc(dev)}</b> to confirm</label><input id="fConfirm" placeholder="${esc(dev)}">
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn danger solid" data-v="ok">Erase &amp; format</button></div>`,
+    { value: () => ({ fs: document.querySelector('input[name=ffs]:checked').value, label: $('#fLabel').value.trim(), confirm: $('#fConfirm').value.trim() }) });
+  if (!r) return;
+  if (r.confirm !== dev) return toast('Not formatted: the name you typed did not match');
+  try { toast('Formatting… this can take a minute'); await api('disk_format', { dev, fs: r.fs, label: r.label, confirm: r.confirm }); toast('Formatted — it now appears in orange under Drives'); loadDisks(); }
+  catch (e) { toast(e.message); }
+}
 })();
