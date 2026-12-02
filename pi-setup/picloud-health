@@ -1,0 +1,8 @@
+#!/bin/sh
+# Records server health every minute (from /etc/cron.d/picloud) so freezes can be diagnosed afterwards.
+LOG=/var/log/picloud-health.log
+T=""; command -v vcgencmd >/dev/null && T="temp=$(vcgencmd measure_temp | cut -d= -f2) $(vcgencmd get_throttled)"
+[ -z "$T" ] && [ -r /sys/class/thermal/thermal_zone0/temp ] && T="temp=$(( $(cat /sys/class/thermal/thermal_zone0/temp) / 1000 ))C"
+echo "$(date '+%F %T') load=$(cut -d' ' -f1-3 /proc/loadavg) mem_avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)MB $T procs=$(pgrep -c 'rclone|ffmpeg|php' 2>/dev/null)" >> $LOG
+# keep the log small (last ~3 days)
+[ "$(wc -l < $LOG)" -gt 5000 ] && tail -4000 $LOG > $LOG.tmp && mv $LOG.tmp $LOG
