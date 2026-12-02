@@ -64,7 +64,14 @@ jobs:
           cat $M
 
       - run: flutter pub get
-      - run: flutter build apk --release
+      # Maven Central sometimes answers 429 (too many requests): retry instead of failing
+      - name: Build APK
+        run: |
+          for i in 1 2 3 4; do
+            flutter build apk --release && exit 0
+            echo "Build attempt $i failed, retrying in $((i*60)) s..."; sleep $((i*60))
+          done
+          exit 1
 
       - name: Show signing certificate
         run: keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "SHA256|Owner" || true
