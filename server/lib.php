@@ -998,18 +998,94 @@ function imp_status() {
     $j['eta'] = $j['running'] && $j['speed'] > 0 ? (int)round($left / $j['speed']) : 0;
     return $j;
 }
-function imp_start($u, $usbName, $destDrive, $all) {
+// ---- which camera / device is this? (folder structure and file names) ----
+function usb_detect($abs, $label = '') {
+    $l = strtolower($label);
+    $names = [];
+    $scan = function ($d, $depth) use (&$scan, &$names) {
+        foreach (array_slice(@scandir($d) ?: [], 0, 200) as $f) {
+            if ($f === '.' || $f === '..' || $f[0] === '.') continue;
+            $names[] = $f;
+            if ($depth < 2 && is_dir("$d/$f")) $scan("$d/$f", $depth + 1);
+        }
+    };
+    $scan($abs, 0);
+    $all = strtolower(implode('|', $names));
+    if (strpos($l, 'insta') !== false || preg_match('/\.ins[vp]\b|camera01|insta360/', $all)) {
+        if (preg_match('/\b(x[2-5]|one ?rs|one ?x2|go ?3|ace ?pro ?\d?|ace ?pro)\b/i', $label, $m)) return 'Insta360 ' . strtoupper(trim($m[1]));
+        return 'Insta360';
+    }
+    if (strpos($l, 'dji') !== false || strpos($l, 'osmo') !== false || preg_match('/\bdji_\d|dji_[0-9a-z]+\.(mp4|jpg|dng)|\bdcim\|dji/', $all)) {
+        if (strpos($l, 'pocket') !== false || strpos($all, 'pocket') !== false) return 'DJI Pocket';
+        if (preg_match('/mini|air|mavic|avata/', $l . '|' . $all)) return 'DJI Drone';
+        return 'DJI Action';
+    }
+    if (preg_match('/\d{3}gopro|\bg[hxop]\d{6}\.mp4|gopro/', $all . '|' . $l)) return 'GoPro';
+    if (preg_match('/\d{3}canon|\d{3}nikon|\d{3}msdcf|\d{3}_fuji|\d{3}olymp|\d{3}_pana/', $all)) return 'Camera';
+    if (strpos($all, 'dcim') !== false) return $label !== '' ? $label : 'Camera';
+    return $label !== '' ? $label : 'USB disk';
+}
+function usb_ident($abs) {
+    $o = trim((string)shell_exec('findmnt -nro UUID,LABEL -T ' . escapeshellarg($abs) . ' 2>/dev/null'));
+    $p = preg_split('/\s+/', $o, 2);
+    $label = isset($p[1]) ? str_replace('\x20', ' ', $p[1]) : '';
+    return ['uuid' => $p[0] ?? '', 'label' => $label];
+}
+function imp_devices() { return load_json('import/devices.json'); }
+// remembers a device by its disk ID (UUID); without one, by its name
+function usb_key($id, $label) { return $id['uuid'] !== '' ? $id['uuid'] : 'label:' . strtolower($label); }
+// Info for the import dialog: detected device + remembered (or suggested) folder
+function usb_info($u, $usbName) {
+    $drives = user_drives($u);
+    if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
+    $abs = rtrim($drives[$usbName]['path'], '/');
+    $id = usb_ident($abs);
+    $label = $id['label'] !== '' ? $id['label'] : preg_replace('/^USB /', '', $usbName);
+    $device = usb_detect($abs, $label);
+    $rem = imp_devices()[usb_key($id, $label)] ?? null;
+    $target = $rem['target'] ?? null;
+    if ($target !== null) { list($dn) = split_rel($target); if (!isset($drives[$dn]) || drive_unmounted($drives[$dn])) $target = null; }
+    if ($target === null) {
+        $dest = null;
+        foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d) && !empty($d['backup'])) $dest = $n;
+        if ($dest === null) foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) { $dest = $n; break; }
+        $target = $dest === null ? '' : $dest . '/Camera Import/' . clean_name($device);
+    }
+    return ['uuid' => $id['uuid'], 'label' => $label, 'device' => $device, 'target' => $target,
+            'remembered' => $rem !== null && $target === ($rem['target'] ?? ''), 'auto' => !empty($rem['auto']), 'last' => $rem['last'] ?? 0];
+}
+// $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
+function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false) {
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
     if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
-    if (!isset($drives[$destDrive]) || !empty($drives[$destDrive]['usb'])) fail('Pick a Pi Cloud drive to copy into');
-    if (drive_unmounted($drives[$destDrive])) fail('Drive "' . $destDrive . '" is not mounted, pick another one');
+    $target = clean_rel($target);
+    list($dn) = split_rel($target);
+    if ($dn === '' || !isset($drives[$dn]) || !empty($drives[$dn]['usb'])) fail('Pick a folder on a Pi Cloud drive to copy into');
+    if (drive_unmounted($drives[$dn])) fail('Drive "' . $dn . '" is not mounted, pick another one');
+    if (strpos($target, '/') === false) $target .= '/Camera Import/' . clean_name(usb_detect(rtrim($drives[$usbName]['path'], '/')));
+    $abs = resolve($u, $target);
+    if ($abs === null || (!is_dir($abs) && !@mkdir($abs, 0775, true))) fail('Cannot create ' . $target, 500);
+    if ($remember) {
+        $id = usb_ident(rtrim($drives[$usbName]['path'], '/'));
+        $lbl = $id['label'] !== '' ? $id['label'] : preg_replace('/^USB /', '', $usbName);
+        {
+            $devs = imp_devices();
+            $devs[usb_key($id, $lbl)] = ['target' => $target, 'user' => $u['name'], 'label' => $id['label'], 'auto' => (bool)$auto, 'all' => (bool)$all, 'last' => time()];
+            save_json('import/devices.json', $devs);
+        }
+    }
     @unlink(imp_dir() . '/stop');
-    imp_save(['user' => $u['name'], 'src' => $usbName, 'dest' => $destDrive, 'all' => (bool)$all, 'started' => time(),
+    imp_save(['user' => $u['name'], 'src' => $usbName, 'dest' => $target, 'all' => (bool)$all, 'started' => time(),
               'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
-         . escapeshellarg($usbName) . ' ' . escapeshellarg($destDrive) . ' ' . ($all ? '1' : '0');
+         . escapeshellarg($usbName) . ' ' . escapeshellarg($target) . ' ' . ($all ? '1' : '0');
+    if ($foreground) { // auto-import from the plug-in service: run here, this process is the job
+        $j = imp_job(); $j['pid'] = getmypid(); $j['autoStarted'] = true; imp_save($j);
+        passthru($cmd . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1');
+        return;
+    }
     $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1 < /dev/null & echo $!'));
     $j = imp_job(); $j['pid'] = $pid; imp_save($j);
 }

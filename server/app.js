@@ -942,18 +942,25 @@ function startSideLoad() {
 
 // ================= USB / plugged-in disks (server panel) =================
 async function usbImport(d) {
-  const targets = (window._drives || []).filter(x => !x.usb && x.ok !== false);
-  if (!targets.length) return toast('No Pi Cloud drive to copy into');
-  const def = (targets.find(x => x.backup) || targets[0]).name;
-  const r = await dialog(`<h3>Import from ${esc(d.name)}</h3>
-    <p>Copied on the server itself — fast, your computer isn't needed. Files already in Pi Cloud are skipped; nothing is deleted from the camera / disk.</p>
-    <label class="small muted">Copy into</label><select id="imDest">${targets.map(t => `<option ${t.name === def ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-    <label class="chk"><input type="checkbox" id="imAll"> Copy all files (off = only photos &amp; videos, incl. 360 .insv / .insp and RAW)</label>
-    <p class="muted small">Folder: &lt;drive&gt; / Camera Import / ${esc(d.name.replace(/^USB /, ''))} / Photos | Videos / month</p>
-    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn usb" data-v="ok">Start import</button></div>`,
-    { value: () => ({ dest: $('#imDest').value, all: $('#imAll').checked ? '1' : '0' }) });
-  if (!r) return;
-  try { await api('usb_import', { name: d.name, dest: r.dest, all: r.all }); toast('Import started'); loadStatus(false); } catch (e) { toast(e.message); }
+  let info;
+  try { info = await api('usb_info', { name: d.name }, 'GET'); } catch (e) { return toast(e.message); }
+  let target = info.target, all = false, auto = info.auto;
+  for (;;) {
+    const r = await dialog(`<h3>Import from ${esc(d.name)}</h3>
+      <p><span class="chip usb">${esc(info.device)}</span> ${info.remembered ? '<span class="muted small">— same folder as last time; only new files are copied</span>' : '<span class="muted small">— detected</span>'}</p>
+      <label class="small muted">Copy into</label>
+      <div class="chk"><input id="imTarget" value="${esc(target)}" style="flex:1"><button class="btn" data-v="pick">Change…</button></div>
+      <p class="muted small">Inside it: Photos / Videos / month. Files already in Pi Cloud are skipped; nothing is deleted from the camera / disk.</p>
+      <label class="chk"><input type="checkbox" id="imAll" ${all ? 'checked' : ''}> Copy all files (off = only photos &amp; videos, incl. 360 .insv / .insp and RAW)</label>
+      <label class="chk"><input type="checkbox" id="imAuto" ${auto ? 'checked' : ''}> Import new files automatically when this device is plugged in</label>
+      <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn usb" data-v="ok">Start import</button></div>`,
+      { value: () => ({ target: $('#imTarget').value.trim(), all: $('#imAll').checked, auto: $('#imAuto').checked }),
+        init: (close) => { $('#dlgCard').querySelector('[data-v="pick"]').onclick = () => { target = $('#imTarget').value.trim(); all = $('#imAll').checked; auto = $('#imAuto').checked; close('pick'); }; } });
+    if (r === 'pick') { const p = await pickFolder('Import into…'); if (p) target = p; continue; }
+    if (!r) return;
+    try { await api('usb_import', { name: d.name, target: r.target, all: r.all ? '1' : '0', auto: r.auto ? '1' : '0' }); toast('Import started'); loadStatus(false); } catch (e) { toast(e.message); }
+    return;
+  }
 }
 async function usbEject(d) {
   if (!await confirmBox('Eject ' + d.name + '?', 'Unmounts it safely so you can unplug it. Nothing is deleted.', 'Eject')) return;

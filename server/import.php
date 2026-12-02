@@ -1,19 +1,19 @@
 <?php
 // Background copy from a plugged-in USB disk / camera into Pi Cloud (started by api.php usb_import)
-// php import.php <user> <usb drive name> <dest drive name> <all 0|1>
+// php import.php <user> <usb drive name> <target "Drive/folder"> <all 0|1>
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require __DIR__ . '/lib.php';
 @set_time_limit(0);
-list(, $user, $srcName, $destName, $all) = $argv + [null, '', '', '', '0'];
+list(, $user, $srcName, $target, $all) = $argv + [null, '', '', '', '0'];
 $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
 $job = imp_job();
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
 $end = function ($msg) use (&$job, $save) { $job['phase'] = $msg; $job['finished'] = time(); $save(); exit; };
-if (!$u || empty($drives[$srcName]['usb']) || !isset($drives[$destName])) $end('USB disk or drive not found');
+$destRoot = $u ? resolve($u, $target) : null;
+if (!$u || empty($drives[$srcName]['usb']) || $destRoot === null) $end('USB disk or folder not found');
+if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);
 $src = rtrim($drives[$srcName]['path'], '/');
-$destRoot = drive_root($u, $drives[$destName]);
-$device = trim(preg_replace('/^USB /', '', $srcName)) ?: 'USB';
 $stopFile = imp_dir() . '/stop';
 
 // 1) list the files to copy
@@ -44,7 +44,7 @@ foreach ($list as $p) {
     $k = imp_kind($p);
     $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
     $mt = (int)@filemtime($p);
-    $dir = "$destRoot/Camera Import/$device/$sub/" . date('Y-m', $mt ?: time());
+    $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $dst = "$dir/" . basename($p);
     if (file_exists($dst)) $dst = unique_path($dst);

@@ -47,6 +47,9 @@ add() {
     *) mount -o noatime "$dev" "$dir" && { command -v setfacl >/dev/null && setfacl -m "u:$WWW_UID:rwx" -m "d:u:$WWW_UID:rwx" "$dir" 2>/dev/null || true; } ;;
   esac
   if mountpoint -q "$dir"; then log "mounted $dev ($TYPE, ${LABEL:-no label}) at $dir"
+    # camera / disk set to "import automatically": start copying new files (own service, so it survives this one)
+    [ -f /var/www/html/picloud/autoimport.php ] && systemd-run --no-block --collect --uid=www-data --gid=www-data --nice=10 \
+      /usr/bin/php /var/www/html/picloud/autoimport.php "$dir" >/dev/null 2>&1
   else rmdir "$dir" 2>/dev/null; log "could not mount $dev ($TYPE)"; return 1; fi
   [ -x /var/www/html/picloud/tvsync.php ] || true
 }

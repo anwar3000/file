@@ -321,8 +321,13 @@ try {
         // Copy photos & videos (or everything) from a plugged-in USB disk / camera into a Pi Cloud drive, on the server
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
-        imp_start($u, param('name'), param('dest'), param('all') === '1');
+        // target = "Drive/folder" (new apps); dest = drive name only (older apps -> Drive/Camera Import/<device>)
+        $target = param('target') !== '' ? param('target') : param('dest');
+        imp_start($u, param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1');
         json_out(['ok' => true]);
+    case 'usb_info':
+        $u = require_user();
+        json_out(usb_info($u, param('name')));
     case 'usb_import_status':
         require_user();
         json_out(imp_status());

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'theme.dart';
+import 'main.dart' show FolderPicker;
 
 /// Colour used everywhere for plugged-in (USB / extra) disks.
 const kUsbColor = Color(0xFFF97316);
@@ -17,47 +18,69 @@ void _toast(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(Sn
 class UsbActions {
   /// Copy photos & videos (or everything) from the USB disk / camera into a Pi Cloud drive — done on the server.
   static Future<void> import(BuildContext context, Map d, List drives) async {
-    final targets = drives.where((x) => x['usb'] != true && x['ok'] != false).map((x) => x['name'] as String).toList();
-    if (targets.isEmpty) return _toast(context, 'No Pi Cloud drive to copy into');
-    String dest = (drives.firstWhere((x) => x['backup'] == true && x['usb'] != true, orElse: () => {'name': targets.first})['name']) as String;
-    if (!targets.contains(dest)) dest = targets.first;
-    bool all = false;
+    Map<String, dynamic> info;
+    try {
+      info = await Api.I.get('usb_info', {'name': d['name']});
+    } catch (e) {
+      return _toast(context, '$e');
+    }
+    if (!context.mounted) return;
+    String target = '${info['target'] ?? ''}';
+    bool all = false, auto = info['auto'] == true;
+    final remembered = info['remembered'] == true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
           icon: const Icon(Icons.download_for_offline_rounded, color: kUsbColor, size: 36),
           title: Text('Import from ${d['name']}'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Copied on the server itself (fast, your phone is not needed). Files already in Pi Cloud are skipped. Nothing is deleted from the camera / disk.'),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: dest,
-              decoration: const InputDecoration(labelText: 'Copy into'),
-              items: [for (final t in targets) DropdownMenuItem(value: t, child: Text(t))],
-              onChanged: (v) => set(() => dest = v ?? dest),
-            ),
-            const SizedBox(height: 6),
-            Text('Folder: $dest / Camera Import / ${(d['name'] as String).replaceFirst('USB ', '')} / Photos | Videos / month',
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: all,
-              onChanged: (v) => set(() => all = v == true),
-              title: const Text('Copy all files'),
-              subtitle: const Text('Off = only photos & videos (incl. 360 .insv / .insp, RAW)'),
-            ),
-          ]),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                Chip(label: Text('${info['device']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    backgroundColor: kUsbColor, visualDensity: VisualDensity.compact),
+                Text(remembered ? 'Same folder as last time' : 'Detected', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              ]),
+              const SizedBox(height: 8),
+              const Text('Copy into', style: TextStyle(fontSize: 12, color: Colors.grey)),
+              Row(children: [
+                Expanded(child: Text(target.isEmpty ? 'Pick a folder' : '/$target', style: const TextStyle(fontWeight: FontWeight.w600))),
+                TextButton(
+                  onPressed: () async {
+                    final p = await showDialog<String>(context: c, builder: (_) => FolderPicker(start: target.contains('/') ? target.substring(0, target.lastIndexOf('/')) : target, title: 'Import into'));
+                    if (p != null && p.isNotEmpty) set(() => target = p);
+                  },
+                  child: const Text('Change…'),
+                ),
+              ]),
+              const Text('Inside it: Photos / Videos / month. Only new files are copied; nothing is deleted from the camera.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey)),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: all,
+                onChanged: (v) => set(() => all = v == true),
+                title: const Text('Copy all files'),
+                subtitle: const Text('Off = only photos & videos (incl. 360 .insv / .insp, RAW)'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: auto,
+                onChanged: (v) => set(() => auto = v),
+                title: const Text('Import automatically next time'),
+                subtitle: const Text('When this device is plugged in, new files are copied here by themselves'),
+              ),
+            ]),
+          ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Start import')),
+            FilledButton(onPressed: target.isEmpty ? null : () => Navigator.pop(c, true), child: const Text('Start import')),
           ],
         ),
       ),
     );
     if (ok != true || !context.mounted) return;
     try {
-      await Api.I.post('usb_import', {'name': d['name'], 'dest': dest, 'all': all ? '1' : '0'});
+      await Api.I.post('usb_import', {'name': d['name'], 'target': target, 'all': all ? '1' : '0', 'auto': auto ? '1' : '0'});
       if (context.mounted) _toast(context, 'Import started — progress is shown on the Server screen');
     } catch (e) {
       if (context.mounted) _toast(context, '$e');

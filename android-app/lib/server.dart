@@ -12,7 +12,7 @@ import 'uploads.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
 
-const kAppVersion = '1.7.2';
+const kAppVersion = '1.7.3';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
