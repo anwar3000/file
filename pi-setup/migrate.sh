@@ -38,7 +38,9 @@ R() { $SSH -n "$OLD" "$@"; }
 RSYNC() { rsync -aHAX --info=progress2 --partial -e "$SSH" --rsync-path="sudo rsync" "$@"; }
 
 # Old paths (STORAGE_ROOT / SYS_DIR, from its config)
-read -r OLD_ROOT OLD_SYS < <(R "php -r 'require \"$WEB/config.php\"; echo STORAGE_ROOT,\" \",SYS_DIR;'")
+OLDP=$(R "php -r 'require \"$WEB/config.php\"; echo STORAGE_ROOT,\" \",SYS_DIR,PHP_EOL;'")
+OLD_ROOT=${OLDP%% *}; OLD_SYS=${OLDP#* }
+[ -n "$OLD_ROOT" ] && [ -n "$OLD_SYS" ] || { echo "Could not read Pi Cloud settings on the Pi ($WEB/config.php). Output: $OLDP"; exit 1; }
 echo "Old storage: $OLD_ROOT   old system data: $OLD_SYS"
 
 say "2/6  Copying settings, users, albums, TV list, index (Pi Cloud keeps running meanwhile)"
@@ -54,7 +56,7 @@ declare -A DONE_MNT
 while IFS=$'\t' read -r NAME DIR; do
   [ -n "$DIR" ] || continue
   # which disk is this folder on, on the Pi?
-  read -r SRC TGT FST < <(R "findmnt -no SOURCE,TARGET,FSTYPE -T '$DIR'")
+  read -r SRC TGT FST < <(R "findmnt -no SOURCE,TARGET,FSTYPE -T '$DIR'") || true
   ROOTSRC=$(R "findmnt -no SOURCE /")
   if [ "$SRC" != "$ROOTSRC" ] && [ -z "${DONE_MNT[$TGT]}" ]; then
     UUID=$(R "sudo blkid -s UUID -o value '$SRC'")
