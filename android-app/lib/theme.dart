@@ -112,6 +112,7 @@ class FileTypeIcon extends StatelessWidget {
 
   static (IconData, List<Color>) style(String name, String type, String? kind) {
     final e = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    if (type == 'drive' && kind == 'usb') return (Icons.usb_rounded, const [Color(0xFFFB923C), Color(0xFFEA580C)]);
     if (type == 'drive') return (Icons.storage_rounded, Brand.gradientFor(name));
     if (type == 'dir') return (Icons.folder_rounded, const [Color(0xFFFBBF24), Color(0xFFF59E0B)]);
     if (kind == 'image') return (Icons.image_rounded, const [Color(0xFF34D399), Color(0xFF10B981)]);

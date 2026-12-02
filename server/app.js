@@ -26,7 +26,7 @@ function fmtSize(b) {
 }
 function fmtDate(t) { return new Date(t * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}); }
 function icon(it) {
-  if (it.type === 'drive') return it.ok === false ? '⚠️' : '💽';
+  if (it.type === 'drive') return it.ok === false ? '⚠️' : (it.usb ? '🔌' : '💽');
   if (it.type === 'dir') return '📁';
   const e = it.name.split('.').pop().toLowerCase();
   if (it.kind === 'image') return '🖼️';

@@ -199,10 +199,36 @@ function clean_name($n) {
 // ---------- drives (multiple storage folders / disks) ----------
 // SYS_DIR/drives.json: [{"name":"Main","path":"/srv/picloud/files","backup":true}, ...]
 // Every path in the API starts with the drive name: "Main/Camera Backup/...".
-function all_drives() {
+// Drives set up by you (drives.json)
+function stored_drives() {
     $d = load_json('drives.json');
     if (!$d) $d = [['name' => 'Main', 'path' => STORAGE_ROOT, 'backup' => true]];
     return $d;
+}
+// ... plus any disk plugged in later (auto-mounted under AUTO_MOUNT_DIR): shown as "USB <label>" while connected
+function usb_drives($taken) {
+    $out = [];
+    $base = rtrim(AUTO_MOUNT_DIR, '/');
+    if (!is_dir($base)) return $out;
+    $baseDev = @stat($base)['dev'];
+    foreach (scandir($base) as $f) {
+        if ($f === '.' || $f === '..') continue;
+        $p = "$base/$f";
+        $st = @stat($p);
+        if (!is_dir($p) || !$st || $st['dev'] === $baseDev) continue;        // not a mounted disk
+        $skip = false;
+        foreach ($taken as $t) if (strpos(rtrim($t['path'], '/') . '/', $p . '/') === 0 || strpos($p . '/', rtrim($t['path'], '/') . '/') === 0) $skip = true;
+        if ($skip) continue;                                                // already a drive you set up
+        $name = 'USB ' . substr(preg_replace('/[^A-Za-z0-9 ._-]/', '', $f), 0, 30);
+        $n = $name; $i = 2;
+        while (array_filter(array_merge($taken, $out), function ($d) use ($n) { return strcasecmp($d['name'], $n) === 0; })) $n = $name . ' ' . $i++;
+        $out[] = ['name' => $n, 'path' => $p, 'backup' => false, 'usb' => true];
+    }
+    return $out;
+}
+function all_drives() {
+    $d = stored_drives();
+    return array_merge($d, usb_drives($d));
 }
 function user_drives($u) {
     $out = [];
@@ -255,6 +281,7 @@ function drive_items($u) {
         $out[] = ['name' => $name, 'path' => $name, 'type' => 'drive', 'size' => 0,
             'mtime' => (int)@filemtime($root), 'free' => dspace($root), 'total' => dspace($root, true),
             'backup' => !empty($d['backup']), 'ok' => $ok, 'mount' => mount_of(realpath($root) ?: $root),
+            'kind' => !empty($d['usb']) ? 'usb' : null, 'usb' => !empty($d['usb']),
             'sd' => on_system_disk($root)];
     }
     return $out;
@@ -333,7 +360,7 @@ function remove_dead_shares() {
 // ---------- sending files ----------
 function mime_of($f) {
     $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
-    $map = ['jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif','webp'=>'image/webp',
+    $map = ['jpg'=>'image/jpeg','insp'=>'image/jpeg','insv'=>'video/mp4','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif','webp'=>'image/webp',
         'svg'=>'image/svg+xml','mp4'=>'video/mp4','webm'=>'video/webm','mov'=>'video/quicktime','mkv'=>'video/x-matroska',
         'mp3'=>'audio/mpeg','m4a'=>'audio/mp4','wav'=>'audio/wav','ogg'=>'audio/ogg','pdf'=>'application/pdf',
         'txt'=>'text/plain; charset=utf-8','log'=>'text/plain; charset=utf-8','csv'=>'text/plain; charset=utf-8',
@@ -415,8 +442,8 @@ function signed_url($u, $rel, $action, $hours = 6) {
 }
 function media_kind($name) {
     $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-    if (in_array($ext, ['jpg','jpeg','png','gif','webp','heic','heif','bmp'])) return 'image';
-    if (in_array($ext, ['mp4','mov','mkv','webm','3gp','avi','m4v'])) return 'video';
+    if (in_array($ext, ['jpg','jpeg','png','gif','webp','heic','heif','bmp','insp'])) return 'image';
+    if (in_array($ext, ['mp4','mov','mkv','webm','3gp','avi','m4v','insv'])) return 'video';
     return '';
 }
 function add_urls($u, $items) {
@@ -932,4 +959,37 @@ function tv_sync_dlna() {
         @rmdir("$root/$f");
     }
     return true;
+}
+
+// ================= Import from a plugged-in USB disk / camera (copied locally on the server) =================
+// "<dest drive>/Camera Import/<device>/<Photos|Videos>/<YYYY-MM>/<file>" ; files already in Pi Cloud are skipped.
+function imp_dir() { $d = SYS_DIR . '/import'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function imp_job() { return load_json('import/job.json'); }
+function imp_save($j) { save_json('import/job.json', $j); }
+function imp_kind($name) {
+    $e = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    if (in_array($e, ['jpg','jpeg','png','heic','heif','webp','gif','dng','arw','cr2','cr3','nef','raf','rw2','orf','insp'])) return 'image';
+    if (in_array($e, ['mp4','mov','mkv','m4v','avi','mts','m2ts','3gp','insv','360','webm'])) return 'video';
+    return ''; // .lrv / .thm (camera previews) and other files
+}
+function imp_status() {
+    $j = imp_job();
+    if (!$j) return ['running' => false];
+    $j['running'] = !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']);
+    unset($j['pid']);
+    return $j;
+}
+function imp_start($u, $usbName, $destDrive, $all) {
+    $j = imp_job();
+    if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
+    $drives = user_drives($u);
+    if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
+    if (!isset($drives[$destDrive]) || !empty($drives[$destDrive]['usb'])) fail('Pick a Pi Cloud drive to copy into');
+    @unlink(imp_dir() . '/stop');
+    imp_save(['user' => $u['name'], 'src' => $usbName, 'dest' => $destDrive, 'all' => (bool)$all, 'started' => time(),
+              'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
+         . escapeshellarg($usbName) . ' ' . escapeshellarg($destDrive) . ' ' . ($all ? '1' : '0');
+    $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1 < /dev/null & echo $!'));
+    $j = imp_job(); $j['pid'] = $pid; imp_save($j);
 }

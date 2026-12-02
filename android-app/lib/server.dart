@@ -9,8 +9,9 @@ import 'gdrive.dart';
 import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
+import 'usbdisks.dart';
 
-const kAppVersion = '1.6.4';
+const kAppVersion = '1.7.0';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -120,14 +121,17 @@ class _ServerScreenState extends State<ServerScreen> {
   Widget _storageSummary(List drives) {
     final disks = <String, Map>{};
     for (final d in drives) {
-      if (d['ok'] == false) continue;
+      if (d['ok'] == false || d['usb'] == true) continue; // plugged-in USB disks are shown separately
       disks.putIfAbsent('${d['mount'] ?? d['name']}', () => d as Map); // drives on the same disk counted once
     }
     num total = 0, free = 0;
     for (final d in disks.values) { total += d['total'] as num; free += d['free'] as num; }
     final used = total - free;
     final p = _pct(used, total);
+    final usb = d['usb'] == true;
     return Card(
+      color: usb ? kUsbColor.withOpacity(0.10) : null,
+      shape: usb ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: kUsbColor, width: 1.5)) : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(children: [
@@ -161,6 +165,13 @@ class _ServerScreenState extends State<ServerScreen> {
         ]),
       ),
     );
+  }
+
+  bool _showImport(dynamic j) {
+    if (j is! Map || j['src'] == null) return false;
+    if (j['running'] == true) return true;
+    final f = (j['finished'] as num?)?.toInt() ?? 0;
+    return f > 0 && DateTime.now().millisecondsSinceEpoch ~/ 1000 - f < 3600; // result stays for an hour
   }
 
   Widget _dot(Color c) => Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)));
@@ -197,6 +208,7 @@ class _ServerScreenState extends State<ServerScreen> {
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.grey, fontSize: 11)),
                 ),
                 _storageSummary(s['drives'] as List),
+                if (_showImport(s['import'])) ImportCard(Map<String, dynamic>.from(s['import']), onChanged: _load),
                 const _Header('Drives'),
                 for (final d in (s['drives'] as List)) _driveTile(d as Map<String, dynamic>, admin),
                 if (((s['missing'] as List?) ?? []).isNotEmpty)
@@ -228,6 +240,16 @@ class _ServerScreenState extends State<ServerScreen> {
                       subtitle: const Text('Copy everything from Google Drive and keep it'),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GDriveScreen())),
+                    ),
+                  ),
+                if (admin)
+                  Card(
+                    child: ListTile(
+                      leading: const FileTypeIcon(name: 'disks', type: 'drive', kind: 'usb', size: 40),
+                      title: const Text('Disks & format'),
+                      subtitle: const Text('See every disk plugged into the server, format new ones'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisksScreen())).then((_) => _load()),
                     ),
                   ),
                 Card(
@@ -305,7 +327,9 @@ class _ServerScreenState extends State<ServerScreen> {
         padding: const EdgeInsets.fromLTRB(12, 10, 6, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            ok ? _donut(p, 48, stroke: 6, font: 11) : const Icon(Icons.warning_amber, color: Colors.red, size: 40),
+            usb
+                ? const FileTypeIcon(name: 'usb', type: 'drive', kind: 'usb', size: 48)
+                : ok ? _donut(p, 48, stroke: 6, font: 11) : const Icon(Icons.warning_amber, color: Colors.red, size: 40),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -314,7 +338,8 @@ class _ServerScreenState extends State<ServerScreen> {
               ]),
             ),
             if (d['backup'] == true) const Chip(label: Text('📷 backup'), visualDensity: VisualDensity.compact),
-            if (admin)
+            if (usb) const Chip(label: Text('USB', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), backgroundColor: kUsbColor, visualDensity: VisualDensity.compact),
+            if (admin && !usb)
               PopupMenuButton<String>(
                 onSelected: (v) => v == 'edit' ? _driveDialog(d) : _removeDrive(d['name']),
                 itemBuilder: (_) => const [
@@ -337,8 +362,31 @@ class _ServerScreenState extends State<ServerScreen> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(5),
                   child: LinearProgressIndicator(value: (p / 100).clamp(0.0, 1.0).toDouble(), minHeight: 8,
-                      color: _useColor(p), backgroundColor: _useColor(p).withOpacity(0.15)),
+                      color: usb ? kUsbColor : _useColor(p), backgroundColor: (usb ? kUsbColor : _useColor(p)).withOpacity(0.15)),
                 ),
+              if (usb) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 4, children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: kUsbColor),
+                    onPressed: () => UsbActions.import(context, d, (st?['drives'] as List?) ?? []).then((_) => _load()),
+                    icon: const Icon(Icons.download_for_offline_rounded),
+                    label: const Text('Import photos & videos'),
+                  ),
+                  if (admin)
+                    OutlinedButton.icon(
+                      onPressed: () async { if (await UsbActions.keep(context, d)) _load(); },
+                      icon: const Icon(Icons.push_pin_rounded),
+                      label: const Text('Keep as drive'),
+                    ),
+                  if (admin)
+                    OutlinedButton.icon(
+                      onPressed: () async { if (await UsbActions.eject(context, d)) _load(); },
+                      icon: const Icon(Icons.eject_rounded),
+                      label: const Text('Eject'),
+                    ),
+                ]),
+              ],
             ]),
           ),
         ]),

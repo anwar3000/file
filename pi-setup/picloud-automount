@@ -1,0 +1,132 @@
+#!/bin/bash
+# Pi Cloud: mount any disk plugged in later, so it shows up in the app as "USB <name>" (orange).
+#   picloud-automount add <kernel-name>     (called by udev, e.g. sdb1)
+#   picloud-automount remove <kernel-name>  (called by udev when unplugged)
+#   picloud-automount eject <mount-dir>     (from the app: safe unmount before unplugging)
+#   picloud-automount scan                  (mount everything already plugged in)
+#   picloud-automount list                  (JSON: every disk except the system disk)
+#   picloud-automount keep <mount-dir> <name>   (make it a permanent drive: /etc/fstab, mounted at /mnt/<name>)
+#   picloud-automount format <sdX|sdX1> <ext4|exfat> <label>   (ERASES it; whole disk -> one partition)
+# Disks listed in /etc/fstab (your fixed drives) and the system disk are never touched.
+BASE=/media/picloud
+WWW_UID=$(id -u www-data 2>/dev/null || echo 33); WWW_GID=$(id -g www-data 2>/dev/null || echo 33)
+log() { logger -t picloud-automount "$*"; echo "$*"; }
+mkdir -p "$BASE"
+
+sysdisk() { # parent disk of the root filesystem (and of /boot)
+  for m in / /boot /boot/efi /boot/firmware; do
+    s=$(findmnt -no SOURCE "$m" 2>/dev/null) || continue
+    for d in $(lsblk -nso NAME "$s" 2>/dev/null); do echo "$d"; done
+  done | sort -u
+}
+
+add() {
+  local k="$1" dev="/dev/$1"
+  [ -b "$dev" ] || return 0
+  local TYPE UUID LABEL
+  TYPE=$(blkid -s TYPE -o value "$dev"); UUID=$(blkid -s UUID -o value "$dev"); LABEL=$(blkid -s LABEL -o value "$dev")
+  case "$TYPE" in exfat|vfat|ntfs|ext4|ext3|ext2|btrfs|xfs|hfsplus) ;; *) return 0;; esac
+  # never the system disk, never a disk you set up in /etc/fstab, never twice
+  local pk; pk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -1)
+  sysdisk | grep -qx -e "$k" -e "${pk:-none}" && return 0
+  [ -n "$UUID" ] && grep -qE "^[[:space:]]*UUID=\"?$UUID\"?[[:space:]]" /etc/fstab && return 0
+  findmnt -rn -S "$dev" >/dev/null && return 0
+  local name; name=$(echo "${LABEL:-${UUID:-$k}}" | tr -cd 'A-Za-z0-9 ._-' | sed 's/^ *//;s/ *$//' | cut -c1-30)
+  [ -n "$name" ] || name="$k"
+  local dir="$BASE/$name" i=2
+  while mountpoint -q "$dir" || { [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; }; do dir="$BASE/$name $i"; i=$((i+1)); done
+  mkdir -p "$dir"
+  local own="uid=$WWW_UID,gid=$WWW_GID,umask=002"
+  case "$TYPE" in
+    exfat|vfat) mount -t "$TYPE" -o "$own,noatime" "$dev" "$dir" ;;
+    ntfs) if modinfo ntfs3 >/dev/null 2>&1; then mount -t ntfs3 -o "$own,noatime" "$dev" "$dir"; else mount -t ntfs-3g -o "$own,noatime" "$dev" "$dir"; fi ;;
+    *) mount -o noatime "$dev" "$dir" && { command -v setfacl >/dev/null && setfacl -m "u:$WWW_UID:rwx" -m "d:u:$WWW_UID:rwx" "$dir" 2>/dev/null || true; } ;;
+  esac
+  if mountpoint -q "$dir"; then log "mounted $dev ($TYPE, ${LABEL:-no label}) at $dir"
+  else rmdir "$dir" 2>/dev/null; log "could not mount $dev ($TYPE)"; return 1; fi
+  [ -x /var/www/html/picloud/tvsync.php ] || true
+}
+
+cleanup() { # remove empty folders left by unplugged disks
+  for d in "$BASE"/*; do [ -d "$d" ] && ! mountpoint -q "$d" && rmdir "$d" 2>/dev/null; done; true
+}
+
+valid_dev() { # a real disk/partition that is not the system disk and not one of your fixed (fstab) disks
+  [[ "$1" =~ ^[a-z0-9]+$ ]] && [ -b "/dev/$1" ] || { echo "unknown disk $1"; return 1; }
+  local pk; pk=$(lsblk -no PKNAME "/dev/$1" 2>/dev/null | head -1)
+  if sysdisk | grep -qx -e "$1" -e "${pk:-none}"; then echo "that is the system disk"; return 1; fi
+  for p in $(lsblk -rno NAME "/dev/$1"); do
+    u=$(blkid -s UUID -o value "/dev/$p" 2>/dev/null)
+    [ -n "$u" ] && grep -qE "^[[:space:]]*UUID=\"?$u\"?[[:space:]]" /etc/fstab && { echo "/dev/$p is a fixed drive in /etc/fstab"; return 1; }
+    m=$(findmnt -rno TARGET -S "/dev/$p" | head -1)
+    [ -n "$m" ] && case "$m" in "$BASE"/*) ;; *) echo "/dev/$p is in use at $m"; return 1;; esac
+  done
+  return 0
+}
+
+case "$1" in
+  add) add "$2" ;;
+  list)
+    root=$(sysdisk | tr '\n' ' ')
+    lsblk -J -b -o NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT,MODEL,TRAN,PKNAME | python3 -c '
+import json,sys
+root=set(sys.argv[1].split()); fst=open("/etc/fstab").read()
+out=[]
+for d in json.load(sys.stdin)["blockdevices"]:
+    if d["type"]!="disk" or d["name"] in root or d["name"].startswith(("loop","zram","ram")): continue
+    parts=[]
+    for p in (d.get("children") or [d]):
+        u=p.get("uuid") or ""
+        parts.append({"name":p["name"],"size":int(p["size"] or 0),"fs":p.get("fstype") or "","label":p.get("label") or "",
+                      "mount":p.get("mountpoint") or "","fixed":bool(u) and ("UUID="+u) in fst})
+    out.append({"name":d["name"],"size":int(d["size"] or 0),"model":(d.get("model") or "").strip(),"tran":d.get("tran") or "","parts":parts})
+print(json.dumps(out))' "$root" ;;
+  keep)
+    dir=$(realpath -m "$2"); case "$dir" in "$BASE"/*) ;; *) echo "not an auto-mounted disk"; exit 2;; esac
+    name=$(echo "$3" | tr -cd 'A-Za-z0-9._-' | tr 'A-Z' 'a-z' | cut -c1-30); [ -n "$name" ] || { echo "bad name"; exit 2; }
+    dev=$(findmnt -no SOURCE "$dir") || { echo "not mounted"; exit 1; }
+    u=$(blkid -s UUID -o value "$dev"); t=$(blkid -s TYPE -o value "$dev"); [ -n "$u" ] || { echo "disk has no UUID"; exit 1; }
+    tgt="/mnt/$name"; [ -e "$tgt" ] && mountpoint -q "$tgt" && { echo "$tgt is already used"; exit 1; }
+    case "$t" in exfat|vfat) o="defaults,nofail,uid=$WWW_UID,gid=$WWW_GID,umask=002,x-systemd.device-timeout=10";;
+                 ntfs) modinfo ntfs3 >/dev/null 2>&1 && t=ntfs3 || t=ntfs-3g; o="defaults,nofail,uid=$WWW_UID,gid=$WWW_GID,umask=002,x-systemd.device-timeout=10";;
+                 *) o="defaults,nofail,noatime,x-systemd.device-timeout=10";; esac
+    sync; umount "$dir" || { echo "disk is busy"; exit 1; }
+    rmdir "$dir" 2>/dev/null; mkdir -p "$tgt"
+    echo "UUID=$u $tgt $t $o 0 0" >> /etc/fstab
+    systemctl daemon-reload; mount "$tgt" || { echo "mount failed"; exit 1; }
+    case "$t" in exfat|vfat|ntfs3|ntfs-3g) ;; *) chown "$WWW_UID:$WWW_GID" "$tgt";; esac
+    log "kept $dev as fixed drive at $tgt"; echo "$tgt" ;;
+  format)
+    k="$2"; fs="$3"; label=$(echo "$4" | tr -cd 'A-Za-z0-9_-' | cut -c1-11); [ -n "$label" ] || label=PiCloud
+    case "$fs" in ext4|exfat) ;; *) echo "use ext4 or exfat"; exit 2;; esac
+    valid_dev "$k" || exit 1
+    for p in $(lsblk -rno NAME "/dev/$k"); do for m in $(findmnt -rno TARGET -S "/dev/$p"); do umount "$m" || { echo "disk is busy"; exit 1; }; done; done
+    cleanup
+    if [ "$(lsblk -dno TYPE "/dev/$k")" = disk ]; then
+      wipefs -a "/dev/$k" >/dev/null
+      echo 'type=83' | sfdisk -q --label gpt "/dev/$k" || { echo "partitioning failed"; exit 1; }
+      partprobe "/dev/$k" 2>/dev/null; udevadm settle; sleep 1
+      part=$(lsblk -rno NAME,TYPE "/dev/$k" | awk '$2=="part"{print $1; exit}')
+    else part="$k"; wipefs -a "/dev/$part" >/dev/null; fi
+    [ -b "/dev/$part" ] || { echo "no partition"; exit 1; }
+    if [ "$fs" = ext4 ]; then mkfs.ext4 -q -F -L "$label" -m 0 "/dev/$part"; else mkfs.exfat -L "$label" "/dev/$part" >/dev/null; fi || { echo "format failed"; exit 1; }
+    udevadm settle; log "formatted /dev/$part as $fs ($label)"
+    add "$part"
+    m=$(findmnt -rno TARGET -S "/dev/$part" | head -1)
+    [ "$fs" = ext4 ] && [ -n "$m" ] && chown "$WWW_UID:$WWW_GID" "$m"
+    echo "$m" ;;
+  remove)
+    for m in $(findmnt -rno TARGET -S "/dev/$2" 2>/dev/null); do
+      case "$m" in "$BASE"/*) umount -l "$m" && log "disk /dev/$2 unplugged, unmounted $m";; esac
+    done
+    cleanup ;;
+  eject)
+    dir=$(realpath -m "$2"); case "$dir" in "$BASE"/*) ;; *) echo "not an auto-mounted disk"; exit 2;; esac
+    mountpoint -q "$dir" || { cleanup; exit 0; }
+    sync; umount "$dir" || { echo "disk is busy"; exit 1; }
+    log "ejected $dir"; cleanup ;;
+  scan)
+    for k in $(lsblk -rno NAME); do add "$k"; done; cleanup ;;
+  *) echo "Usage: $0 add|remove <sdX1> | eject <dir> | scan"; exit 1 ;;
+esac
+exit 0

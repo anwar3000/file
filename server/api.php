@@ -280,6 +280,7 @@ try {
         $st = sys_status();
         $st['drives'] = drive_items($u);
         $st['admin'] = !empty($u['admin']);
+        $st['import'] = imp_status();
         // Server check: tools Pi Cloud needs (shown as warnings in the apps)
         $st['missing'] = [];
         if (!function_exists('imagecreatetruecolor') && ffmpeg_bin() === '') $st['missing'][] = 'Photo previews: install php-gd or ffmpeg (sudo apt install -y php7.3-gd ffmpeg)';
@@ -315,6 +316,68 @@ try {
         usort($dirs, function ($a, $b) { return strnatcasecmp($a['name'], $b['name']); });
         json_out(['path' => $p, 'dirs' => $dirs, 'free' => dspace($p), 'total' => dspace($p, true), 'sd' => on_system_disk($p), 'mount' => mount_of($p)]);
 
+    case 'usb_import':
+        // Copy photos & videos (or everything) from a plugged-in USB disk / camera into a Pi Cloud drive, on the server
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        imp_start($u, param('name'), param('dest'), param('all') === '1');
+        json_out(['ok' => true]);
+    case 'usb_import_status':
+        require_user();
+        json_out(imp_status());
+    case 'usb_import_stop':
+        require_user();
+        @touch(imp_dir() . '/stop');
+        json_out(['ok' => true]);
+
+    case 'disks':
+        // Every disk except the system disk (for "keep as drive" / format)
+        require_admin();
+        $o = (string)shell_exec('sudo -n /usr/local/bin/picloud-automount list 2>/dev/null');
+        $d = json_decode($o, true);
+        if (!is_array($d)) fail('Disk tools not installed yet. On the server run: sudo bash pi-setup/install.sh', 500);
+        json_out(['disks' => $d]);
+    case 'disk_keep':
+        // Turn a plugged-in disk into a permanent drive (mounted at every start, keeps its name)
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $usb = null;
+        foreach (all_drives() as $d) if ($d['name'] === param('name') && !empty($d['usb'])) $usb = $d;
+        if (!$usb) fail('USB disk not found', 404);
+        $name = trim(param('newname'));
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/', $name)) fail('Drive name: letters, numbers, space . _ - (max 40)');
+        $drives = stored_drives();
+        foreach ($drives as $d) if (strcasecmp($d['name'], $name) === 0) fail('A drive with that name already exists');
+        exec('sudo -n /usr/local/bin/picloud-automount keep ' . escapeshellarg($usb['path']) . ' ' . escapeshellarg(str_replace(' ', '-', $name)) . ' 2>&1', $o, $rc);
+        $tgt = trim((string)end($o));
+        if ($rc !== 0 || strpos($tgt, '/mnt/') !== 0) fail('Could not keep the disk: ' . trim(implode(' ', $o)), 500);
+        $drives[] = ['name' => $name, 'path' => $tgt, 'backup' => false];
+        save_drives($drives);
+        json_out(['ok' => true, 'path' => $tgt]);
+    case 'disk_format':
+        // ERASES a disk or partition (never the system disk or a fixed drive). The app asks to type the disk name first.
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $dev = param('dev'); $fs = param('fs') === 'exfat' ? 'exfat' : 'ext4';
+        if (!preg_match('/^[a-z0-9]+$/', $dev)) fail('Bad disk name');
+        if (param('confirm') !== $dev) fail('Type the disk name to confirm');
+        @set_time_limit(600);
+        exec('sudo -n /usr/local/bin/picloud-automount format ' . escapeshellarg($dev) . ' ' . $fs . ' ' . escapeshellarg(param('label')) . ' 2>&1', $o, $rc);
+        if ($rc !== 0) fail('Format failed: ' . trim(implode(' ', $o)), 500);
+        json_out(['ok' => true, 'mount' => trim((string)end($o))]);
+
+    case 'drive_eject':
+        // Safely unmount an auto-mounted USB / extra disk so it can be unplugged
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $name = param('name'); $dir = null;
+        foreach (all_drives() as $d) if ($d['name'] === $name && !empty($d['usb'])) $dir = $d['path'];
+        if ($dir === null) fail('Only plugged-in USB disks can be ejected', 400);
+        exec('sudo -n /usr/local/bin/picloud-automount eject ' . escapeshellarg($dir) . ' 2>&1', $o, $rc);
+        if ($rc !== 0) fail('Could not eject: ' . trim(implode(' ', $o)) . ' (close any open files and try again)', 500);
+        tv_sync_dlna();
+        json_out(['ok' => true]);
+
     case 'drive_save':
         require_admin();
         $orig = param('orig');
@@ -322,7 +385,7 @@ try {
         if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/', $name)) fail('Drive name: letters, numbers, space . _ - (max 40)');
         $dir = rtrim(norm_abs(param('dir')), '/');
         $backup = param('backup') === '1' || param('backup') === 'true';
-        $drives = all_drives();
+        $drives = stored_drives();
         $idx = -1;
         foreach ($drives as $i => $d) {
             if ($orig !== '' && $d['name'] === $orig) $idx = $i;
@@ -351,7 +414,7 @@ try {
         require_admin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         $name = param('name');
-        $drives = all_drives();
+        $drives = stored_drives();
         if (count($drives) <= 1) fail('Cannot remove the last drive');
         $keep = []; $wasBackup = false;
         foreach ($drives as $d) { if ($d['name'] === $name) { $wasBackup = !empty($d['backup']); continue; } $keep[] = $d; }

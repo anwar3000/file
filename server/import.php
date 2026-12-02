@@ -1,0 +1,76 @@
+<?php
+// Background copy from a plugged-in USB disk / camera into Pi Cloud (started by api.php usb_import)
+// php import.php <user> <usb drive name> <dest drive name> <all 0|1>
+if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
+require __DIR__ . '/lib.php';
+@set_time_limit(0);
+list(, $user, $srcName, $destName, $all) = $argv + [null, '', '', '', '0'];
+$u = user_record($user);
+$drives = $u ? user_drives($u) : [];
+$job = imp_job();
+$save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
+$end = function ($msg) use (&$job, $save) { $job['phase'] = $msg; $job['finished'] = time(); $save(); exit; };
+if (!$u || empty($drives[$srcName]['usb']) || !isset($drives[$destName])) $end('USB disk or drive not found');
+$src = rtrim($drives[$srcName]['path'], '/');
+$destRoot = drive_root($u, $drives[$destName]);
+$device = trim(preg_replace('/^USB /', '', $srcName)) ?: 'USB';
+$stopFile = imp_dir() . '/stop';
+
+// 1) list the files to copy
+$list = [];
+$walk = function ($d) use (&$walk, &$list, $all) {
+    foreach (@scandir($d) ?: [] as $f) {
+        if ($f === '.' || $f === '..' || $f[0] === '.' || $f === 'System Volume Information' || $f === '$RECYCLE.BIN') continue;
+        $p = "$d/$f";
+        if (is_link($p)) continue;
+        if (is_dir($p)) { $walk($p); continue; }
+        if ($all === '1' || imp_kind($f) !== '') $list[] = $p;
+    }
+};
+$walk($src);
+$job['files'] = count($list);
+foreach ($list as $p) $job['bytes'] += fsize($p);
+$job['phase'] = 'Copying'; $save();
+
+// 2) copy, skipping anything Pi Cloud already has (same content anywhere, not counting the USB disk itself)
+$last = 0;
+foreach ($list as $p) {
+    if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
+    $size = fsize($p);
+    $job['current'] = substr($p, strlen($src) + 1);
+    $fp = file_fp($p);
+    $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
+    if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; continue; }
+    $k = imp_kind($p);
+    $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
+    $mt = (int)@filemtime($p);
+    $dir = "$destRoot/Camera Import/$device/$sub/" . date('Y-m', $mt ?: time());
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $dst = "$dir/" . basename($p);
+    if (file_exists($dst)) $dst = unique_path($dst);
+    $tmp = "$dst.picloud-part";
+    $in = @fopen($p, 'rb'); $out = $in ? @fopen($tmp, 'wb') : false;
+    $ok = $in && $out;
+    while ($ok && !feof($in)) {
+        $b = fread($in, 4 << 20);
+        if ($b === false || ($b !== '' && fwrite($out, $b) !== strlen($b))) { $ok = false; break; }
+        $job['doneBytes'] += strlen($b);
+        if (time() - $last >= 2) {
+            $last = time(); $save();
+            if (is_file($stopFile)) { fclose($in); fclose($out); @unlink($tmp); @unlink($stopFile); $end('Stopped'); }
+        }
+    }
+    if ($in) fclose($in);
+    if ($out) fclose($out);
+    if ($ok && fsize($tmp) == $size && @rename($tmp, $dst)) {
+        if ($mt) @touch($dst, $mt);
+        fp_put($dst, $fp);
+        $job['copied']++;
+    } else {
+        @unlink($tmp); $job['errors']++;
+    }
+    $job['done']++;
+    if (time() - $last >= 2) { $last = time(); $save(); }
+}
+$job['current'] = '';
+$end($job['errors'] ? 'Finished with ' . $job['errors'] . ' errors' : 'Finished');

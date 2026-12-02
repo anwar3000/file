@@ -67,7 +67,16 @@ chmod 750 "$DATA/system"
 
 # Folder helper so drives can be added from the app (only /mnt, /media, /srv, /data, /home/<user>/...)
 install -m 755 -o root -g root "$HERE/picloud-prepare" /usr/local/bin/picloud-prepare
-echo 'www-data ALL=(root) NOPASSWD: /usr/local/bin/picloud-prepare' > /etc/sudoers.d/picloud
+# Disks plugged in later: mounted automatically under /media/picloud, shown in the app (orange), import / keep / format
+apt-get install -y acl exfatprogs fdisk >/dev/null 2>&1 || apt-get install -y acl exfat-utils >/dev/null 2>&1 || true
+install -m 755 -o root -g root "$HERE/picloud-automount" /usr/local/bin/picloud-automount
+cat > /etc/udev/rules.d/99-picloud-automount.rules <<'UDEV'
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/picloud-automount add %k"
+ACTION=="remove", SUBSYSTEM=="block", RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/picloud-automount remove %k"
+UDEV
+udevadm control --reload-rules 2>/dev/null || true
+/usr/local/bin/picloud-automount scan >/dev/null 2>&1 || true
+printf '%s\n' 'www-data ALL=(root) NOPASSWD: /usr/local/bin/picloud-prepare' 'www-data ALL=(root) NOPASSWD: /usr/local/bin/picloud-automount' > /etc/sudoers.d/picloud
 chmod 440 /etc/sudoers.d/picloud
 visudo -cf /etc/sudoers.d/picloud >/dev/null || rm -f /etc/sudoers.d/picloud
 
