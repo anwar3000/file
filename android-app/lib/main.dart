@@ -14,6 +14,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
 import 'conn.dart';
 import 'duplicates.dart';
+import 'liveload.dart';
 import 'update.dart';
 import 'photos.dart';
 import 'server.dart';
@@ -21,7 +22,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.5.2';
+const appVersion = '1.5.3';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -157,6 +158,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
+    LiveLoad.I.start(); // live server CPU / RAM bars
     // New version on GitHub? offer it (checked at most every 6 hours)
     WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 4), () {
           if (mounted) Updater.autoCheck(context, appVersion);
@@ -204,12 +206,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!wide) {
       return Scaffold(
         body: body,
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+          const StripLoad(),
+          NavigationBar(
           selectedIndex: tab,
           onDestinationSelected: (i) => setState(() => tab = i),
           height: 66,
           destinations: [for (final d in _dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3)],
-        ),
+          ),
+        ]),
       );
     }
     // Inner (big) screen: side rail
@@ -235,13 +240,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 : const O2Logo(size: 40),
           ),
           trailing: Expanded(
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
+            child: LayoutBuilder(builder: (context, c) => Column(children: [
+              // live server CPU / RAM (hidden if the screen is too short, e.g. landscape)
+              if (c.maxHeight > 260) ...[const SizedBox(height: 24), const RailLoad()],
+              const Spacer(),
+              Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded), onPressed: () => signOut(context)),
               ),
-            ),
+            ])),
           ),
           destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
         ),
