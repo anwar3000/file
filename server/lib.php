@@ -239,6 +239,15 @@ function user_drives($u) {
     }
     return $out;
 }
+// A drive folder under /mnt or /media that sits on the system disk = its disk is NOT mounted.
+// Then it is shown as unavailable and nothing is written there (it would silently fill the system SSD).
+function drive_unmounted($d) {
+    $p = rtrim($d['path'], '/');
+    if (!preg_match('#^/(mnt|media)/#', $p) || !empty($d['usb'])) return false;
+    $c = $p; while (!is_dir($c) && $c !== '/' && $c !== '') $c = dirname($c);
+    $st = @stat($c); $rs = @stat('/');
+    return $st && $rs && $st['dev'] === $rs['dev'];
+}
 function drive_root($u, $d) {
     $root = rtrim($d['path'], '/');
     if (!empty($u['home'])) $root .= '/' . clean_rel($u['home']);
@@ -255,6 +264,7 @@ function resolve($u, $rel) {
     list($dn, $rest) = split_rel($rel);
     $drives = user_drives($u);
     if (!isset($drives[$dn])) return null;
+    if (drive_unmounted($drives[$dn])) fail('Drive "' . $dn . '" is not mounted (disk unplugged or failed to mount). On the server run: sudo mount -a', 503);
     $root = drive_root($u, $drives[$dn]);
     $p = $rest === '' ? $root : $root . '/' . $rest;
     // Guard against symlinks pointing outside the drive
@@ -276,12 +286,13 @@ function is_drive_root($rel) { return $rel !== '' && strpos($rel, '/') === false
 function drive_items($u) {
     $out = [];
     foreach (user_drives($u) as $name => $d) {
-        $root = drive_root($u, $d);
-        $ok = is_dir($root) && is_writable($root);
+        $um = drive_unmounted($d);
+        $root = $um ? rtrim($d['path'], '/') : drive_root($u, $d);
+        $ok = !$um && is_dir($root) && is_writable($root);
         $out[] = ['name' => $name, 'path' => $name, 'type' => 'drive', 'size' => 0,
             'mtime' => (int)@filemtime($root), 'free' => dspace($root), 'total' => dspace($root, true),
             'backup' => !empty($d['backup']), 'ok' => $ok, 'mount' => mount_of(realpath($root) ?: $root),
-            'kind' => !empty($d['usb']) ? 'usb' : null, 'usb' => !empty($d['usb']),
+            'kind' => !empty($d['usb']) ? 'usb' : null, 'usb' => !empty($d['usb']), 'unmounted' => $um,
             'sd' => on_system_disk($root)];
     }
     return $out;
@@ -780,7 +791,9 @@ function quick_load() {
     $temp = null;
     foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $f) { $v = (int)read_file_trim($f); if ($v > 0) { $temp = round($v / 1000); break; } }
     $l = function_exists('sys_getloadavg') ? sys_getloadavg() : [0];
-    return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2)];
+    $c = perf_counters();
+    return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2),
+            'net' => [$c['rx'], $c['tx']], 'disk' => [$c['rd'], $c['wr']], 't' => $c['t']];
 }
 
 // ================= Google Drive import (rclone, runs on the server) =================
@@ -977,6 +990,12 @@ function imp_status() {
     if (!$j) return ['running' => false];
     $j['running'] = !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']);
     unset($j['pid']);
+    // speed, time taken and time left
+    $end = !empty($j['finished']) ? $j['finished'] : time();
+    $j['elapsed'] = max(0, $end - (int)($j['started'] ?? $end));
+    $j['speed'] = $j['elapsed'] > 0 ? (int)round(($j['doneBytes'] ?? 0) / $j['elapsed']) : 0;
+    $left = max(0, ($j['bytes'] ?? 0) - ($j['doneBytes'] ?? 0));
+    $j['eta'] = $j['running'] && $j['speed'] > 0 ? (int)round($left / $j['speed']) : 0;
     return $j;
 }
 function imp_start($u, $usbName, $destDrive, $all) {
@@ -985,6 +1004,7 @@ function imp_start($u, $usbName, $destDrive, $all) {
     $drives = user_drives($u);
     if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
     if (!isset($drives[$destDrive]) || !empty($drives[$destDrive]['usb'])) fail('Pick a Pi Cloud drive to copy into');
+    if (drive_unmounted($drives[$destDrive])) fail('Drive "' . $destDrive . '" is not mounted, pick another one');
     @unlink(imp_dir() . '/stop');
     imp_save(['user' => $u['name'], 'src' => $usbName, 'dest' => $destDrive, 'all' => (bool)$all, 'started' => time(),
               'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
@@ -992,4 +1012,46 @@ function imp_start($u, $usbName, $destDrive, $all) {
          . escapeshellarg($usbName) . ' ' . escapeshellarg($destDrive) . ' ' . ($all ? '1' : '0');
     $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1 < /dev/null & echo $!'));
     $j = imp_job(); $j['pid'] = $pid; imp_save($j);
+}
+
+// ================= Performance history (sampled every minute by perf.php from cron) =================
+// Counters since boot: network received / sent, disk read / written (bytes)
+function perf_counters() {
+    $rx = 0; $tx = 0; $rd = 0; $wr = 0;
+    foreach (explode("\n", read_file_trim('/proc/net/dev')) as $l) {
+        if (!preg_match('/^\s*([^:\s]+):\s*(.*)$/', $l, $m) || $m[1] === 'lo' || strpos($m[1], 'docker') === 0 || strpos($m[1], 'veth') === 0) continue;
+        $f = preg_split('/\s+/', trim($m[2]));
+        $rx += (float)$f[0]; $tx += (float)$f[8];
+    }
+    foreach (explode("\n", read_file_trim('/proc/diskstats')) as $l) {
+        $f = preg_split('/\s+/', trim($l));
+        if (count($f) < 10 || !preg_match('/^(sd[a-z]+|nvme\d+n\d+|mmcblk\d+|vd[a-z]+)$/', $f[2])) continue;
+        $rd += (float)$f[5] * 512; $wr += (float)$f[9] * 512;
+    }
+    return ['rx' => $rx, 'tx' => $tx, 'rd' => $rd, 'wr' => $wr, 't' => microtime(true)];
+}
+function perf_file() { return SYS_DIR . '/perf.jsonl'; }
+// Points for the last $secs seconds, at most ~$max points (averaged when there are more)
+function perf_history($secs, $max = 360) {
+    $f = perf_file(); $from = time() - $secs; $pts = [];
+    if (!is_file($f)) return [];
+    // only read the tail of the file that can contain the range (1 line ≈ 120 bytes, 1 per minute)
+    $h = fopen($f, 'rb'); $size = fsize($f);
+    $need = (int)min($size, ($secs / 60 + 10) * 160);
+    if ($size > $need) fseek($h, (int)($size - $need));
+    $data = stream_get_contents($h); fclose($h);
+    foreach (explode("\n", $data) as $l) { $p = json_decode($l, true); if (is_array($p) && $p['t'] >= $from) $pts[] = $p; }
+    $n = count($pts);
+    if ($n <= $max) return $pts;
+    $step = $n / $max; $out = [];
+    for ($i = 0; $i < $max; $i++) {
+        $grp = array_slice($pts, (int)floor($i * $step), max(1, (int)floor(($i + 1) * $step) - (int)floor($i * $step)));
+        $avg = ['t' => $grp[count($grp) - 1]['t']];
+        foreach (['cpu', 'mem', 'temp', 'load', 'rx', 'tx', 'rd', 'wr'] as $k) {
+            $vals = array_filter(array_column($grp, $k), function ($v) { return $v !== null; });
+            $avg[$k] = $vals ? round(array_sum($vals) / count($vals), 1) : null;
+        }
+        $out[] = $avg;
+    }
+    return $out;
 }

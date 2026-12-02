@@ -285,6 +285,7 @@ try {
         $st['missing'] = [];
         if (!function_exists('imagecreatetruecolor') && ffmpeg_bin() === '') $st['missing'][] = 'Photo previews: install php-gd or ffmpeg (sudo apt install -y php7.3-gd ffmpeg)';
         if (ffmpeg_bin() === '') $st['missing'][] = 'Video thumbnails and big-photo previews: install ffmpeg (sudo apt install -y ffmpeg)';
+        if (!is_readable('/proc/meminfo') || !is_readable('/proc/stat')) $st['missing'][] = 'CPU / memory / uptime hidden from the web server (systemd ProcSubset). Fix: cd ~/pi-cloud && git pull && sudo bash pi-setup/install.sh';
         if (!function_exists('exif_read_data')) $st['missing'][] = 'Photo rotation: PHP exif missing';
         if (!class_exists('ZipArchive')) $st['missing'][] = 'Folder download as zip: install php-zip';
         $thumbs = SYS_DIR . '/thumbs';
@@ -640,6 +641,11 @@ try {
             }
         }
         json_out(['ok' => true, 'moved' => $moved, 'skipped' => $skipped]);
+
+    case 'perf_history':
+        require_user();
+        $r = ['1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800][param('range')] ?? 3600;
+        json_out(['points' => perf_history($r), 'range' => $r, 'now' => time()]);
 
     case 'load':
         require_user();

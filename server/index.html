@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b1220">
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="style.css?v=1.7.1">
+<link rel="stylesheet" href="style.css?v=1.7.2">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.7.1</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.7.2</span></p>
   </form>
 </section>
 
@@ -36,6 +36,7 @@
     <nav class="nav">
       <button class="nav-i active" data-nav="files"><i data-ic="folder"></i>Files</button>
       <button class="nav-i" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
+      <button class="nav-i" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
       <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
       <button class="nav-i" data-m="dups" data-nav="dups"><i data-ic="dups"></i>Duplicates</button>
       <button class="nav-i admin-menu" data-m="gdrive" data-nav="gdrive"><i data-ic="cloud"></i>Google Drive</button>
@@ -71,6 +72,7 @@
       </div>
       <div id="menu" class="menu hidden">
         <button data-m="server"><i data-ic="server"></i>Server &amp; drives</button>
+        <button data-m="perf"><i data-ic="chart"></i>Performance</button>
         <button data-m="tv"><i data-ic="tv"></i>TV videos</button>
         <button data-m="dups"><i data-ic="dups"></i>Find duplicates</button>
         <button data-m="gdrive" class="admin-menu"><i data-ic="cloud"></i>Google Drive import</button>
@@ -105,7 +107,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.1</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.7.2</span></span>
     </footer>
   </div>
 </section>
@@ -123,6 +125,19 @@
       <div id="userList"></div>
     </div>
     <p class="muted small" id="srvInfo"></p>
+  </div>
+</section>
+
+<!-- Performance graphs -->
+<section id="perfp" class="panel hidden">
+  <header class="phead"><button class="btn ghost" id="perfBack"><i data-ic="back"></i>Back</button><h2>Performance</h2><span id="perfHost" class="muted"></span>
+    <div class="seg" id="perfRange">
+      <button data-r="live" class="on">Live</button><button data-r="1h">1 h</button><button data-r="6h">6 h</button><button data-r="24h">24 h</button><button data-r="7d">7 days</button>
+    </div>
+  </header>
+  <div class="pbody">
+    <div id="perfNote" class="muted small" style="margin-bottom:12px"></div>
+    <div class="charts" id="charts"></div>
   </div>
 </section>
 
@@ -159,6 +174,7 @@
 <!-- Upload panel -->
 <div id="upPanel" class="uppanel hidden">
   <div class="uphead"><b id="upTitle">Uploads</b><button class="icon-btn" id="upClose"><i data-ic="x"></i></button></div>
+  <div id="upStats" class="upstats hidden"></div>
   <div id="loadStrip" class="loadstrip hidden"></div>
   <div id="upList" class="uplist"></div>
 </div>
@@ -181,6 +197,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.7.1"></script>
+<script src="app.js?v=1.7.2"></script>
 </body>
 </html>

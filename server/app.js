@@ -66,6 +66,7 @@ const ICONS = {
   plus:'<path d="M12 5v14M5 12h14"/>',
   eject:'<path d="M5 15h14L12 6zM5 19h14"/>',
   pin:'<path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/>',
+  chart:'<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/>',
   importIc:'<path d="M12 3v12M7 10l5 5 5-5"/><rect x="3" y="17" width="18" height="4" rx="1"/>',
 };
 function svg(n) { return `<svg class="ico" viewBox="0 0 24 24">${ICONS[n] || ICONS.file}</svg>`; }
@@ -383,7 +384,20 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- live server load while transferring ----------
 let lsTimer = null, busyN = 0, bytesWin = [];
+let sess = { start: 0, bytes: 0 }, statTimer = null;
+const runningJobs = new Set();
+function fmtDur(ms) { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; }
+function remainingBytes() { let r = 0; queue.forEach(j => r += j.f.size); runningJobs.forEach(j => r += Math.max(0, j.f.size - (j.sent || 0))); return r; }
+function showStats() {
+  const el = $('#upStats'); if (!el) return;
+  const sp = speed(), el2 = Date.now() - sess.start, rem = remainingBytes();
+  if (!sess.bytes && !rem) { el.className = 'upstats hidden'; return; }
+  el.className = 'upstats';
+  el.innerHTML = `<span><b>${fmtSize(Math.round(sp))}/s</b> speed</span><span><b>${fmtSize(sess.bytes)}</b> sent</span><span><b>${fmtDur(el2)}</b> elapsed</span>` +
+    (rem > 0 && sp > 0 ? `<span><b>~${fmtDur(rem / sp * 1000)}</b> left</span>` : '');
+}
 function busyStart(label) {
+  if (busyN === 0) { sess = { start: Date.now(), bytes: 0 }; clearInterval(statTimer); statTimer = setInterval(showStats, 1000); showStats(); }
   busyN++;
   $('#upPanel').classList.remove('hidden');
   $('#loadStrip').classList.remove('hidden');
@@ -394,13 +408,19 @@ function busyEnd() {
   busyN = Math.max(0, busyN - 1);
   if (busyN) return;
   clearInterval(lsTimer); lsTimer = null; bytesWin = [];
+  clearInterval(statTimer); statTimer = null;
+  const took = Date.now() - sess.start;
+  if (sess.bytes > 0 && $('#upStats')) {
+    $('#upStats').className = 'upstats done';
+    $('#upStats').innerHTML = `<span>✓ <b>${fmtSize(sess.bytes)}</b> in <b>${fmtDur(took)}</b></span><span>average <b>${fmtSize(Math.round(sess.bytes / Math.max(1, took / 1000)))}/s</b></span>`;
+  }
   $('#loadStrip').classList.add('hidden');
   updateUpTitle();
   if (!$('#upList').children.length) $('#upPanel').classList.add('hidden');
 }
 async function busy(label, fn) { busyStart(label); try { return await fn(); } finally { busyEnd(); } }
 function addBytes(n) {
-  const now = Date.now(); bytesWin.push([now, n]);
+  const now = Date.now(); bytesWin.push([now, n]); sess.bytes += n;
   bytesWin = bytesWin.filter(x => now - x[0] < 3000);
 }
 function speed() {
@@ -451,9 +471,9 @@ function pump() {
   if (!upBusy && (queue.length || active)) { upBusy = true; busyStart(); }
   updateUpTitle();
   while (active < MAX_PAR && queue.length) {
-    active++; const job = queue.shift();
+    active++; const job = queue.shift(); runningJobs.add(job);
     runUpload(job).finally(() => {
-      active--; pump();
+      active--; runningJobs.delete(job); pump();
       if (!active && !queue.length) { load(); if (upBusy) { upBusy = false; busyEnd(); } }
     });
   }
@@ -481,6 +501,7 @@ function sendChunk(job, offset, blob) {
   });
 }
 function setProg(job, done) {
+  job.sent = done;
   const p = job.f.size ? Math.min(100, done / job.f.size * 100) : 100;
   job.el.querySelector('i').style.width = p + '%';
   job.el.querySelector('.st').textContent = Math.floor(p) + '%';
@@ -581,6 +602,7 @@ async function runMenu(m) {
   if (m === 'tv') openTV();
   if (m === 'dups') openDups(cwd);
   if (m === 'gdrive') openGDrive();
+  if (m === 'perf') openPerf();
 }
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
@@ -645,7 +667,7 @@ async function loadStatus(full) {
     if (d.usb) return `<div class="drow usb"><div class="t"><div><b>${svg('usb')} ${esc(d.name)}</b><span class="tag usb">USB</span></div>
       <div class="acts"><button class="btn sm usb" data-ui="${esc(d.name)}">${svg('importIc')} Import photos &amp; videos</button>${ME.admin ? `<button class="btn sm" data-uk="${esc(d.name)}">${svg('pin')} Keep as drive</button><button class="btn sm" data-ue="${esc(d.name)}">${svg('eject')} Eject</button>` : ''}</div></div>
       <div class="meta">${fmtSize(used)} used · <b>${fmtSize(d.free)} free</b> of ${fmtSize(d.total)}</div>${bar(p)}</div>`;
-    return `<div class="drow"><div class="t"><div><b>${svg('drive')} ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.sd ? '<span class="tag red" title="This folder is on the boot SD card, not on a separate disk">⚠ on SD card</span>' : ''}</div>
+    return `<div class="drow"><div class="t"><div><b>${svg('drive')} ${esc(d.name)}</b>${d.backup ? '<span class="tag">📷 photo backup</span>' : ''}${d.ok ? '' : '<span class="tag red">not available</span>'}${d.unmounted ? '<span class="tag red" title="The disk is not mounted. On the server run: sudo mount -a">⚠ disk not mounted</span>' : d.sd ? '<span class="tag red" title="This folder is on the system disk, not on a separate disk">on system disk</span>' : ''}</div>
       ${ME.admin ? `<div class="acts"><button class="btn sm" data-de="${esc(d.name)}">Edit</button><button class="btn sm danger" data-dd="${esc(d.name)}">Remove</button></div>` : ''}</div>
       <div class="meta">${d.ok ? fmtSize(used) + ' used · <b>' + fmtSize(d.free) + ' free</b> of ' + fmtSize(d.total) + ' (' + p + '%)' : 'Disk missing or not writable'}${d.dir ? ' · ' + esc(d.dir) : ''}${d.mount ? ' · disk: ' + esc(d.mount) : ''}</div>
       ${bar(p)}</div>`;
@@ -951,6 +973,112 @@ function importCard(j) {
     <b>${j.running ? 'Importing' : esc(j.phase)} · ${esc(j.src)} → ${esc(j.dest)}</b>${j.running ? '<button class="btn sm" id="impStop">Stop</button>' : ''}</div>
     ${j.running ? `<div class="meter" style="margin:10px 0 6px"><i style="width:${p}%;background:var(--usb)"></i></div>` : ''}
     <div class="muted small">${j.running && !j.files ? esc(j.phase) : `${j.running ? p + '% · ' : ''}${j.done} of ${j.files} files · ${fmtSize(j.doneBytes)} of ${fmtSize(j.bytes)} · ${j.copied} copied · ${j.skipped} already in Pi Cloud${j.errors ? ' · ' + j.errors + ' errors' : ''}`}</div>
+    ${j.files ? `<div class="upstats${j.running ? '' : ' done'}" style="margin:8px 0 0;border-radius:10px"><span><b>${fmtSize(j.speed || 0)}/s</b> ${j.running ? 'speed' : 'average'}</span><span><b>${fmtDur((j.elapsed || 0) * 1000)}</b> ${j.running ? 'elapsed' : 'taken'}</span>${j.running && j.eta ? `<span><b>~${fmtDur(j.eta * 1000)}</b> left</span>` : ''}</div>` : ''}
     ${j.running && j.current ? `<div class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(j.current)}</div>` : ''}</div>`;
 }
+
+// ================= Performance graphs =================
+let perfTimer = null, perfRange = 'live', live = [], lastCnt = null;
+const PERF = [
+  { k: 'cpu', t: 'CPU', unit: '%', max: 100, c: ['#6366f1'] },
+  { k: 'mem', t: 'Memory (RAM)', unit: '%', max: 100, c: ['#ec4899'] },
+  { k: 'net', t: 'Network', unit: 'B/s', keys: ['rx', 'tx'], names: ['Download (in)', 'Upload (out)'], c: ['#06b6d4', '#f59e0b'] },
+  { k: 'disk', t: 'Disk activity', unit: 'B/s', keys: ['rd', 'wr'], names: ['Read', 'Write'], c: ['#10b981', '#e11d48'] },
+  { k: 'temp', t: 'Temperature', unit: '°C', max: 90, c: ['#f97316'] },
+  { k: 'load', t: 'Load (1 min)', unit: '', c: ['#8b5cf6'] },
+];
+function openPerf() {
+  $('#perfp').classList.remove('hidden'); setNav('perf');
+  $('#perfHost').textContent = '';
+  setRange(perfRange);
+}
+$('#perfBack').onclick = () => { $('#perfp').classList.add('hidden'); clearInterval(perfTimer); perfTimer = null; load(); };
+$('#perfRange').onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) setRange(b.dataset.r); };
+function setRange(r) {
+  perfRange = r;
+  $('#perfRange').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.r === r));
+  clearInterval(perfTimer);
+  if (r === 'live') {
+    $('#perfNote').textContent = 'Live: updates every 2 seconds (last 5 minutes).';
+    livePoll(); perfTimer = setInterval(livePoll, 2000);
+  } else {
+    $('#perfNote').textContent = 'Recorded every minute on the server (kept for 7 days).';
+    histLoad(); perfTimer = setInterval(histLoad, 60000);
+  }
+}
+async function livePoll() {
+  if ($('#perfp').classList.contains('hidden')) return;
+  let j; try { j = await api('load', null, 'GET'); } catch (e) { return; }
+  const p = { t: Date.now() / 1000, cpu: j.cpu, mem: j.mem, temp: j.temp, load: j.load };
+  if (j.net && lastCnt) {
+    const dt = Math.max(0.5, j.t - lastCnt.t);
+    p.rx = Math.max(0, (j.net[0] - lastCnt.net[0]) / dt); p.tx = Math.max(0, (j.net[1] - lastCnt.net[1]) / dt);
+    p.rd = Math.max(0, (j.disk[0] - lastCnt.disk[0]) / dt); p.wr = Math.max(0, (j.disk[1] - lastCnt.disk[1]) / dt);
+  }
+  if (j.net) lastCnt = j;
+  live.push(p); if (live.length > 150) live.shift();
+  if (perfRange === 'live') drawCharts(live);
+}
+async function histLoad() {
+  try { const j = await api('perf_history', { range: perfRange }, 'GET');
+    if (!j.points.length) $('#perfNote').textContent = 'No history yet: the server records one point per minute after updating (install.sh). Use Live meanwhile.';
+    drawCharts(j.points);
+  } catch (e) { toast(e.message); }
+}
+function fmtVal(v, unit) {
+  if (v === null || v === undefined || isNaN(v)) return '–';
+  if (unit === 'B/s') return fmtSize(Math.round(v)) + '/s';
+  return (Math.round(v * 10) / 10) + (unit ? (unit === '%' ? '%' : ' ' + unit) : '');
+}
+function drawCharts(pts) {
+  const box = $('#charts');
+  if (!box.children.length) box.innerHTML = PERF.map(c => `<div class="chart" id="ch_${c.k}"><div class="ch"><b>${c.t}</b><span class="now"></span></div>
+    ${c.keys ? `<div class="lg">${c.names.map((n, i) => `<span><i style="background:${c.c[i]}"></i>${n}</span>`).join('')}</div>` : ''}<svg></svg><div class="tip hidden"></div></div>`).join('');
+  PERF.forEach(c => drawChart(c, pts));
+}
+function drawChart(c, pts) {
+  const el = $('#ch_' + c.k), svgEl = el.querySelector('svg');
+  const W = Math.max(300, svgEl.clientWidth || 400), H = 170, L = 52, B = 22, T = 8;
+  const keys = c.keys || [c.k];
+  const series = keys.map(k => pts.map(p => [p.t, p[k]]).filter(x => x[1] !== null && x[1] !== undefined));
+  const last = keys.map(k => { for (let i = pts.length - 1; i >= 0; i--) if (pts[i][k] !== null && pts[i][k] !== undefined) return pts[i][k]; return null; });
+  el.querySelector('.now').innerHTML = keys.length > 1
+    ? last.map((v, i) => `<span style="color:${c.c[i]}">${fmtVal(v, c.unit)}</span>`).join('<small> / </small>')
+    : fmtVal(last[0], c.unit);
+  const all = series.flat().map(x => x[1]);
+  if (!pts.length || !all.length) { svgEl.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">Waiting for data…</text>`; return; }
+  let max = c.max || Math.max(...all) * 1.15 || 1;
+  if (!c.max && c.unit === 'B/s') { const steps = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9]; max = steps.find(s => s >= max) || max; }
+  if (!c.max && c.k === 'load') max = Math.max(1, Math.ceil(max));
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t, span = Math.max(1, t1 - t0);
+  const X = t => L + (t - t0) / span * (W - L - 6), Y = v => T + (1 - Math.min(1, v / max)) * (H - T - B);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = max * i / 4, y = Y(v); g += `<line class="grid" x1="${L}" x2="${W - 6}" y1="${y}" y2="${y}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${c.unit === 'B/s' ? fmtSize(Math.round(v)).replace(' ', '') : (max <= 5 ? v.toFixed(1) : Math.round(v)) + (c.unit === '%' ? '%' : '')}</text>`; }
+  const tf = (t) => new Date(t * 1000).toLocaleString([], span > 86400 * 1.5 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', second: perfRange === 'live' ? '2-digit' : undefined });
+  g += `<text x="${L}" y="${H - 4}">${tf(t0)}</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">${tf(t1)}</text>`;
+  series.forEach((s, i) => {
+    if (!s.length) return;
+    const d = s.map((x, j) => (j ? 'L' : 'M') + X(x[0]).toFixed(1) + ',' + Y(x[1]).toFixed(1)).join('');
+    const id = 'gr_' + c.k + i;
+    g += `<defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${c.c[i]}" stop-opacity=".35"/><stop offset="1" stop-color="${c.c[i]}" stop-opacity="0"/></linearGradient></defs>`;
+    g += `<path d="${d}L${X(s[s.length - 1][0]).toFixed(1)},${H - B}L${X(s[0][0]).toFixed(1)},${H - B}Z" fill="url(#${id})"/>`;
+    g += `<path d="${d}" fill="none" stroke="${c.c[i]}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  });
+  g += `<line class="cur" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3" style="display:none"/>`;
+  svgEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svgEl.innerHTML = g;
+  const tip = el.querySelector('.tip'), cur = svgEl.querySelector('.cur');
+  svgEl.onmousemove = (e) => {
+    const r = svgEl.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W;
+    const t = t0 + (x - L) / (W - L - 6) * span;
+    let best = 0; pts.forEach((p, i) => { if (Math.abs(p.t - t) < Math.abs(pts[best].t - t)) best = i; });
+    const p = pts[best], px = X(p.t);
+    cur.setAttribute('x1', px); cur.setAttribute('x2', px); cur.style.display = '';
+    tip.innerHTML = `${tf(p.t)} · ` + keys.map((k, i) => `<b style="color:${c.c[i]}">${fmtVal(p[k], c.unit)}</b>`).join(' / ');
+    tip.style.left = (px / W * r.width + 18) + 'px'; tip.style.top = (Y(Math.max(...keys.map(k => p[k] || 0))) / H * r.height + 50) + 'px';
+    tip.classList.remove('hidden');
+  };
+  svgEl.onmouseleave = () => { tip.classList.add('hidden'); cur.style.display = 'none'; };
+}
+window.addEventListener('resize', () => { if (!$('#perfp').classList.contains('hidden')) setRange(perfRange); });
 })();

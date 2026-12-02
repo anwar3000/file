@@ -22,6 +22,12 @@ php -m | grep -qi '^gd$' || echo "WARNING: php-gd not installed: run  sudo apt i
 command -v ffmpeg >/dev/null || echo "WARNING: ffmpeg not installed: run  sudo apt install -y ffmpeg"
 systemctl restart apache2 2>/dev/null || true
 a2enmod headers >/dev/null || true
+# Newer Ubuntu runs Apache with /proc hidden (ProcSubset=pid): the dashboard then shows no CPU / RAM / uptime
+for svc in apache2 $(systemctl list-unit-files 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}' | sed 's/.service$//'); do
+  mkdir -p /etc/systemd/system/$svc.service.d
+  printf '[Service]\nProcSubset=all\nProtectProc=default\n' > /etc/systemd/system/$svc.service.d/picloud-proc.conf
+done
+systemctl daemon-reload
 
 # rclone: Google Drive import (downloads straight to this server, not through Cloudflare)
 # Needs rclone 1.60+ (the Buster package, 1.45, is too old for Google sign-in)
@@ -49,6 +55,7 @@ cat > /etc/cron.d/picloud <<'CRON'
 */2 * * * * root /usr/local/bin/picloud-watchdog >/dev/null 2>&1
 * * * * * root /usr/local/bin/picloud-health >/dev/null 2>&1
 */10 * * * * www-data php /var/www/html/picloud/tvsync.php >/dev/null 2>&1
+* * * * * www-data php /var/www/html/picloud/perf.php >/dev/null 2>&1
 CRON
 chmod 644 /etc/cron.d/picloud
 
@@ -93,7 +100,7 @@ fi
 cp "$HERE/picloud.conf" /etc/apache2/sites-available/picloud.conf
 a2ensite picloud >/dev/null
 apache2ctl configtest
-systemctl reload apache2 || systemctl restart apache2
+systemctl restart apache2; for f in $(systemctl list-units "php*-fpm.service" --no-legend 2>/dev/null | awk "{print \$1}"); do systemctl restart "$f"; done
 
 if [ -z "$(sudo -u www-data php $WEB/users.php list)" ]; then
   read -p "Create first user - username: " U
