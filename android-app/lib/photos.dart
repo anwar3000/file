@@ -9,6 +9,7 @@ import 'backup.dart';
 import 'conn.dart';
 import 'netimg.dart';
 import 'sharefiles.dart';
+import 'videoplayer.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -370,7 +371,11 @@ class _MediaViewerState extends State<MediaViewer> {
               Positioned.fill(child: thumb),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, padding: const EdgeInsets.all(18)),
-                onPressed: () async => launchUrl(Uri.parse(await _url(x)), mode: LaunchMode.externalApplication),
+                onPressed: () async {
+                  final u = await _url(x);
+                  if (!context.mounted) return;
+                  if (x.kind == 'video') { VideoScreen.open(context, u, x.name); } else { launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication); }
+                },
                 icon: const Icon(Icons.play_arrow_rounded, size: 30),
                 label: Text(x.kind == 'video' ? 'Play' : 'Open'),
               ),

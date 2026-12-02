@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'videoplayer.dart';
 import 'albums.dart';
 import 'backup.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -25,7 +26,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.7.0';
+const appVersion = '1.7.1';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -477,6 +478,8 @@ class FilesPageState extends State<FilesPage> {
 
   Future<void> _stream(CloudItem it) async {
     final u = await Api.I.downloadUrl(it.path);
+    if (!mounted) return;
+    if (it.kind == 'video') return VideoScreen.open(context, '$u&inline=1', it.name);
     await launchUrl(Uri.parse('$u&inline=1'), mode: LaunchMode.externalApplication);
   }
 
