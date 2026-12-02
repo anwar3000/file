@@ -95,6 +95,7 @@ try {
         if (file_exists($dst)) fail('A file or folder with that name already exists');
         gd_note_removed($src, is_dir($src));
         if (!@rename($src, $dst)) fail('Rename failed', 500);
+        albums_path_changed($u, $rel, (dirname($rel) === '.' ? '' : dirname($rel) . '/') . $name);
         json_out(['ok' => true]);
 
     case 'move':
@@ -113,6 +114,8 @@ try {
             if ($action === 'move') {
                 gd_note_removed($src, is_dir($src));
                 if (!@rename($src, $dst)) { copy_any($src, $dst); delete_any($src); } // between different disks
+                $newRel = abs_to_rel($u, $dst);
+                if ($newRel !== null) albums_path_changed($u, $rel, $newRel);
             }
             else copy_any($src, $dst);
             if (is_file($dst)) fp_put($dst);
@@ -127,7 +130,7 @@ try {
             $rel = clean_rel($p);
             if ($rel === '' || is_drive_root($rel)) fail('A whole drive cannot be deleted');
             $t = abs_path($u, $rel);
-            if (file_exists($t) || is_link($t)) { gd_note_removed($t, is_dir($t)); delete_any($t); $n++; }
+            if (file_exists($t) || is_link($t)) { gd_note_removed($t, is_dir($t)); delete_any($t); albums_path_changed($u, $rel, null); $n++; }
         }
         remove_dead_shares();
         json_out(['ok' => true, 'deleted' => $n]);
@@ -694,6 +697,88 @@ try {
             if (is_drive_root($rel)) { $out['free'] = dspace($p); $out['total'] = dspace($p, true); }
         }
         json_out($out);
+
+    // ================= Albums =================
+    case 'albums':
+        $u = require_user();
+        $list = albums_of($u);
+        usort($list, function ($a, $b) { return $b['created'] <=> $a['created']; });
+        json_out(['albums' => array_map(function ($a) use ($u) { return album_card($u, $a); }, $list)]);
+
+    case 'album_create':
+        $u = require_user();
+        $name = trim(param('name'));
+        if ($name === '' || mb_strlen($name) > 60) fail('Album name: 1-60 characters');
+        $list = albums_of($u);
+        foreach ($list as $a) if (mb_strtolower($a['name']) === mb_strtolower($name)) fail('An album with that name already exists');
+        $a = ['id' => b64url(random_bytes(6)), 'name' => $name, 'items' => [], 'cover' => '', 'created' => time()];
+        foreach (param_list('paths') as $p) { $r = clean_rel($p); if ($r !== '' && resolve($u, $r) !== null) $a['items'][] = $r; }
+        $a['items'] = array_values(array_unique($a['items']));
+        $list[] = $a;
+        albums_put($u, $list);
+        json_out(['ok' => true, 'album' => album_card($u, $a)]);
+
+    case 'album_rename':
+        $u = require_user();
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        $name = trim(param('name'));
+        if ($name === '' || mb_strlen($name) > 60) fail('Album name: 1-60 characters');
+        $list[$i]['name'] = $name;
+        albums_put($u, $list);
+        json_out(['ok' => true]);
+
+    case 'album_delete':
+        // removes the album only — the photos stay where they are
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        array_splice($list, $i, 1);
+        albums_put($u, $list);
+        json_out(['ok' => true]);
+
+    case 'album_add':
+        $u = require_user();
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        $n = 0;
+        foreach (param_list('paths') as $p) {
+            $r = clean_rel($p);
+            $f = $r === '' ? null : resolve($u, $r);
+            if ($f === null || !is_file($f) || in_array($r, $list[$i]['items'], true)) continue;
+            $list[$i]['items'][] = $r; $n++;
+        }
+        albums_put($u, $list);
+        json_out(['ok' => true, 'added' => $n, 'count' => count($list[$i]['items'])]);
+
+    case 'album_remove':
+        // takes photos out of the album only — the files are not deleted
+        $u = require_user();
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        $rm = array_map('clean_rel', param_list('paths'));
+        $list[$i]['items'] = array_values(array_filter($list[$i]['items'], function ($p) use ($rm) { return !in_array($p, $rm, true); }));
+        if (in_array($list[$i]['cover'], $rm, true)) $list[$i]['cover'] = '';
+        albums_put($u, $list);
+        json_out(['ok' => true, 'count' => count($list[$i]['items'])]);
+
+    case 'album_cover':
+        $u = require_user();
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        $list[$i]['cover'] = clean_rel(param('path'));
+        albums_put($u, $list);
+        json_out(['ok' => true]);
+
+    case 'album_items':
+        $u = require_user();
+        $list = albums_of($u); $i = album_find($list, param('id'));
+        $items = []; $alive = [];
+        foreach ($list[$i]['items'] as $r) {
+            $f = resolve($u, $r);
+            if ($f === null || !is_file($f)) continue;        // file gone: drop it
+            $alive[] = $r;
+            $items[] = item_info($f, basename($r), dirname($r) === '.' ? '' : dirname($r));
+        }
+        if (count($alive) !== count($list[$i]['items'])) { $list[$i]['items'] = $alive; albums_put($u, $list); }
+        usort($items, function ($a, $b) { return $b['mtime'] <=> $a['mtime']; });
+        json_out(['album' => album_card($u, $list[$i]), 'items' => add_urls($u, $items)]);
 
     default:
         fail('Unknown action', 404);

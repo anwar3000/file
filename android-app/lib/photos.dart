@@ -4,6 +4,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'albums.dart';
 import 'backup.dart';
 import 'conn.dart';
 import 'netimg.dart';
@@ -22,7 +23,8 @@ class _PhotosPageState extends State<PhotosPage> {
   final List<CloudItem> items = [];
   int total = 0;
   bool loading = false, allDrives = false;
-  String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos
+  String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos, 'albums' = Albums
+  final sel = <String>{};   // long-press selection in the timeline
   String? scope; // e.g. "HDD/Camera Backup"
   String? error;
 
@@ -47,6 +49,8 @@ class _PhotosPageState extends State<PhotosPage> {
   }
 
   Future<void> _reload() async {
+    sel.clear();
+    if (kind == 'albums') { setState(() {}); return; }
     final d = await BackupService.I.targetDrive();
     scope = allDrives ? '' : (d == null ? '' : '$d/Camera Backup');
     items.clear();
@@ -120,6 +124,27 @@ class _PhotosPageState extends State<PhotosPage> {
     }
     final wide = Screen.wide(context);
     return Scaffold(
+      bottomNavigationBar: sel.isEmpty
+          ? null
+          : SafeArea(
+              child: Material(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(children: [
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => setState(sel.clear)),
+                    Expanded(child: Text('${sel.length} selected', style: const TextStyle(fontWeight: FontWeight.bold))),
+                    TextButton.icon(
+                      icon: const Icon(Icons.photo_album_rounded),
+                      label: const Text('Add to album'),
+                      onPressed: () async { await Albums.addTo(context, sel.toList()); if (mounted) setState(sel.clear); },
+                    ),
+                    IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
+                        onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
+                  ]),
+                ),
+              ),
+            ),
       body: NotificationListener<ScrollNotification>(
         onNotification: (n) {
           if (!loading && items.length < total && n.metrics.pixels > n.metrics.maxScrollExtent - 800) _more();
@@ -137,13 +162,15 @@ class _PhotosPageState extends State<PhotosPage> {
                   segments: const [
                     ButtonSegment(value: 'image', icon: Icon(Icons.photo_rounded), label: Text('Photos')),
                     ButtonSegment(value: 'video', icon: Icon(Icons.videocam_rounded), label: Text('Videos')),
+                    ButtonSegment(value: 'albums', icon: Icon(Icons.photo_album_rounded), label: Text('Albums')),
                   ],
                   selected: {kind},
                   onSelectionChanged: (v) { kind = v.first; _reload(); },
                 ),
               ),
             ),
-            if (!loading && error == null && items.isEmpty)
+            if (kind == 'albums') const SliverToBoxAdapter(child: AlbumsGrid()),
+            if (kind != 'albums' && !loading && error == null && items.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(32),
@@ -151,6 +178,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 ),
               ),
             if (error != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center))),
+            if (kind != 'albums')
             for (final e in groups.entries) ...[
               SliverToBoxAdapter(
                 child: Padding(
@@ -177,14 +205,20 @@ class _PhotosPageState extends State<PhotosPage> {
 
   Widget _tile(int i) {
     final it = items[i];
+    final picked = sel.contains(it.path);
     return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i))),
+      onTap: () {
+        if (sel.isNotEmpty) { setState(() => picked ? sel.remove(it.path) : sel.add(it.path)); return; }
+        Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i)));
+      },
+      onLongPress: () => setState(() => sel.add(it.path)),
       child: Stack(fit: StackFit.expand, children: [
         Container(color: Theme.of(context).colorScheme.surfaceContainerHighest),
         if (it.thumb != null)
           RetryImage(Api.I.url(it.thumb!), cacheWidth: 300,
               fallback: () => Center(child: FileTypeIcon(name: it.name, type: 'file', kind: it.kind, size: 40))),
         if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
+        if (picked) Container(color: Brand.blue.withOpacity(0.35), child: const Center(child: Icon(Icons.check_circle_rounded, color: Colors.white, size: 32))),
       ]),
     );
   }
@@ -292,6 +326,7 @@ class _MediaViewerState extends State<MediaViewer> {
         actions: [
           IconButton(icon: const Icon(Icons.share_rounded), tooltip: 'Share to an app (edit, send…)', onPressed: () => ShareFiles.share(context, [it])),
           IconButton(icon: const Icon(Icons.open_in_new_rounded), tooltip: 'Open with…', onPressed: () => ShareFiles.openWith(context, it)),
+          IconButton(icon: const Icon(Icons.photo_album_rounded), tooltip: 'Add to album', onPressed: () => Albums.addTo(context, [it.path])),
           if (it.kind == 'video')
             IconButton(icon: const Icon(Icons.tv_rounded), tooltip: 'Add to TV', onPressed: () async {
               await Api.I.tvAdd([it.path]);

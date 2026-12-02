@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'albums.dart';
 import 'backup.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
@@ -24,7 +25,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.5.7';
+const appVersion = '1.6.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -510,6 +511,8 @@ class FilesPageState extends State<FilesPage> {
                 onTap: () { Navigator.pop(c); ShareFiles.openWith(context, it); }),
             if (!it.isDir) ListTile(leading: const Icon(Icons.download_rounded), title: const Text('Download & open'), onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.play_circle_rounded), title: const Text('Play (stream)'), onTap: () { Navigator.pop(c); _stream(it); }),
+            if (!it.isDir) ListTile(leading: const Icon(Icons.photo_album_rounded), title: const Text('Add to album'),
+                onTap: () { Navigator.pop(c); Albums.addTo(context, [it.path]); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
             ListTile(leading: const Icon(Icons.link_rounded), title: const Text('Copy share link'), onTap: () { Navigator.pop(c); _share(it.path); }),
             if (it.isDir) ListTile(leading: const Icon(Icons.content_copy_rounded), title: const Text('Find duplicates in this folder'),
@@ -709,6 +712,12 @@ class FilesPageState extends State<FilesPage> {
             Expanded(child: Text('${selected.length} selected', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
             IconButton(tooltip: 'Select all', icon: const Icon(Icons.select_all_rounded),
                 onPressed: () => setState(() => selected.addAll(items.where((i) => !i.isDrive).map((i) => i.path)))),
+            IconButton(tooltip: 'Add to album', icon: const Icon(Icons.photo_album_rounded),
+                onPressed: () async {
+                  final files = items.where((i) => selected.contains(i.path) && !i.isDir).map((i) => i.path).toList();
+                  await Albums.addTo(context, files);
+                  if (mounted) setState(selected.clear);
+                }),
             IconButton(tooltip: 'Share to an app', icon: const Icon(Icons.share_rounded),
                 onPressed: () => ShareFiles.share(context, items.where((i) => selected.contains(i.path)).toList())),
             IconButton(tooltip: 'Add to TV', icon: const Icon(Icons.tv_rounded), onPressed: () => _addToTv(selected.toList())),

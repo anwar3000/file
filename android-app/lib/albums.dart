@@ -1,0 +1,308 @@
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'netimg.dart';
+import 'photos.dart';
+import 'sharefiles.dart';
+import 'theme.dart';
+
+/// Albums: named collections that point at photos/videos (nothing is copied, no extra space).
+class Albums {
+  static Future<List<Map<String, dynamic>>> list() async =>
+      ((await Api.I.get('albums'))['albums'] as List).cast<Map<String, dynamic>>();
+
+  /// "Add to album" sheet: pick an album or create a new one.
+  static Future<void> addTo(BuildContext context, List<String> paths) async {
+    if (paths.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    List<Map<String, dynamic>> albums = [];
+    try { albums = await list(); } catch (_) {}
+    if (!context.mounted) return;
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.7),
+          child: ListView(shrinkWrap: true, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('Add ${paths.length} item${paths.length == 1 ? '' : 's'} to album', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            ListTile(
+              leading: Container(width: 48, height: 48, decoration: BoxDecoration(gradient: const LinearGradient(colors: [Brand.gold, Brand.orange]), borderRadius: BorderRadius.circular(12)),
+                  child: const Icon(Icons.add_rounded, color: Colors.white)),
+              title: const Text('New album', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => Navigator.pop(c, '+new'),
+            ),
+            for (final a in albums)
+              ListTile(
+                leading: _Cover(a, size: 48),
+                title: Text(a['name']),
+                subtitle: Text('${a['count']} items'),
+                onTap: () => Navigator.pop(c, a['id']),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (pick == null || !context.mounted) return;
+    try {
+      if (pick == '+new') {
+        final name = await askName(context, 'New album', '');
+        if (name == null) return;
+        await Api.I.post('album_create', {'name': name, 'paths': paths});
+        messenger.showSnackBar(SnackBar(content: Text('Album "$name" created with ${paths.length} item(s)')));
+      } else {
+        final j = await Api.I.post('album_add', {'id': pick, 'paths': paths});
+        final name = albums.firstWhere((a) => a['id'] == pick)['name'];
+        messenger.showSnackBar(SnackBar(content: Text('${j['added']} added to "$name"')));
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  static Future<String?> askName(BuildContext context, String title, String value) {
+    final c = TextEditingController(text: value);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: c, autofocus: true, textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'e.g. Family trip, Car, Site photos'),
+            onSubmitted: (v) => Navigator.pop(ctx, v.trim().isEmpty ? null : v.trim())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim().isEmpty ? null : c.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+  }
+}
+
+class _Cover extends StatelessWidget {
+  final Map a;
+  final double size;
+  const _Cover(this.a, {this.size = 48});
+  @override
+  Widget build(BuildContext context) {
+    final g = Brand.gradientFor(a['name'] ?? '');
+    final ph = Container(width: size, height: size, decoration: BoxDecoration(gradient: LinearGradient(colors: g), borderRadius: BorderRadius.circular(12)),
+        child: Icon(Icons.photo_album_rounded, color: Colors.white, size: size * 0.5));
+    if (a['cover'] == null) return ph;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: RetryImage(Api.I.url(a['cover']), width: size, height: size, cacheWidth: 400, fallback: () => ph),
+    );
+  }
+}
+
+/// Grid of albums (shown in the Photos tab).
+class AlbumsGrid extends StatefulWidget {
+  const AlbumsGrid({super.key});
+  @override
+  State<AlbumsGrid> createState() => AlbumsGridState();
+}
+
+class AlbumsGridState extends State<AlbumsGrid> {
+  List<Map<String, dynamic>>? albums;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    try {
+      final a = await Albums.list();
+      if (mounted) setState(() { albums = a; error = null; });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  Future<void> _new() async {
+    final n = await Albums.askName(context, 'New album', '');
+    if (n == null) return;
+    try { await Api.I.post('album_create', {'name': n}); reload(); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (error != null) return Padding(padding: const EdgeInsets.all(24), child: Text(error!));
+    if (albums == null) return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+    final cards = <Widget>[
+      InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: _new,
+        child: Container(
+          decoration: BoxDecoration(border: Border.all(color: Brand.gold, width: 2), borderRadius: BorderRadius.circular(18)),
+          child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.add_photo_alternate_rounded, color: Brand.gold, size: 40),
+            SizedBox(height: 6),
+            Text('New album', style: TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+      for (final a in albums!)
+        InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(id: a['id'], name: a['name']))).then((_) => reload()),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: LayoutBuilder(builder: (_, c) => _Cover(a, size: c.maxWidth))),
+            const SizedBox(height: 6),
+            Text(a['name'], maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('${a['count']} items', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+          ]),
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: GridView.count(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        crossAxisCount: (MediaQuery.sizeOf(context).width / 190).floor().clamp(2, 6),
+        mainAxisSpacing: 14,
+        crossAxisSpacing: 12,
+        childAspectRatio: 0.78,
+        children: cards,
+      ),
+    );
+  }
+}
+
+/// One album: its photos/videos, select to remove/share, rename or delete the album.
+class AlbumScreen extends StatefulWidget {
+  final String id, name;
+  const AlbumScreen({super.key, required this.id, required this.name});
+  @override
+  State<AlbumScreen> createState() => _AlbumScreenState();
+}
+
+class _AlbumScreenState extends State<AlbumScreen> {
+  late String name = widget.name;
+  List<CloudItem> items = [];
+  bool loading = true;
+  final sel = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final j = await Api.I.get('album_items', {'id': widget.id});
+      items = (j['items'] as List).map((e) => CloudItem.fromJson(e)).toList();
+      name = j['album']['name'];
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  void _toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<bool> _confirm(String t, String b, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(title: Text(t), content: Text(b), actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: Text(ok)),
+        ]),
+      ) ==
+      true;
+
+  Future<void> _removeSelected() async {
+    if (!await _confirm('Remove ${sel.length} from album?', 'They are only taken out of "$name". The photos and videos stay in Pi Cloud.', 'Remove')) return;
+    try {
+      await Api.I.post('album_remove', {'id': widget.id, 'paths': sel.toList()});
+      setState(sel.clear);
+      _load();
+    } catch (e) { _toast('$e'); }
+  }
+
+  Future<void> _menu(String v) async {
+    if (v == 'rename') {
+      final n = await Albums.askName(context, 'Rename album', name);
+      if (n == null) return;
+      try { await Api.I.post('album_rename', {'id': widget.id, 'name': n}); setState(() => name = n); } catch (e) { _toast('$e'); }
+    } else if (v == 'delete') {
+      if (!await _confirm('Delete album "$name"?', 'Only the album is deleted. All its photos and videos stay in Pi Cloud.', 'Delete album')) return;
+      try { await Api.I.post('album_delete', {'id': widget.id}); if (mounted) Navigator.pop(context); } catch (e) { _toast('$e'); }
+    } else if (v == 'share' && items.isNotEmpty) {
+      ShareFiles.share(context, items);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: sel.isEmpty,
+      onPopInvokedWithResult: (did, _) { if (!did) setState(sel.clear); },
+      child: Scaffold(
+        appBar: sel.isNotEmpty
+            ? AppBar(
+                leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(sel.clear)),
+                title: Text('${sel.length} selected'),
+                actions: [
+                  IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
+                      onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
+                  if (sel.length == 1)
+                    IconButton(tooltip: 'Use as cover', icon: const Icon(Icons.wallpaper_rounded), onPressed: () async {
+                      await Api.I.post('album_cover', {'id': widget.id, 'path': sel.first});
+                      setState(sel.clear);
+                      _toast('Cover updated');
+                    }),
+                  IconButton(tooltip: 'Remove from album', icon: const Icon(Icons.playlist_remove_rounded, color: Colors.red), onPressed: _removeSelected),
+                ],
+              )
+            : AppBar(
+                title: Text(name),
+                actions: [
+                  PopupMenuButton<String>(
+                    onSelected: _menu,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'share', child: Text('Share all to an app')),
+                      PopupMenuItem(value: 'rename', child: Text('Rename album')),
+                      PopupMenuItem(value: 'delete', child: Text('Delete album', style: TextStyle(color: Colors.red))),
+                    ],
+                  ),
+                ],
+              ),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : items.isEmpty
+                ? const Center(child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Text('This album is empty.\nIn Photos or Files, long-press photos and choose "Add to album".', textAlign: TextAlign.center)))
+                : GridView.builder(
+                    padding: const EdgeInsets.all(3),
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: Screen.wide(context) ? 150 : 120, mainAxisSpacing: 3, crossAxisSpacing: 3),
+                    itemCount: items.length,
+                    itemBuilder: (_, i) {
+                      final it = items[i];
+                      final s = sel.contains(it.path);
+                      return GestureDetector(
+                        onTap: () {
+                          if (sel.isNotEmpty) { setState(() => s ? sel.remove(it.path) : sel.add(it.path)); return; }
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i)));
+                        },
+                        onLongPress: () => setState(() => sel.add(it.path)),
+                        child: Stack(fit: StackFit.expand, children: [
+                          Container(color: Theme.of(context).colorScheme.surfaceContainerHighest),
+                          if (it.thumb != null)
+                            RetryImage(Api.I.url(it.thumb!), cacheWidth: 300, fallback: () => Center(child: FileTypeIcon(name: it.name, type: 'file', kind: it.kind, size: 40))),
+                          if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white)),
+                          if (s) Container(color: Brand.blue.withOpacity(0.35), child: const Center(child: Icon(Icons.check_circle_rounded, color: Colors.white, size: 32))),
+                        ]),
+                      );
+                    },
+                  ),
+      ),
+    );
+  }
+}

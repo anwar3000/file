@@ -854,3 +854,46 @@ function gd_note_removed($abs, $isDir) {
         if (!in_array($line, $have, true)) file_put_contents($f, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 }
+
+// ================= Albums (collections that point at files, nothing is copied) =================
+function albums_all() { return load_json('albums.json'); }
+function albums_save($a) { save_json('albums.json', $a); }
+function albums_of($u) {
+    $all = albums_all();
+    return isset($all[$u['name']]) ? $all[$u['name']] : [];
+}
+function albums_put($u, $list) {
+    $all = albums_all();
+    $all[$u['name']] = array_values($list);
+    albums_save($all);
+}
+function album_find(&$list, $id) {
+    foreach ($list as $i => $a) if ($a['id'] === $id) return $i;
+    fail('Album not found', 404);
+}
+// keep albums correct when files are renamed / moved / deleted
+function albums_path_changed($u, $old, $new) {
+    $list = albums_of($u); $changed = false;
+    foreach ($list as &$a) {
+        $out = [];
+        foreach ($a['items'] as $p) {
+            if ($p === $old || strpos($p, $old . '/') === 0) {
+                $changed = true;
+                if ($new === null) continue;                         // deleted
+                $p = $new . substr($p, strlen($old));                // renamed / moved
+            }
+            $out[] = $p;
+        }
+        $a['items'] = array_values(array_unique($out));
+        if (!empty($a['cover']) && ($a['cover'] === $old || strpos($a['cover'], $old . '/') === 0)) {
+            $a['cover'] = $new === null ? '' : $new . substr($a['cover'], strlen($old));
+        }
+    }
+    unset($a);
+    if ($changed) albums_put($u, $list);
+}
+function album_card($u, $a) {
+    $cover = !empty($a['cover']) ? $a['cover'] : (count($a['items']) ? $a['items'][count($a['items']) - 1] : '');
+    return ['id' => $a['id'], 'name' => $a['name'], 'count' => count($a['items']), 'created' => $a['created'],
+        'cover' => $cover !== '' ? signed_url($u, $cover, 'thumb') : null];
+}
