@@ -625,6 +625,36 @@ try {
         $job = gd_job(); $job['nightly'] = false; gd_save_job($job);
         json_out(['ok' => true]); // imported files are kept
 
+    // ================= File / folder info =================
+    case 'info':
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $p = abs_path($u, $rel);
+        if (!file_exists($p)) fail('Not found', 404);
+        $out = ['name' => basename($rel), 'path' => $rel, 'mtime' => (int)@filemtime($p)];
+        if (is_file($p)) {
+            $out['type'] = 'file';
+            $out['size'] = fsize($p);
+            $out['mime'] = mime_of($p);
+            $out['kind'] = media_kind($p);
+            if ($out['kind'] === 'image' && ($g = @getimagesize($p))) { $out['width'] = $g[0]; $out['height'] = $g[1]; }
+        } else {
+            // folder: total size and counts (stops after 20 s on huge folders)
+            @set_time_limit(60);
+            $size = 0.0; $files = 0; $dirs = 0; $start = microtime(true); $partial = false;
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($p, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            foreach ($it as $f) {
+                if ($f->isDir()) { $dirs++; continue; }
+                $files++;
+                $size += PHP_INT_SIZE >= 8 ? $f->getSize() : fsize($f->getPathname());
+                if (($files & 255) === 0 && microtime(true) - $start > 20) { $partial = true; break; }
+            }
+            $out += ['type' => is_drive_root($rel) ? 'drive' : 'dir', 'size' => $size, 'files' => $files, 'folders' => $dirs, 'partial' => $partial];
+            if (is_drive_root($rel)) { $out['free'] = dspace($p); $out['total'] = dspace($p, true); }
+        }
+        json_out($out);
+
     default:
         fail('Unknown action', 404);
     }

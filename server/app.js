@@ -170,6 +170,7 @@ async function itemMenu(it) {
   const v = await dialog(`<h3>${esc(it.name)}</h3>
     <div class="picker">
       <div data-a="open">${isFile ? '👁 Open' : '📂 Open'}</div>
+      <div data-a="info">ℹ️ Info</div>
       <div data-a="download">⬇ Download${isFile ? '' : ' as zip'}</div>
       <div data-a="share">🔗 Share link</div>
       ${it.kind === 'video' ? '<div data-a="tv">📺 Add to TV</div>' : ''}
@@ -183,6 +184,7 @@ async function itemMenu(it) {
     { init: (close) => $('#dlgCard').querySelectorAll('[data-a]').forEach(d => d.onclick = () => close(d.dataset.a)) });
   if (!v) return;
   if (v === 'open') open(it);
+  if (v === 'info') showInfo(it);
   if (v === 'download') download(it.path);
   if (v === 'share') share(it.path);
   if (v === 'tv') addToTV([it.path]);
@@ -242,6 +244,23 @@ async function share(path) {
 function copyText(t) {
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t);
   else { const i = document.createElement('textarea'); i.value = t; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); }
+}
+
+// ---------- file / folder info ----------
+async function showInfo(it) {
+  const p = dialog(`<h3>ℹ️ ${esc(it.name)}</h3><div id="infoBody" class="muted">${it.type === 'file' ? '' : 'Adding up folder size…'}</div>
+    <div class="acts"><button class="btn" data-v="no">Close</button></div>`);
+  let j; try { j = await api('info', { path: it.path }, 'GET'); } catch (e) { $('#infoBody').textContent = e.message; return p; }
+  const row = (k, v) => `<tr><td class="muted" style="padding:4px 12px 4px 0">${k}</td><td><b>${v}</b></td></tr>`;
+  let h = '<table>';
+  h += row('Size', fmtSize(j.size) + (j.size >= 1024 ? ` <span class="muted">(${Math.round(j.size).toLocaleString()} bytes)</span>` : '') + (j.partial ? ' (so far)' : ''));
+  if (j.type !== 'file') h += row('Contains', j.files.toLocaleString() + ' files, ' + j.folders.toLocaleString() + ' folders');
+  if (j.type === 'drive') h += row('Disk', fmtSize(j.free) + ' free of ' + fmtSize(j.total));
+  if (j.width) h += row('Dimensions', j.width + ' × ' + j.height);
+  if (j.mime) h += row('Type', esc(j.mime));
+  h += row('Modified', fmtDate(j.mtime)) + row('Location', '/' + esc(j.path)) + '</table>';
+  $('#infoBody').innerHTML = h; $('#infoBody').classList.remove('muted');
+  return p;
 }
 
 // ---------- viewer ----------

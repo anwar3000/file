@@ -27,8 +27,11 @@ jobs:
           KS: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         working-directory: .
         run: |
-          mkdir -p ~/.android
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.android/debug.keystore; fi
+          if [ -n "$KS" ]; then
+            echo "$KS" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/picloud.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/picloud.jks" >> "$GITHUB_ENV"
+            keytool -list -keystore "$RUNNER_TEMP/picloud.jks" -storepass android | grep -i fingerprint || true
+          fi
 
       - name: Generate Android project
         run: |
@@ -39,12 +42,32 @@ jobs:
           # Newer Kotlin for the photo / network plugins
           sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle || true
           rm -f test/widget_test.dart
+          # Sign every build with the same key (from the SIGNING_KEYSTORE_B64 secret) so updates install over the old app
+          if [ -n "$KEYSTORE_PATH" ]; then
+            cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  picloud {
+                      storeFile file(System.getenv("KEYSTORE_PATH"))
+                      storePassword "android"
+                      keyAlias "androiddebugkey"
+                      keyPassword "android"
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.picloud } }
+          }
+          GRADLE
+          fi
           # LLCT / Oxygen IoT launcher icons
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do cp branding/mipmap-$d/ic_launcher.png android/app/src/main/res/mipmap-$d/ic_launcher.png; done
           cat $M
 
       - run: flutter pub get
       - run: flutter build apk --release
+
+      - name: Show signing certificate
+        run: keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "SHA256|Owner" || true
 
       - uses: actions/upload-artifact@v4
         with:

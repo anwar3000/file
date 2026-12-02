@@ -21,7 +21,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.5.0';
+const appVersion = '1.5.1';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -354,6 +354,40 @@ class FilesPageState extends State<FilesPage> {
     try { await Api.I.mkdir(path, n); _load(); } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
+  Future<void> _info(CloudItem it) async {
+    showDialog(context: context, builder: (c) => AlertDialog(
+      title: Row(children: [FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 34), const SizedBox(width: 10),
+        Expanded(child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)))]),
+      content: FutureBuilder<Map<String, dynamic>>(
+        future: Api.I.get('info', {'path': it.path}, const Duration(seconds: 60)),
+        builder: (_, s) {
+          if (s.hasError) return Text('${s.error}');
+          if (!s.hasData) {
+            return Row(children: [const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 12),
+              Text(it.isDir ? 'Adding up folder size…' : 'Loading…')]);
+          }
+          final j = s.data!;
+          final size = (j['size'] as num);
+          final d = DateTime.fromMillisecondsSinceEpoch(((j['mtime'] as num).toInt()) * 1000);
+          Widget row(String k, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 96, child: Text(k, style: TextStyle(color: Theme.of(context).hintColor))),
+                Expanded(child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600))),
+              ]));
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            row('Size', '${fmtSize(size)}${size >= 1024 ? '\n${size.round()} bytes' : ''}${j['partial'] == true ? ' (so far)' : ''}'),
+            if (j['type'] != 'file') row('Contains', '${j['files']} files, ${j['folders']} folders'),
+            if (j['type'] == 'drive') row('Disk', '${fmtSize(j['free'])} free of ${fmtSize(j['total'])}'),
+            if (j['width'] != null) row('Dimensions', '${j['width']} × ${j['height']}'),
+            if (j['mime'] != null) row('Type', '${j['mime']}'),
+            row('Modified', '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'),
+            row('Location', '/${j['path']}'),
+          ]);
+        },
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+    ));
+  }
+
   Future<void> _rename(CloudItem it) async {
     final n = await _ask('Rename', it.name, 'Rename');
     if (n == null || n.isEmpty || n == it.name) return;
@@ -458,6 +492,8 @@ class FilesPageState extends State<FilesPage> {
               subtitle: Text(it.isDir ? 'Folder' : fmtSize(it.size)),
             ),
             const Divider(),
+            ListTile(leading: const Icon(Icons.info_outline_rounded), title: const Text('Info'), subtitle: const Text('Size, contents, date, location'),
+                onTap: () { Navigator.pop(c); _info(it); }),
             if (!it.isDir) ListTile(leading: const Icon(Icons.download_rounded), title: const Text('Download & open'), onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.play_circle_rounded), title: const Text('Play (stream)'), onTap: () { Navigator.pop(c); _stream(it); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
