@@ -14,14 +14,14 @@ show)
   python3 - "$CONF" "$PEND" <<'PY'
 import json, os, subprocess, sys, time
 conf = json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
-addrs = json.loads(subprocess.run(['ip', '-j', '-4', 'addr'], capture_output=True, text=True).stdout or '[]')
+addrs = json.loads(subprocess.run(['ip', '-j', 'addr'], capture_output=True, text=True).stdout or '[]')
 routes = json.loads(subprocess.run(['ip', '-j', '-4', 'route', 'show', 'default'], capture_output=True, text=True).stdout or '[]')
 gw = routes[0].get('gateway', '') if routes else ''
 out = []
 for a in addrs:
     n = a['ifname']
     if not n.startswith(('en', 'eth', 'wl')): continue
-    ips = [i['local'] + '/' + str(i['prefixlen']) for i in a.get('addr_info', [])]
+    ips = [i['local'] + '/' + str(i['prefixlen']) for i in a.get('addr_info', []) if i.get('family', 'inet') == 'inet']
     ssid = ''
     if n.startswith('wl'):
         try: ssid = subprocess.run(['iwgetid', '-r', n], capture_output=True, text=True).stdout.strip()

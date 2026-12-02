@@ -375,8 +375,11 @@ try {
     case 'net_status':
         // Network settings (admin): interfaces, addresses, fixed / automatic
         require_admin();
-        $j = json_decode((string)shell_exec('sudo -n /usr/local/bin/picloud-net show 2>/dev/null'), true);
-        if (!is_array($j)) fail('Network tools not installed yet. On the server run: sudo bash pi-setup/install.sh', 500);
+        $raw = (string)shell_exec('sudo -n /usr/local/bin/picloud-net show 2>&1');
+        $j = json_decode($raw, true);
+        if (!is_array($j)) fail(is_file('/usr/local/bin/picloud-net')
+            ? 'Network helper error: ' . substr(trim($raw), 0, 300)
+            : 'Network tools not installed yet. On the server run: cd ~/pi-cloud && git pull && sudo bash pi-setup/install.sh', 500);
         json_out($j);
     case 'net_set':
         require_admin();
