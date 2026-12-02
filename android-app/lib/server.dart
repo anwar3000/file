@@ -128,10 +128,7 @@ class _ServerScreenState extends State<ServerScreen> {
     for (final d in disks.values) { total += d['total'] as num; free += d['free'] as num; }
     final used = total - free;
     final p = _pct(used, total);
-    final usb = d['usb'] == true;
     return Card(
-      color: usb ? kUsbColor.withOpacity(0.10) : null,
-      shape: usb ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: kUsbColor, width: 1.5)) : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(children: [
@@ -322,7 +319,10 @@ class _ServerScreenState extends State<ServerScreen> {
     final used = total - free;
     final ok = d['ok'] != false;
     final p = _pct(used, total);
+    final usb = d['usb'] == true;
     return Card(
+      color: usb ? kUsbColor.withOpacity(0.10) : null,
+      shape: usb ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: kUsbColor, width: 1.5)) : null,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 6, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
