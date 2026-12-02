@@ -43,6 +43,7 @@ cat > /etc/cron.d/picloud <<'CRON'
 30 3 * * * www-data php /var/www/html/picloud/gdrive_cron.php >/dev/null 2>&1
 */2 * * * * root /usr/local/bin/picloud-watchdog >/dev/null 2>&1
 * * * * * root /usr/local/bin/picloud-health >/dev/null 2>&1
+*/10 * * * * www-data php /var/www/html/picloud/tvsync.php >/dev/null 2>&1
 CRON
 chmod 644 /etc/cron.d/picloud
 
@@ -87,6 +88,27 @@ if [ -z "$(sudo -u www-data php $WEB/users.php list)" ]; then
 fi
 
 sudo -u www-data php "$WEB/users.php" ensure-admin
+
+# ---- Home network TV (DLNA): your TV list shows up as "Pi Cloud TV" in VLC / Kodi / smart TVs ----
+if ! command -v minidlnad >/dev/null 2>&1; then apt-get install -y minidlna || echo "WARNING: minidlna not installed - home network TV list unavailable"; fi
+mkdir -p /var/lib/picloud-dlna && chown www-data:www-data /var/lib/picloud-dlna && chmod 755 /var/lib/picloud-dlna
+if command -v minidlnad >/dev/null 2>&1; then
+  cat > /etc/minidlna.conf <<'DLNA'
+media_dir=V,/var/lib/picloud-dlna
+friendly_name=Pi Cloud TV
+db_dir=/var/cache/minidlna
+log_dir=/var/log/minidlna
+port=8200
+inotify=yes
+wide_links=yes
+notify_interval=300
+DLNA
+  # minidlna must be able to read the drives the links point to
+  usermod -a -G www-data minidlna 2>/dev/null || true
+  sudo -u www-data php "$WEB/tvsync.php"
+  systemctl enable minidlna >/dev/null 2>&1
+  systemctl stop minidlna; rm -f /var/cache/minidlna/files.db; systemctl start minidlna
+fi
 
 IP=$(hostname -I | awk '{print $1}')
 echo

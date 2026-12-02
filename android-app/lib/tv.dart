@@ -13,6 +13,7 @@ class TvScreen extends StatefulWidget {
 class _TvScreenState extends State<TvScreen> {
   List items = [];
   bool pin = false;
+  bool dlna = false;
   bool loading = true;
 
   @override
@@ -24,7 +25,7 @@ class _TvScreenState extends State<TvScreen> {
   Future<void> _load() async {
     try {
       final j = await Api.I.tvList();
-      if (mounted) setState(() { items = j['items']; pin = j['pin'] == true; loading = false; });
+      if (mounted) setState(() { items = j['items']; pin = j['pin'] == true; dlna = j['dlna'] == true; loading = false; });
     } catch (e) {
       if (mounted) { setState(() => loading = false); _toast('$e'); }
     }
@@ -111,6 +112,17 @@ class _TvScreenState extends State<TvScreen> {
               ]),
             ),
           ),
+          if (dlna)
+            Card(
+              color: Colors.green.withOpacity(0.12),
+              child: const ListTile(
+                leading: Icon(Icons.cast_connected, color: Colors.green),
+                title: Text('Easiest at home: no PIN, no links'),
+                subtitle: Text('On the Firestick open VLC → Local Network → "Pi Cloud TV" → your TV folder. '
+                    'Kodi: Videos → Files → Add source → Browse → UPnP devices → Pi Cloud TV. '
+                    'Smart TVs show "Pi Cloud TV" in their media player. Only the videos below appear.'),
+              ),
+            ),
           const SizedBox(height: 8),
           if (loading) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
           if (!loading && items.isEmpty)

@@ -897,3 +897,39 @@ function album_card($u, $a) {
     return ['id' => $a['id'], 'name' => $a['name'], 'count' => count($a['items']), 'created' => $a['created'],
         'cover' => $cover !== '' ? signed_url($u, $cover, 'thumb') : null];
 }
+
+// ================= DLNA: show the TV lists on the home network ("Pi Cloud TV") =================
+// One folder per user ("anwar TV") with links to the videos picked for TV. minidlna serves DLNA_DIR.
+function tv_sync_dlna() {
+    $root = rtrim(DLNA_DIR, '/');
+    if (!is_dir($root) || !is_writable($root)) return false;
+    $all = load_json('tv.json');
+    $keep = [];
+    foreach ($all as $user => $paths) {
+        $u = user_record($user);
+        if (!$u) continue;
+        $dir = $root . '/' . preg_replace('/[^A-Za-z0-9 ._-]/', '', $user) . ' TV';
+        $keep[basename($dir)] = 1;
+        if (!is_dir($dir)) @mkdir($dir, 0755);
+        $want = [];
+        foreach ($paths as $rel) {
+            $abs = resolve($u, $rel);
+            if ($abs === null || !is_file($abs)) continue;
+            $name = basename($abs);
+            if (isset($want[$name])) $name = basename(dirname($abs)) . ' - ' . $name; // same name twice
+            $want[$name] = $abs;
+        }
+        foreach (scandir($dir) as $f) {                       // remove links no longer wanted
+            if ($f === '.' || $f === '..') continue;
+            $p = "$dir/$f";
+            if (!isset($want[$f]) || !is_link($p) || readlink($p) !== $want[$f]) @unlink($p);
+        }
+        foreach ($want as $name => $abs) if (!is_link("$dir/$name")) @symlink($abs, "$dir/$name");
+    }
+    foreach (scandir($root) as $f) {                           // users without a TV list any more
+        if ($f === '.' || $f === '..' || isset($keep[$f]) || !is_dir("$root/$f")) continue;
+        foreach (scandir("$root/$f") as $x) if ($x !== '.' && $x !== '..') @unlink("$root/$f/$x");
+        @rmdir("$root/$f");
+    }
+    return true;
+}

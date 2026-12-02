@@ -404,7 +404,7 @@ try {
     // ================= TV (Firestick) =================
     case 'tv_list':
         $u = require_user();
-        json_out(['items' => tv_items($u), 'pin' => !empty($u['tvpin'])]);
+        json_out(['items' => tv_items($u), 'pin' => !empty($u['tvpin']), 'dlna' => is_dir(DLNA_DIR) && is_writable(DLNA_DIR)]);
 
     case 'tv_add':
         $u = require_user();
@@ -416,12 +416,14 @@ try {
             if ($f !== null && is_file($f) && media_kind($f) === 'video' && !in_array($rel, $list, true)) { $list[] = $rel; $n++; }
         }
         tv_save_for($u, $list);
+        tv_sync_dlna();
         json_out(['ok' => true, 'added' => $n, 'total' => count($list)]);
 
     case 'tv_remove':
         $u = require_user();
         $rm = array_map('clean_rel', param_list('paths'));
         tv_save_for($u, array_values(array_filter(tv_list_for($u), function ($p) use ($rm) { return !in_array($p, $rm, true); })));
+        tv_sync_dlna();
         json_out(['ok' => true]);
 
     case 'tv_pin':
