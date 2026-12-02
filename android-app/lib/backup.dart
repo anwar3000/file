@@ -13,7 +13,7 @@ import 'api.dart';
 import 'uploads.dart';
 
 /// Backs up the phone's photos & videos to the Pi:
-///   Camera Backup/<phone name>/YYYY-MM/<original file name>
+///   Camera Backup/<phone name>/Photos/YYYY-MM/<file>   and   .../Videos/YYYY-MM/<file>
 /// Keeps a local record of what's done, double-checks the server so a reinstall
 /// doesn't upload everything again, and resumes interrupted uploads.
 class BackupService extends ChangeNotifier {
@@ -113,7 +113,8 @@ class BackupService extends ChangeNotifier {
 
   String folderFor(String driveName, AssetEntity a) {
     final d = a.createDateTime;
-    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
+    final kind = a.type == AssetType.video ? 'Videos' : 'Photos'; // photos and videos kept apart automatically
+    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/$kind/${d.year}-${d.month.toString().padLeft(2, '0')}';
   }
 
   Future<void> run({bool fromAuto = false}) async {
@@ -196,8 +197,7 @@ class BackupService extends ChangeNotifier {
           if (f == null) continue;
           final t = (await a.titleAsync).trim();
           final name = t.isEmpty ? '${a.id}.${a.type == AssetType.video ? 'mp4' : 'jpg'}' : t;
-          final d = a.createDateTime;
-          final folder = '${target.name}/Camera Backup/${phoneName.replaceAll('/', '-')}/${d.year}-${d.month.toString().padLeft(2, '0')}';
+          final folder = folderFor(target.name, a);
           infos.add(_Item(a, f, name, await f.length(), folder));
         }
         final byFolder = <String, List<_Item>>{};
@@ -432,7 +432,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 enabled: !b.running,
                 decoration: const InputDecoration(
                     labelText: 'Phone name (backup folder)',
-                    helperText: 'Saved to: <drive> / Camera Backup / <phone name> / YYYY-MM',
+                    helperText: 'Saved to: <drive> / Camera Backup / <phone name> / Photos or Videos / YYYY-MM',
                     border: OutlineInputBorder()),
                 onSubmitted: (v) {
                   b.phoneName = v;

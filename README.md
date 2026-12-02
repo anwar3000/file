@@ -1,4 +1,4 @@
-# Pi Cloud v1.4.0 — a product of Oxygen IoT — file manager, cloud storage and photo backup on your Raspberry Pi
+# Pi Cloud v1.5.0 — a product of Oxygen IoT — file manager, cloud storage and photo backup on your Raspberry Pi
 
 Repo: https://github.com/anwar3000/file
 
@@ -81,6 +81,12 @@ During uploads, downloads, copies, moves and deletes, a strip shows the transfer
 - **Deleting on Google never deletes here.** **Deleting, renaming or moving in Pi Cloud only changes Pi Cloud.** Google is never modified, and the nightly copy won't bring removed files back.
 - Google Docs/Sheets/Slides are saved as .docx/.xlsx/.pptx. Google Photos is not part of Drive.
 
+## Connection: Auto / Home / Cloud
+Tap the **🏠 Home / ☁ Cloud** chip at the top of Files or Photos to switch. **Auto** uses the home network when it answers and Cloudflare otherwise.
+
+## In-app updates
+App → Server → **Pi Cloud app → Check for updates** downloads the newest APK and opens Android's installer. The app also checks by itself every 6 hours. Updates install over the old app only if the `SIGNING_KEYSTORE_B64` repo secret is set (same signing key for every build).
+
 ## Home network mode (faster, no Cloudflare)
 App → Server → **Home network address** = `http://192.168.10.250:4046`. On the home Wi-Fi the app talks to the server directly (🏠 icon). Away from home it switches to `cloud.thepetals.cc` automatically (☁ icon). On a computer at home, open `http://192.168.10.250:4046`. Browsers block port 4045, which stays for Cloudflare only.
 
@@ -97,6 +103,8 @@ Uploads are sent in 10 MB pieces, so Cloudflare's 100 MB upload limit doesn't ma
 4. Sign in with server `https://cloud.llct.ae`, your username and password.
 
 ## Photo & video backup
+- Photos and videos are kept apart automatically: `Camera Backup/<phone>/Photos/YYYY-MM` and `.../Videos/YYYY-MM`.
+- Backup only runs when you tap **Back up now**.
 - Open the app. Backup starts automatically (Wi-Fi only by default).
 - Saved to `Camera Backup/<phone name>/YYYY-MM/` with the original file name and date. Original quality, with GPS location kept.
 - Skips anything already on the Pi, even after you reinstall the app. If you change phones, give the new phone a different name.

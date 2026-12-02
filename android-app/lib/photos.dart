@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'backup.dart';
+import 'conn.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -149,6 +150,7 @@ class _PhotosPageState extends State<PhotosPage> {
               const O2Logo(size: 34),
               const SizedBox(width: 10),
               const Expanded(child: Text('Photos', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
+              const ConnChip(),
               IconButton(
                 tooltip: 'Backup settings',
                 icon: const Icon(Icons.tune_rounded, color: Colors.white),

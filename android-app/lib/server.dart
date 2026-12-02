@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'duplicates.dart';
+import 'conn.dart';
 import 'gdrive.dart';
+import 'update.dart';
+
+const kAppVersion = '1.5.0';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -136,6 +140,7 @@ class _ServerScreenState extends State<ServerScreen> {
                     child: Text('⚠ The Pi is being throttled (power supply or heat).', style: TextStyle(color: Colors.orange)),
                   ),
                 _connectionCard(),
+                _appCard(),
                 const _Header('Tools'),
                 if (admin)
                   Card(
@@ -164,45 +169,36 @@ class _ServerScreenState extends State<ServerScreen> {
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),
                 ],
-                const BrandFooter('1.4.3'),
+                const BrandFooter(kAppVersion),
               ]),
             ),
     );
   }
 
-  Widget _connectionCard() => ValueListenableBuilder<bool>(
-        valueListenable: Api.I.onLocal,
-        builder: (context, local, _) => Card(
-          child: ListTile(
-            leading: Icon(local ? Icons.home_rounded : Icons.cloud_rounded, color: local ? Brand.green : Brand.blue, size: 30),
-            title: Text(local ? 'Home network: direct, fastest' : 'Internet via Cloudflare'),
-            subtitle: Text(local ? Api.I.localServer : (Api.I.localServer.isEmpty ? 'Tap to set your home address for faster transfers at home' : 'Home address: ${Api.I.localServer} (not reachable now)')),
-            trailing: const Icon(Icons.edit_rounded),
-            onTap: () async {
-              final c = TextEditingController(text: Api.I.localServer.isEmpty ? 'http://192.168.10.250:4046' : Api.I.localServer);
-              final v = await showDialog<String>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Home network address'),
-                  content: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Text('When your phone is on the home Wi-Fi, the app talks to the server directly at this address. That is faster and skips Cloudflare. Away from home it switches back to the internet address automatically.',
-                        style: TextStyle(fontSize: 13)),
-                    const SizedBox(height: 10),
-                    TextField(controller: c, keyboardType: TextInputType.url, decoration: const InputDecoration(border: OutlineInputBorder())),
-                  ]),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Turn off')),
-                    FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
-                  ],
-                ),
-              );
-              if (v == null) return;
-              await Api.I.setLocalServer(v);
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(v.isEmpty ? 'Home address off' : Api.I.onLocal.value ? 'Connected directly on home network' : 'Saved, not reachable right now')));
-              }
-            },
-          ),
+  Widget _connectionCard() => ListenableBuilder(
+        listenable: Api.I.connection,
+        builder: (context, _) {
+          final local = Api.I.usingLocal;
+          final m = Api.I.mode.value;
+          return Card(
+            child: ListTile(
+              leading: Icon(local ? Icons.home_rounded : Icons.cloud_rounded, color: local ? Brand.green : Brand.blue, size: 30),
+              title: Text('${local ? 'Home network: direct, fastest' : 'Internet via Cloudflare'}  ·  ${m == 'auto' ? 'Auto' : m == 'local' ? 'Home only' : 'Cloud only'}'),
+              subtitle: Text(Api.I.localServer.isEmpty ? 'Tap to set your home address for faster transfers' : 'Home address: ${Api.I.localServer}'),
+              trailing: const Icon(Icons.swap_horiz_rounded),
+              onTap: () => showConnSheet(context),
+            ),
+          );
+        },
+      );
+
+  Widget _appCard() => Card(
+        child: ListTile(
+          leading: const O2Logo(size: 40),
+          title: const Text('Pi Cloud app  ·  v$kAppVersion'),
+          subtitle: const Text('Check for a new version and install it'),
+          trailing: const Icon(Icons.system_update_rounded),
+          onTap: () => Updater.check(context, kAppVersion),
         ),
       );
 

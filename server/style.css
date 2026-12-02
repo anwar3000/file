@@ -177,3 +177,5 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .dupg .k{font-size:12px;font-weight:600;color:#059669}.dupg .d{font-size:12px;font-weight:600;color:var(--danger)}
 .dupbar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;background:#fff;border-top:1px solid var(--line);text-align:center}
 .dupbar .btn{width:min(520px,100%);justify-content:center;padding:12px}
+
+.menu a.menu-link{display:block;padding:12px 18px;color:var(--ink);text-decoration:none}.menu a.menu-link:hover{background:#f1f5f9}

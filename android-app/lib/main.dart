@@ -12,14 +12,16 @@ import 'api.dart';
 import 'backup.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
+import 'conn.dart';
 import 'duplicates.dart';
+import 'update.dart';
 import 'photos.dart';
 import 'server.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.4.3';
+const appVersion = '1.5.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -155,6 +157,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
+    // New version on GitHub? offer it (checked at most every 6 hours)
+    WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 4), () {
+          if (mounted) Updater.autoCheck(context, appVersion);
+        }));
     // Backup never starts by itself — only when you tap "Back up now".
   }
 
@@ -601,13 +607,7 @@ class FilesPageState extends State<FilesPage> {
                 : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'My Drives' : parts.last),
                     style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-          ValueListenableBuilder<bool>(
-            valueListenable: Api.I.onLocal,
-            builder: (_, local, __) => Tooltip(
-              message: local ? 'Home network (direct)' : 'Internet (Cloudflare)',
-              child: Icon(local ? Icons.home_rounded : Icons.cloud_rounded, color: local ? Brand.gold : Colors.white54, size: 20),
-            ),
-          ),
+          if (!searching) const ConnChip(),
           IconButton(
             icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),
             onPressed: () => setState(() { searching = !searching; if (!searching && query.isNotEmpty) { query = ''; _load(); } }),

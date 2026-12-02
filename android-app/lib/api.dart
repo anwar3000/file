@@ -50,8 +50,19 @@ class Api {
   String server = ''; // e.g. https://cloud.thepetals.cc (through Cloudflare)
   // Home network: talk to the server directly (e.g. http://192.168.10.250:4045) — faster, no Cloudflare
   String localServer = '';
-  final ValueNotifier<bool> onLocal = ValueNotifier(false);
-  String get base => onLocal.value && localServer.isNotEmpty ? localServer : server;
+  final ValueNotifier<bool> onLocal = ValueNotifier(false); // home address answers right now
+  /// Connection choice: 'auto' (home when reachable, else cloud), 'local' (always home), 'cloud' (always Cloudflare)
+  final ValueNotifier<String> mode = ValueNotifier('auto');
+  bool get usingLocal => localServer.isNotEmpty && (mode.value == 'local' || (mode.value == 'auto' && onLocal.value));
+  Listenable get connection => Listenable.merge([onLocal, mode]);
+  String get base => usingLocal ? localServer : server;
+
+  Future<void> setMode(String m) async {
+    mode.value = m;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('connmode', m);
+    if (m != 'cloud') await detectLocal();
+  }
 
   /// Checks if the home address answers (call on start, resume and Wi-Fi changes).
   Future<bool> detectLocal() async {
@@ -84,6 +95,7 @@ class Api {
     token = p.getString('token') ?? '';
     user = p.getString('user') ?? '';
     localServer = p.getString('local') ?? '';
+    mode.value = p.getString('connmode') ?? 'auto';
     return server.isNotEmpty && token.isNotEmpty;
   }
 
@@ -114,7 +126,7 @@ class Api {
     }
     if (r.statusCode >= 520 && r.statusCode <= 530) {
       // Cloudflare can't reach the server: try the home address in case we're at home
-      if (!onLocal.value && localServer.isNotEmpty) detectLocal();
+      if (!usingLocal && localServer.isNotEmpty) detectLocal();
       throw ApiError('Can\'t reach the server through Cloudflare (${r.statusCode}). The Pi or its tunnel is offline — '
           'it usually comes back by itself in a minute. At home it works through the home address.', r.statusCode, j);
     }
@@ -143,7 +155,7 @@ class Api {
         rethrow;
       } catch (e) {
         // Left home? fall back to the internet address straight away
-        if (onLocal.value) { onLocal.value = false; i--; continue; }
+        if (mode.value == 'auto' && onLocal.value) { onLocal.value = false; i--; continue; }
         if (i + 1 >= tries) throw ApiError('Cannot reach server. Check your connection.', 0);
         await Future.delayed(Duration(seconds: 1 << i));
       }
@@ -280,7 +292,7 @@ class Api {
           await Future.delayed(Duration(seconds: min(30, 1 << fails)));
         } catch (e) {
           // network drop / timeout: back off and resume (switch to the internet address if we left home)
-          if (onLocal.value) { onLocal.value = false; continue; }
+          if (mode.value == 'auto' && onLocal.value) { onLocal.value = false; continue; }
           if (++fails > 6) throw ApiError('Upload interrupted. It will resume next time.', 0);
           await Future.delayed(Duration(seconds: min(30, 1 << fails)));
         }
