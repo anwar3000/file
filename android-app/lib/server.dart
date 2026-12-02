@@ -11,8 +11,9 @@ import 'theme.dart';
 import 'uploads.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
+import 'netsettings.dart';
 
-const kAppVersion = '1.7.4';
+const kAppVersion = '1.7.5';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -257,6 +258,18 @@ class _ServerScreenState extends State<ServerScreen> {
                       subtitle: const Text('Copy everything from Google Drive and keep it'),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GDriveScreen())),
+                    ),
+                  ),
+                if (admin)
+                  Card(
+                    child: ListTile(
+                      leading: Container(width: 40, height: 40,
+                          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0EA5E9), Color(0xFF2563EB)]), borderRadius: BorderRadius.circular(11)),
+                          child: const Icon(Icons.lan_rounded, color: Colors.white)),
+                      title: const Text('Network (fixed IP)'),
+                      subtitle: const Text('Cable and Wi-Fi addresses of the server'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NetScreen())),
                     ),
                   ),
                 if (admin)

@@ -1,0 +1,87 @@
+#!/bin/bash
+# Pi Cloud network helper (run as root via sudo from the web app; admins only).
+#   picloud-net show                         JSON: interfaces, addresses, router, fixed/automatic, pending change
+#   picloud-net set <iface> dhcp|static [ip] change one interface (keeps the others)
+#   picloud-net confirm                      keep the last change (otherwise it is undone after 2 minutes)
+# Settings: /etc/picloud/net.json -> /etc/netplan/90-picloud-static.yaml (Wi-Fi name/password stay in the system's own file)
+CONF=/etc/picloud/net.json
+YAML=/etc/netplan/90-picloud-static.yaml
+PEND=/run/picloud-net-pending
+mkdir -p /etc/picloud
+
+case "$1" in
+show)
+  python3 - "$CONF" "$PEND" <<'PY'
+import json, os, subprocess, sys, time
+conf = json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+addrs = json.loads(subprocess.run(['ip', '-j', '-4', 'addr'], capture_output=True, text=True).stdout or '[]')
+routes = json.loads(subprocess.run(['ip', '-j', '-4', 'route', 'show', 'default'], capture_output=True, text=True).stdout or '[]')
+gw = routes[0].get('gateway', '') if routes else ''
+out = []
+for a in addrs:
+    n = a['ifname']
+    if not n.startswith(('en', 'eth', 'wl')): continue
+    ips = [i['local'] + '/' + str(i['prefixlen']) for i in a.get('addr_info', [])]
+    ssid = ''
+    if n.startswith('wl'):
+        try: ssid = subprocess.run(['iwgetid', '-r', n], capture_output=True, text=True).stdout.strip()
+        except Exception: pass
+    c = conf.get('ifaces', {}).get(n, {})
+    out.append({'name': n, 'type': 'wifi' if n.startswith('wl') else 'cable', 'up': a.get('operstate') == 'UP',
+                'ips': ips, 'mac': a.get('address', ''), 'ssid': ssid, 'mode': c.get('mode', 'dhcp'), 'fixed': c.get('ip', ''),
+                'default': any(r.get('dev') == n for r in routes)})
+p = None
+if os.path.exists(sys.argv[2]):
+    try: p = json.load(open(sys.argv[2])); p['secondsLeft'] = max(0, int(p['until'] - time.time()))
+    except Exception: p = None
+print(json.dumps({'gateway': gw or conf.get('gw', ''), 'ifaces': out, 'pending': p}))
+PY
+  ;;
+set)
+  IF="$2"; MODE="$3"; IP="$4"
+  [[ "$IF" =~ ^(en|eth|wl)[a-z0-9]+$ ]] && [ -e "/sys/class/net/$IF" ] || { echo "Unknown network interface"; exit 2; }
+  case "$MODE" in dhcp) ;; static) [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "Enter an address like 192.168.10.251"; exit 2; } ;; *) echo "mode: dhcp or static"; exit 2;; esac
+  [ -f "$PEND" ] && { echo "Confirm or wait for the previous change first"; exit 2; }
+  GW=$(ip route show default | awk '{print $3; exit}')
+  [ -n "$GW" ] || GW=$(python3 -c "import json;print(json.load(open('$CONF')).get('gw',''))" 2>/dev/null)
+  [ -n "$GW" ] || { echo "No router found"; exit 1; }
+  if [ "$MODE" = static ] && ! ip -4 addr | grep -q " $IP/" && ping -c 1 -W 1 "$IP" >/dev/null 2>&1; then echo "$IP is already used by another device"; exit 1; fi
+  cp -f "$YAML" /run/picloud-net-old.yaml 2>/dev/null || rm -f /run/picloud-net-old.yaml
+  cp -f "$CONF" /run/picloud-net-old.json 2>/dev/null || rm -f /run/picloud-net-old.json
+  python3 - "$CONF" "$YAML" "$IF" "$MODE" "$IP" "$GW" <<'PY'
+import json, os, sys
+conf_f, yaml_f, iface, mode, ip, gw = sys.argv[1:7]
+conf = json.load(open(conf_f)) if os.path.exists(conf_f) else {}
+conf['gw'] = gw
+ifs = conf.setdefault('ifaces', {})
+if mode == 'dhcp': ifs.pop(iface, None)
+else: ifs[iface] = {'mode': 'static', 'ip': ip}
+json.dump(conf, open(conf_f, 'w'), indent=1)
+eth = {n: c for n, c in ifs.items() if not n.startswith('wl')}
+wifi = {n: c for n, c in ifs.items() if n.startswith('wl')}
+def block(n, c, metric):
+    return (f"    {n}:\n      dhcp4: false\n      addresses: [{c['ip']}/24]\n      routes:\n        - to: default\n          via: {gw}\n          metric: {metric}\n"
+            f"      nameservers:\n        addresses: [{gw}, 1.1.1.1, 8.8.8.8]\n")
+if not ifs:
+    if os.path.exists(yaml_f): os.remove(yaml_f)
+else:
+    y = "network:\n  version: 2\n"
+    if eth: y += "  ethernets:\n" + "".join(block(n, c, 100) for n, c in eth.items())
+    if wifi: y += "  wifis:\n" + "".join(block(n, c, 600) for n, c in wifi.items())
+    open(yaml_f, 'w').write(y); os.chmod(yaml_f, 0o600)
+PY
+  echo 'network: {config: disabled}' > /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg 2>/dev/null || true
+  UNTIL=$(( $(date +%s) + 120 ))
+  echo "{\"iface\":\"$IF\",\"mode\":\"$MODE\",\"ip\":\"$IP\",\"until\":$UNTIL}" > "$PEND"
+  # undo automatically unless confirmed within 2 minutes
+  systemd-run --no-block --collect --on-active=120 --unit=picloud-net-revert /bin/bash -c \
+    "if [ -f $PEND ]; then if [ -f /run/picloud-net-old.yaml ]; then cp -f /run/picloud-net-old.yaml $YAML; else rm -f $YAML; fi; \
+     if [ -f /run/picloud-net-old.json ]; then cp -f /run/picloud-net-old.json $CONF; else rm -f $CONF; fi; rm -f $PEND; netplan apply; logger -t picloud-net 'change not confirmed - undone'; fi" >/dev/null 2>&1
+  # apply in the background so the web request can still answer
+  systemd-run --no-block --collect --on-active=2 /usr/sbin/netplan apply >/dev/null 2>&1 || (sleep 2; netplan apply) &
+  echo "ok"
+  ;;
+confirm)
+  rm -f "$PEND"; systemctl stop picloud-net-revert.timer picloud-net-revert.service 2>/dev/null; echo "kept" ;;
+*) echo "Usage: picloud-net show | set <iface> dhcp|static [ip] | confirm"; exit 1 ;;
+esac

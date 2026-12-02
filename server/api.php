@@ -372,6 +372,24 @@ try {
         if ($rc !== 0) fail('Format failed: ' . trim(implode(' ', $o)), 500);
         json_out(['ok' => true, 'mount' => trim((string)end($o))]);
 
+    case 'net_status':
+        // Network settings (admin): interfaces, addresses, fixed / automatic
+        require_admin();
+        $j = json_decode((string)shell_exec('sudo -n /usr/local/bin/picloud-net show 2>/dev/null'), true);
+        if (!is_array($j)) fail('Network tools not installed yet. On the server run: sudo bash pi-setup/install.sh', 500);
+        json_out($j);
+    case 'net_set':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $mode = param('mode') === 'static' ? 'static' : 'dhcp';
+        exec('sudo -n /usr/local/bin/picloud-net set ' . escapeshellarg(param('iface')) . ' ' . $mode . ' ' . escapeshellarg(param('ip')) . ' 2>&1', $o, $rc);
+        if ($rc !== 0) fail(trim(implode(' ', $o)) ?: 'Could not change the network', 400);
+        json_out(['ok' => true, 'seconds' => 120]);
+    case 'net_confirm':
+        require_admin();
+        exec('sudo -n /usr/local/bin/picloud-net confirm 2>&1', $o, $rc);
+        json_out(['ok' => $rc === 0]);
+
     case 'drive_eject':
         // Safely unmount an auto-mounted USB / extra disk so it can be unplugged
         require_admin();

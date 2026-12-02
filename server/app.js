@@ -676,6 +676,7 @@ async function loadStatus(full) {
   $('#driveList').querySelectorAll('[data-ui]').forEach(b => b.onclick = () => usbImport(byName(b.dataset.ui)));
   $('#driveList').querySelectorAll('[data-uk]').forEach(b => b.onclick = () => usbKeep(byName(b.dataset.uk)));
   $('#driveList').querySelectorAll('[data-ue]').forEach(b => b.onclick = () => usbEject(byName(b.dataset.ue)));
+  if (ME.admin && (full || netPending)) loadNet();
   if (ME.admin) {
     $('#driveList').querySelectorAll('[data-de]').forEach(b => b.onclick = () => driveDialog(st.drives.find(d => d.name === b.dataset.de)));
     $('#driveList').querySelectorAll('[data-dd]').forEach(b => b.onclick = () => removeDrive(b.dataset.dd));
@@ -1088,4 +1089,36 @@ function drawChart(c, pts) {
   svgEl.onmouseleave = () => { tip.classList.add('hidden'); cur.style.display = 'none'; };
 }
 window.addEventListener('resize', () => { if (!$('#perfp').classList.contains('hidden')) setRange(perfRange); });
+
+// ================= Network: fixed IP addresses (admin) =================
+let netPending = false, netData = null;
+async function loadNet() {
+  try { netData = await api('net_status', null, 'GET'); } catch (e) { $('#netList').innerHTML = `<div class="card2 muted small">${esc(e.message)}</div>`; return; }
+  const p = netData.pending; netPending = !!p;
+  $('#netList').innerHTML = (p ? `<div class="card2" style="border-color:var(--warn)"><b>New network setting applied</b> — keep it?
+      <div class="muted small">If you don't press Keep within <b>${p.secondsLeft}s</b>, the old setting comes back by itself.${p.mode === 'static' ? ' Open <b>http://' + esc(p.ip) + ':4046</b> if this page stops responding.' : ''}</div>
+      <div style="margin-top:8px"><button class="btn primary sm" id="netKeep">Keep this setting</button></div></div>` : '') +
+    netData.ifaces.map(n => `<div class="drow"><div class="t"><div><b>${svg(n.type === 'wifi' ? 'cloud' : 'link')} ${n.type === 'wifi' ? 'Wi-Fi' : 'Cable (Ethernet)'}</b>
+        <span class="tag ${n.mode === 'static' ? 'green' : ''}">${n.mode === 'static' ? 'Fixed' : 'Automatic'}</span>${n.default ? '<span class="tag">in use</span>' : ''}${n.up ? '' : '<span class="tag red">not connected</span>'}</div>
+        <div class="acts"><button class="btn sm" data-ni="${esc(n.name)}">Change</button></div></div>
+      <div class="meta">${n.ips.length ? '<b>' + n.ips.map(x => esc(x.split('/')[0])).join(', ') + '</b>' : 'no address'} · ${esc(n.name)}${n.ssid ? ' · network “' + esc(n.ssid) + '”' : ''} · router ${esc(netData.gateway)}</div></div>`).join('') || '<div class="muted small">No network cards found.</div>';
+  if ($('#netKeep')) $('#netKeep').onclick = async () => { await api('net_confirm', null, 'GET'); toast('Network setting kept'); loadNet(); };
+  $('#netList').querySelectorAll('[data-ni]').forEach(b => b.onclick = () => netDialog(netData.ifaces.find(n => n.name === b.dataset.ni)));
+}
+async function netDialog(n) {
+  const cur = n.fixed || (n.ips[0] || '').split('/')[0];
+  const r = await dialog(`<h3>${n.type === 'wifi' ? 'Wi-Fi' : 'Cable (Ethernet)'} address</h3>
+    <label class="chk"><input type="radio" name="nm" value="dhcp" ${n.mode !== 'static' ? 'checked' : ''}> Automatic (router decides)</label>
+    <label class="chk"><input type="radio" name="nm" value="static" ${n.mode === 'static' ? 'checked' : ''}> Fixed address</label>
+    <input id="nIp" value="${esc(cur)}" placeholder="e.g. 192.168.10.251">
+    <p class="muted small">Router: ${esc(netData.gateway)}. After applying you have 2 minutes to press <b>Keep</b>; otherwise the old setting returns by itself, so you can't lock yourself out.</p>
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Apply</button></div>`,
+    { value: () => ({ mode: document.querySelector('input[name=nm]:checked').value, ip: $('#nIp').value.trim() }) });
+  if (!r) return;
+  try {
+    await api('net_set', { iface: n.name, mode: r.mode, ip: r.ip });
+    toast('Applying… press Keep when it is shown');
+    netPending = true; setTimeout(loadNet, 4000);
+  } catch (e) { toast(e.message); }
+}
 })();
