@@ -27,7 +27,7 @@ apt-get update -qq || true
 apt-get install -y rsync openssh-client exfatprogs >/dev/null 2>&1 || apt-get install -y rsync openssh-client >/dev/null
 KEY="$MYHOME/.ssh/id_ed25519"
 if [ ! -f "$KEY" ]; then sudo -u "$ME" mkdir -p "$MYHOME/.ssh"; sudo -u "$ME" ssh-keygen -q -t ed25519 -N '' -f "$KEY"; fi
-SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30"
+SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o LogLevel=ERROR"
 if ! $SSH -o BatchMode=yes "$OLD" true 2>/dev/null; then
   echo "Enter the OLD Pi's password once (to allow this PC to copy from it):"
   sudo -u "$ME" ssh-copy-id -i "$KEY.pub" -o StrictHostKeyChecking=accept-new "$OLD"
