@@ -27,7 +27,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.8.0';
+const appVersion = '1.8.1';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,6 +35,7 @@ void main() async {
   final loggedIn = await Api.I.restore();
   await BackupService.I.load();
   UploadCenter.I.onAssetDone = BackupService.I.markDone;
+  await ThemeChoice.load();
   runApp(PiCloudApp(loggedIn: loggedIn));
 }
 
@@ -43,12 +44,16 @@ class PiCloudApp extends StatelessWidget {
   const PiCloudApp({super.key, required this.loggedIn});
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Pi Cloud',
-      debugShowCheckedModeBanner: false,
-      theme: Brand.theme(Brightness.light),
-      darkTheme: Brand.theme(Brightness.dark),
-      home: loggedIn ? const HomeShell() : const LoginScreen(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: ThemeChoice.mode,
+      builder: (_, m, __) => MaterialApp(
+        title: 'Pi Cloud',
+        debugShowCheckedModeBanner: false,
+        theme: Brand.theme(Brightness.light),
+        darkTheme: Brand.theme(Brightness.dark),
+        themeMode: m,
+        home: loggedIn ? const HomeShell() : const LoginScreen(),
+      ),
     );
   }
 }

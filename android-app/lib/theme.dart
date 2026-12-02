@@ -1,4 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Colour theme chosen in the app: system (Auto), light or dark. Saved on the phone.
+class ThemeChoice {
+  static final ValueNotifier<ThemeMode> mode = ValueNotifier(ThemeMode.system);
+  static Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    mode.value = ThemeMode.values.firstWhere((m) => m.name == (p.getString('theme') ?? 'system'), orElse: () => ThemeMode.system);
+  }
+  static Future<void> set(ThemeMode m) async {
+    mode.value = m;
+    (await SharedPreferences.getInstance()).setString('theme', m.name);
+  }
+}
 
 /// Oxygen IoT brand (O2 Monitor & Control, gold) + colourful theme for Pi Cloud.
 class Brand {

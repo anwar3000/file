@@ -1215,4 +1215,13 @@ async function formatDisk(dev, fixed) {
   try { toast('Formatting… this can take a minute'); await api('disk_format', { dev, fs: r.fs, label: r.label, confirm: r.confirm }); toast('Formatted — it now appears in orange under Drives'); loadDisks(); }
   catch (e) { toast(e.message); }
 }
+
+// ================= Colour theme: Auto / Light / Dark =================
+function setTheme(t) {
+  try { localStorage.setItem('pc_theme', t); } catch (e) {}
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  document.querySelectorAll('#themes [data-th]').forEach(b => b.classList.toggle('on', b.dataset.th === t));
+}
+$('#themes').onclick = (e) => { const b = e.target.closest('[data-th]'); if (b) setTheme(b.dataset.th); };
+setTheme((() => { try { return localStorage.getItem('pc_theme') || 'auto'; } catch (e) { return 'auto'; } })());
 })();

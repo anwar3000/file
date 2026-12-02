@@ -13,7 +13,7 @@ import 'usbdisks.dart';
 import 'perf.dart';
 import 'netsettings.dart';
 
-const kAppVersion = '1.8.0';
+const kAppVersion = '1.8.1';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -319,13 +319,37 @@ class _ServerScreenState extends State<ServerScreen> {
       );
 
   Widget _appCard() => Card(
-        child: ListTile(
-          leading: const O2Logo(size: 40),
-          title: const Text('Pi Cloud app  ·  v$kAppVersion'),
-          subtitle: const Text('Check for a new version and install it'),
-          trailing: const Icon(Icons.system_update_rounded),
-          onTap: () => Updater.check(context, kAppVersion),
-        ),
+        child: Column(children: [
+          ListTile(
+            leading: const O2Logo(size: 40),
+            title: const Text('Pi Cloud app  ·  v$kAppVersion'),
+            subtitle: const Text('Check for a new version and install it'),
+            trailing: const Icon(Icons.system_update_rounded),
+            onTap: () => Updater.check(context, kAppVersion),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Row(children: [
+              const Icon(Icons.palette_outlined, size: 20),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('Theme')),
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: ThemeChoice.mode,
+                builder: (_, m, __) => SegmentedButton<ThemeMode>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.system, label: Text('Auto')),
+                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                  ],
+                  selected: {m},
+                  onSelectionChanged: (v) => ThemeChoice.set(v.first),
+                ),
+              ),
+            ]),
+          ),
+        ]),
       );
 
   List<Widget> _cards(Map<String, dynamic> s) {
