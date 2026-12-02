@@ -4,7 +4,8 @@
 #   sudo bash pi-setup/jellyfin.sh remove     stop and remove (your videos are not touched)
 # Runs in Docker (works on every Ubuntu version). Your drives are shared READ-ONLY:
 # Jellyfin can show and play everything but can never change or delete your files.
-# Then open http://<server>:8096 and add libraries from /media/...
+# Then open http://<server>:8096 and add libraries from /media/... (/media/TV = the Pi Cloud TV list)
+# The same folders are also mounted at their real paths, so the TV list's links work inside Jellyfin.
 set -e
 [ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
 if [ "$1" = remove ]; then
@@ -14,7 +15,7 @@ fi
 
 command -v docker >/dev/null || { apt-get update -qq; apt-get install -y docker.io; }
 systemctl enable --now docker >/dev/null
-mkdir -p /srv/jellyfin/config /srv/jellyfin/cache /media/picloud
+mkdir -p /srv/jellyfin/config /srv/jellyfin/cache /media/picloud /var/lib/picloud-dlna
 
 # hardware video decoding/encoding (Intel / AMD graphics) if present: smooth playback on weak TV sticks
 DEV=""; [ -d /dev/dri ] && DEV="--device /dev/dri:/dev/dri"
@@ -28,6 +29,10 @@ docker run -d --name jellyfin --restart unless-stopped --network host \
   -v /srv/picloud/files:/media/Main:ro \
   --mount type=bind,source=/mnt,target=/media/disks,readonly,bind-propagation=rslave \
   --mount type=bind,source=/media/picloud,target=/media/usb,readonly,bind-propagation=rslave \
+  --mount type=bind,source=/mnt,target=/mnt,readonly,bind-propagation=rslave \
+  -v /srv/picloud/files:/srv/picloud/files:ro \
+  --mount type=bind,source=/media/picloud,target=/media/picloud,readonly,bind-propagation=rslave \
+  -v /var/lib/picloud-dlna:/media/TV:ro \
   $DEV jellyfin/jellyfin:latest >/dev/null
 
 IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
@@ -35,6 +40,7 @@ echo
 echo "Jellyfin is starting (first start takes ~1 minute)."
 echo "  Open:  http://${IP:-<server-ip>}:8096   -> create your Jellyfin user"
 echo "  Add libraries (Dashboard -> Libraries -> Add):"
+echo "     /media/TV  = your Pi Cloud TV list (videos you 'Add to TV')"
 echo "     /media/disks/disk1   /media/disks/disk2   /media/disks/disk3   /media/Main   (/media/usb for plugged-in disks)"
 [ -n "$RENDER_GID" ] && echo "  Hardware transcoding: Dashboard -> Playback -> Transcoding -> VAAPI (AMD/Intel), device /dev/dri/renderD128"
 echo "  TV: install the 'Jellyfin' app on Fire TV / Android TV / Apple TV and enter this address."
