@@ -265,22 +265,83 @@ class _MediaViewerState extends State<MediaViewer> {
               ),
             ]);
           }
-          return FutureBuilder<String>(
-            future: _url(x),
-            builder: (_, s) => !s.hasData
-                ? Center(child: thumb)
-                : InteractiveViewer(
-                    maxScale: 6,
-                    child: Center(
-                      child: Image.network(s.data!, fit: BoxFit.contain,
-                          loadingBuilder: (_, child, prog) => prog == null
-                              ? child
-                              : Stack(alignment: Alignment.center, children: [thumb, const CircularProgressIndicator(color: Colors.white)])),
-                    ),
-                  ),
-          );
+          // Screen-size preview from the server (fast, even for 50-200 MP camera photos); "Original" loads the full file
+          final preview = x.thumb != null ? '${Api.I.url(x.thumb!)}&size=1600' : null;
+          return _PhotoPage(item: x, preview: preview, thumb: thumb, original: () => _url(x));
         },
       ),
     );
+  }
+}
+
+class _PhotoPage extends StatefulWidget {
+  final CloudItem item;
+  final String? preview;
+  final Widget thumb;
+  final Future<String> Function() original;
+  const _PhotoPage({required this.item, required this.preview, required this.thumb, required this.original});
+  @override
+  State<_PhotoPage> createState() => _PhotoPageState();
+}
+
+class _PhotoPageState extends State<_PhotoPage> {
+  String? url;
+  bool full = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.preview != null) {
+      url = widget.preview;
+    } else {
+      _loadOriginal();
+    }
+  }
+
+  Future<void> _loadOriginal() async {
+    final u = await widget.original();
+    if (mounted) setState(() { url = u; full = true; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context) * 1.5).round();
+    return Stack(children: [
+      Positioned.fill(
+        child: url == null
+            ? Center(child: widget.thumb)
+            : InteractiveViewer(
+                maxScale: 8,
+                child: Center(
+                  child: Image.network(
+                    url!,
+                    fit: BoxFit.contain,
+                    // decode at screen resolution: huge originals no longer fail to show
+                    cacheWidth: full ? w.clamp(1200, 4000) : null,
+                    gaplessPlayback: true,
+                    loadingBuilder: (_, child, prog) => prog == null
+                        ? child
+                        : Stack(alignment: Alignment.center, children: [widget.thumb, const CircularProgressIndicator(color: Colors.white)]),
+                    errorBuilder: (_, e, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.broken_image_rounded, color: Colors.white54, size: 56),
+                      const SizedBox(height: 8),
+                      Text(full ? 'Could not show this photo' : 'No preview available', style: const TextStyle(color: Colors.white70)),
+                      if (!full) TextButton(onPressed: _loadOriginal, child: const Text('Load original')),
+                    ]),
+                  ),
+                ),
+              ),
+      ),
+      if (!full && widget.preview != null)
+        Positioned(
+          right: 12,
+          bottom: 16,
+          child: FilledButton.tonalIcon(
+            onPressed: _loadOriginal,
+            icon: const Icon(Icons.hd_rounded),
+            label: Text('Original · ${fmtSize(widget.item.size)}'),
+          ),
+        ),
+    ]);
   }
 }

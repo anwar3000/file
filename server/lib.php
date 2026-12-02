@@ -427,39 +427,60 @@ function add_urls($u, $items) {
     }
     return $items;
 }
-function send_thumb($f) {
+// $max: 320 = grid thumbnail, 1600 = screen-size preview for the viewer (much faster than the original)
+function send_thumb($f, $max = 320) {
+    $max = $max >= 1000 ? 1600 : 320;
     $dir = SYS_DIR . '/thumbs';
     if (!is_dir($dir)) @mkdir($dir, 0770, true);
-    $key = sha1($f . '|' . nstr(fsize($f)) . '|' . filemtime($f));
+    $key = sha1($f . '|' . nstr(fsize($f)) . '|' . filemtime($f) . '|' . $max);
     $t = $dir . '/' . substr($key, 0, 2) . '/' . $key . '.jpg';
     if (!is_file($t)) {
         @mkdir(dirname($t), 0770, true);
-        if (!make_thumb($f, $t)) { http_response_code(204); exit; }
+        if (!make_thumb($f, $t, $max)) { http_response_code(204); exit; }
     }
     while (ob_get_level()) ob_end_clean();
     header('Content-Type: image/jpeg');
-    header('Content-Length: ' . filesize($t));
+    header('Content-Length: ' . nstr(fsize($t)));
     header('Cache-Control: private, max-age=604800, immutable');
     readfile($t);
     exit;
 }
+function ffmpeg_bin() {
+    static $ff = null;
+    if ($ff === null) $ff = trim((string)@shell_exec('command -v ffmpeg 2>/dev/null'));
+    return $ff;
+}
+function jpeg_orientation($src) {
+    if (!function_exists('exif_read_data')) return 1;
+    $ex = @exif_read_data($src);
+    return isset($ex['Orientation']) ? (int)$ex['Orientation'] : 1;
+}
 function make_thumb($src, $dst, $max = 320) {
     $kind = media_kind($src);
+    $ff = ffmpeg_bin();
     if ($kind === 'video') {
-        $ff = trim((string)@shell_exec('command -v ffmpeg'));
         if ($ff === '') return false;
-        $cmd = escapeshellarg($ff) . ' -loglevel error -y -ss 1 -i ' . escapeshellarg($src) .
-            ' -frames:v 1 -vf "scale=' . $max . ':-2" ' . escapeshellarg($dst) . ' 2>&1';
-        @shell_exec($cmd);
-        if (!is_file($dst)) { // very short clip: grab first frame
-            @shell_exec(escapeshellarg($ff) . ' -loglevel error -y -i ' . escapeshellarg($src) .
-                ' -frames:v 1 -vf "scale=' . $max . ':-2" ' . escapeshellarg($dst) . ' 2>&1');
+        foreach (['-ss 1 ', ''] as $seek) { // very short clips: first frame
+            @shell_exec(escapeshellarg($ff) . ' -loglevel error -y ' . $seek . '-i ' . escapeshellarg($src) .
+                ' -frames:v 1 -vf "scale=' . $max . ':-2" -q:v 4 ' . escapeshellarg($dst) . ' 2>&1');
+            if (is_file($dst) && fsize($dst) > 0) return true;
         }
-        return is_file($dst) && fsize($dst) > 0;
+        return false;
     }
-    if (!function_exists('imagecreatetruecolor')) return false;
     $info = @getimagesize($src);
     if (!$info) return false;
+    $big = $info[0] * $info[1] > 12000000;          // > 12 MP: too big for PHP's memory on a Pi
+    $o = $info[2] === IMAGETYPE_JPEG ? jpeg_orientation($src) : 1;
+    // Large photos (phone cameras, 50-200 MP): ffmpeg scales them with little memory
+    if (($big || !function_exists('imagecreatetruecolor')) && $ff !== '') {
+        $rot = ['3' => ',transpose=1,transpose=1', '6' => ',transpose=1', '8' => ',transpose=2'];
+        $vf = "scale='min($max,iw)':'min($max,ih)':force_original_aspect_ratio=decrease" . (isset($rot[(string)$o]) ? $rot[(string)$o] : '');
+        @shell_exec(escapeshellarg($ff) . ' -loglevel error -y -noautorotate -i ' . escapeshellarg($src) .
+            ' -frames:v 1 -vf "' . $vf . '" -q:v 3 ' . escapeshellarg($dst) . ' 2>&1');
+        if (is_file($dst) && fsize($dst) > 0) return true;
+    }
+    if (!function_exists('imagecreatetruecolor')) return false;
+    if ($big) @ini_set('memory_limit', '768M');
     switch ($info[2]) {
         case IMAGETYPE_JPEG: $im = @imagecreatefromjpeg($src); break;
         case IMAGETYPE_PNG:  $im = @imagecreatefrompng($src); break;
@@ -468,21 +489,16 @@ function make_thumb($src, $dst, $max = 320) {
             ? @imagecreatefromwebp($src) : false;
     }
     if (!$im) return false;
-    // Respect phone camera rotation
-    if ($info[2] === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
-        $ex = @exif_read_data($src);
-        $o = isset($ex['Orientation']) ? $ex['Orientation'] : 1;
-        if ($o == 3) $im = imagerotate($im, 180, 0);
-        elseif ($o == 6) $im = imagerotate($im, -90, 0);
-        elseif ($o == 8) $im = imagerotate($im, 90, 0);
-    }
+    if ($o == 3) $im = imagerotate($im, 180, 0);
+    elseif ($o == 6) $im = imagerotate($im, -90, 0);
+    elseif ($o == 8) $im = imagerotate($im, 90, 0);
     $w = imagesx($im); $h = imagesy($im);
-    $s = min(1, $max / max($w, $h));
-    $nw = max(1, (int)($w * $s)); $nh = max(1, (int)($h * $s));
+    $sc = min(1, $max / max($w, $h));
+    $nw = max(1, (int)($w * $sc)); $nh = max(1, (int)($h * $sc));
     $th = imagecreatetruecolor($nw, $nh);
     imagefill($th, 0, 0, imagecolorallocate($th, 255, 255, 255));
     imagecopyresampled($th, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
-    $ok = imagejpeg($th, $dst, 78);
+    $ok = imagejpeg($th, $dst, $max > 400 ? 85 : 78);
     imagedestroy($im); imagedestroy($th);
     return $ok;
 }

@@ -202,7 +202,7 @@ try {
         $u = user_from_sig_or_token();
         $f = abs_path($u, clean_rel(param('path')));
         if (!is_file($f)) fail('Not found', 404);
-        send_thumb($f);
+        send_thumb($f, (int)param('size'));
 
     case 'link':
         // Short-lived signed URL for downloads / previews (no token in URL)

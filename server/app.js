@@ -280,7 +280,9 @@ async function showViewer() {
   $('#vDl').href = j.url; $('#vDl').setAttribute('download', '');
   const e = it.name.split('.').pop().toLowerCase();
   let h;
-  if (it.kind === 'image' && !['heic','heif'].includes(e)) h = `<img src="${esc(url)}">`;
+  if (it.kind === 'image' && it.thumb) h = `<img src="${esc(it.thumb)}&size=1600" onerror="this.onerror=null;this.src='${esc(url)}'">
+      <a class="btn" style="position:absolute;right:20px;bottom:20px" href="${esc(url)}" target="_blank">🔍 Original (${fmtSize(it.size)})</a>`;
+  else if (it.kind === 'image' && !['heic','heif'].includes(e)) h = `<img src="${esc(url)}">`;
   else if (it.kind === 'video' || ['mp3','m4a','wav','ogg'].includes(e)) h = `<video src="${esc(url)}" controls autoplay playsinline></video>`;
   else if (e === 'pdf') h = `<iframe src="${esc(url)}"></iframe>`;
   else if (['txt','log','md','csv','json'].includes(e) && it.size < 2e6) {

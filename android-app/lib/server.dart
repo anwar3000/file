@@ -10,7 +10,7 @@ import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
-const kAppVersion = '1.5.1';
+const kAppVersion = '1.5.2';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
