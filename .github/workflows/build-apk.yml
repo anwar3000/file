@@ -33,6 +33,33 @@ jobs:
             keytool -list -keystore "$RUNNER_TEMP/picloud.jks" -storepass android | grep -i fingerprint || true
           fi
 
+      # Download Gradle/Maven packages from Google's Maven Central mirror (Maven Central often answers 429 to GitHub runners)
+      - name: Maven mirror + cache
+        working-directory: .
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def fix = { repos ->
+            repos.withType(MavenArtifactRepository).configureEach { r ->
+              def u = r.url.toString()
+              if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) { r.url = MIRROR }
+            }
+          }
+          beforeSettings { s ->
+            fix(s.pluginManagement.repositories)
+            fix(s.dependencyResolutionManagement.repositories)
+          }
+          allprojects { fix(buildscript.repositories); fix(repositories) }
+          GRADLE
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android-app/pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Generate Android project
         run: |
           flutter create --platforms=android --org ae.llct --project-name pi_cloud .
