@@ -25,7 +25,7 @@ a2enmod headers >/dev/null || true
 # Newer Ubuntu runs Apache with /proc hidden (ProcSubset=pid): the dashboard then shows no CPU / RAM / uptime
 for svc in apache2 $(systemctl list-unit-files 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}' | sed 's/.service$//'); do
   mkdir -p /etc/systemd/system/$svc.service.d
-  printf '[Service]\nProcSubset=all\nProtectProc=default\n' > /etc/systemd/system/$svc.service.d/picloud-proc.conf
+  printf '[Service]\nProcSubset=all\nProtectProc=default\nNoNewPrivileges=no\nRestrictSUIDSGID=no\n' > /etc/systemd/system/$svc.service.d/picloud-proc.conf
 done
 systemctl daemon-reload
 
