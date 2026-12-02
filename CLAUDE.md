@@ -1,0 +1,26 @@
+# Pi Cloud (Oxygen IoT) — notes for Claude
+
+Personal file manager + cloud storage: Android app (Flutter) + web app, on the owner's home server, reached via a Cloudflare tunnel.
+
+## Layout
+- `server/` — PHP backend + web UI, deployed to `/var/www/html/picloud` by `pi-setup/install.sh`.
+  `api.php` (all actions), `lib.php` (helpers), `config.php` (APP_VERSION etc.), `index.html` / `app.js` / `style.css` (web UI),
+  CLI jobs: `fpscan.php`, `gdrive_cron.php`, `tvsync.php`, `import.php`, `perf.php` (blocked from the web in `pi-setup/picloud.conf`).
+- `pi-setup/` — `install.sh` (idempotent: apt deps, Apache vhost on ports 4045 (Cloudflare) + 4046 (LAN browsers), cron, watchdog,
+  minidlna, auto-mount udev rule), `picloud-automount`, `picloud-prepare`, `picloud-watchdog`, `picloud-health`, `migrate.sh`, `add-drive.sh`.
+- `android-app/` — Flutter 3.24.5 app; APK is built and released by `.github/workflows/build-apk.yml` on every push to main.
+
+## The server
+- Ubuntu Server (hostname `cloud`, LAN 192.168.10.112), public URL https://cloud.thepetals.cc (cloudflared → http://localhost:4045).
+- Data: `/srv/picloud/files` (drive "Main", on the NVMe) and `/srv/picloud/system` (users, drives.json, albums, tv, fingerprints, thumbs, perf log).
+- HDD (4.5 TB WD, exFAT): partitions mounted by `/etc/fstab` UUID at `/mnt/disk1` (WD 01), `/mnt/disk2` (Disk 02, photo backup), `/mnt/disk3` (Disk 03).
+- Plugged-in disks are auto-mounted under `/media/picloud/<label>` and appear as orange "USB …" drives.
+- Deploy after a change: `cd ~/pi-cloud && git pull && sudo bash pi-setup/install.sh`.
+- Users/drives CLI: `sudo -u www-data php /var/www/html/picloud/users.php list|drives|...`.
+
+## Rules from the owner
+- Every delete / remove action in the apps must ask for confirmation first.
+- Websites show the version number at the bottom.
+- Backups run only when started manually.
+- Keep the server light: previews and copies run with nice/ionice; never write to a drive whose disk is not mounted.
+- Bump versions together: `server/config.php` APP_VERSION, `android-app/pubspec.yaml`, `android-app/lib/main.dart` appVersion, `android-app/lib/server.dart` kAppVersion.
