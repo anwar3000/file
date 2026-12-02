@@ -117,6 +117,10 @@ class Api {
       Uri.parse('$base/api.php').replace(queryParameters: {'action': action, ...?q});
   Map<String, String> get _h => {if (token.isNotEmpty) 'Authorization': 'Bearer $token'};
 
+  /// Set while the server can't be reached (shown as a red banner); null when all is fine.
+  final ValueNotifier<String?> offline = ValueNotifier(null);
+  void _ok() { if (offline.value != null) offline.value = null; }
+
   Future<Map<String, dynamic>> _handle(http.Response r) async {
     Map<String, dynamic> j;
     try {
@@ -127,8 +131,14 @@ class Api {
     if (r.statusCode >= 520 && r.statusCode <= 530) {
       // Cloudflare can't reach the server: try the home address in case we're at home
       if (!usingLocal && localServer.isNotEmpty) detectLocal();
+      offline.value = 'Server offline — Cloudflare can\'t reach it (error ${r.statusCode})';
       throw ApiError('Can\'t reach the server through Cloudflare (${r.statusCode}). The Pi or its tunnel is offline — '
           'it usually comes back by itself in a minute. At home it works through the home address.', r.statusCode, j);
+    }
+    if (r.statusCode == 502 || r.statusCode == 503 && j['error'] == null || r.statusCode == 504) {
+      offline.value = 'Server not responding (error ${r.statusCode})';
+    } else {
+      _ok(); // the server answered
     }
     if (r.statusCode >= 400) throw ApiError(j['error']?.toString() ?? 'Error ${r.statusCode}', r.statusCode, j);
     return j;
@@ -156,7 +166,10 @@ class Api {
       } catch (e) {
         // Left home? fall back to the internet address straight away
         if (mode.value == 'auto' && onLocal.value) { onLocal.value = false; i--; continue; }
-        if (i + 1 >= tries) throw ApiError('Cannot reach server. Check your connection.', 0);
+        if (i + 1 >= tries) {
+          offline.value = 'No connection to the server';
+          throw ApiError('Cannot reach server. Check your connection.', 0);
+        }
         await Future.delayed(Duration(seconds: 1 << i));
       }
     }

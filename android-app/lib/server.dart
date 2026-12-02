@@ -12,7 +12,7 @@ import 'uploads.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
 
-const kAppVersion = '1.7.3';
+const kAppVersion = '1.7.4';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -186,7 +186,13 @@ class _ServerScreenState extends State<ServerScreen> {
     final s = st;
     final admin = s?['admin'] == true;
     return Scaffold(
-      appBar: AppBar(title: Text(s == null ? 'Server' : 'Server · ${s['host']}')),
+      appBar: AppBar(title: Text(s == null ? 'Server' : 'Server · ${s['host']}'), actions: [
+        TextButton.icon(
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PerfScreen())),
+          icon: const Icon(Icons.show_chart_rounded),
+          label: const Text('Performance'),
+        ),
+      ]),
       floatingActionButton: admin
           ? FloatingActionButton.extended(onPressed: () => _driveDialog(null), icon: const Icon(Icons.add), label: const Text('Add drive'))
           : null,

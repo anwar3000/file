@@ -20,13 +20,14 @@ import 'liveload.dart';
 import 'netimg.dart';
 import 'sharefiles.dart';
 import 'update.dart';
+import 'offline.dart';
 import 'photos.dart';
 import 'server.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.7.3';
+const appVersion = '1.7.4';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -210,7 +211,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     ]);
     if (!wide) {
       return Scaffold(
-        body: body,
+        body: OfflineFrame(child: body),
         bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
           const StripLoad(),
           NavigationBar(
@@ -258,7 +259,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
         ),
         const VerticalDivider(width: 1),
-        Expanded(child: body),
+        Expanded(child: OfflineFrame(child: body)),
       ]),
     );
   }

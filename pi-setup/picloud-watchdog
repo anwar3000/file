@@ -4,7 +4,7 @@
 #  2. if PICLOUD_PUBLIC_URL is set (in /etc/default/picloud) and the site fails from the internet
 #     3 checks in a row (Cloudflare 1033/530 = tunnel lost) while it works locally -> restart cloudflared
 [ -f /etc/default/picloud ] && . /etc/default/picloud
-for svc in cloudflared apache2; do
+for svc in cloudflared cloudflared-pi apache2; do
   if systemctl list-unit-files 2>/dev/null | grep -q "^$svc.service"; then
     systemctl is-active --quiet "$svc" || { systemctl restart "$svc"; logger -t picloud-watchdog "restarted $svc (was stopped)"; }
   fi
