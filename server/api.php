@@ -108,6 +108,11 @@ try {
         $u = require_user();
         @set_time_limit(0); ignore_user_abort(true);
         $GLOBALS['COPY_STOP'] = copy_stop_file($u); @unlink($GLOBALS['COPY_STOP']);
+        // show it as running activity, with progress (speed / time left) for copies and moves between disks
+        $GLOBALS['COPY_ACT'] = 'copy-' . bin2hex(random_bytes(4)); $GLOBALS['COPY_DONE'] = 0;
+        $tot = 0; foreach (param_list('paths') as $p0) { $a0 = resolve($u, clean_rel($p0)); if ($a0) $tot += path_size($a0); }
+        act_put($GLOBALS['COPY_ACT'], ['user' => $u['name'], 'kind' => $action, 'label' => ($action === 'move' ? 'Moving ' : 'Copying ') . count(param_list('paths')) . ' item(s) to /' . clean_rel(param('dest')), 'total' => $tot, 'done' => 0, 'force' => 1]);
+        register_shutdown_function(function () { act_end($GLOBALS['COPY_ACT']); });
         $dest = abs_path($u, clean_rel(param('dest')));
         if (!is_dir($dest)) fail('Destination folder not found', 404);
         $paths = param_list('paths');
@@ -177,7 +182,12 @@ try {
         fclose($in); fclose($out);
         clearstatcache(true, $part);
         $have = fsize($part);
-        if ($have < $size) json_out(['ok' => true, 'done' => false, 'received' => $have]);
+        $aid = 'up-' . preg_replace('/[^A-Za-z0-9_-]/', '', param('id'));
+        if ($have < $size) {
+            act_put($aid, ['user' => $u['name'], 'kind' => 'upload', 'label' => 'Uploading ' . $name, 'total' => $size, 'done' => $have, 'force' => 1]);
+            json_out(['ok' => true, 'done' => false, 'received' => $have]);
+        }
+        act_end($aid);
         if ($have > $size) { unlink($part); fail('Size mismatch, please retry', 409); }
         $dst = $dir . '/' . $name;
         if (file_exists($dst)) {
@@ -691,6 +701,11 @@ try {
         $blk = random_bytes(1 << 20);
         for ($i = 0; $i < $mb; $i++) { echo $blk; flush(); }
         exit;
+
+    case 'activity':
+        // Everything running on the server right now (copies, moves, uploads, imports)
+        $u = require_user();
+        json_out(['items' => act_list($u)]);
 
     case 'perf_history':
         require_user();

@@ -350,6 +350,7 @@ function copy_any($src, $dst) {
             if ($b === false || ($b !== '' && fwrite($out, $b) !== strlen($b))) { fclose($in); fclose($out); @unlink($dst); fail('Copy failed: ' . basename($src), 500); }
             $f = $GLOBALS['COPY_STOP'] ?? null;
             if ($f && is_file($f)) { fclose($in); fclose($out); @unlink($dst); copy_check_stop(); }
+            if (!empty($GLOBALS['COPY_ACT'])) { $GLOBALS['COPY_DONE'] = ($GLOBALS['COPY_DONE'] ?? 0) + strlen($b); act_put($GLOBALS['COPY_ACT'], ['done' => $GLOBALS['COPY_DONE']]); }
         }
         fclose($in); fclose($out);
         $mt = @filemtime($src); if ($mt) @touch($dst, $mt);
@@ -1184,3 +1185,52 @@ function chunk_for_request() {
     $lan = !$viaCf && preg_match('/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1|fe80:|fd)/', $ip);
     return $lan ? 64 * 1024 * 1024 : CHUNK_SIZE;
 }
+
+
+// ================= Activity: everything running on the server (shown in the apps) =================
+// SYS_DIR/activity/<id>.json = {id, user, kind, label, started, total, done, updated, pid?}
+function act_dir() { $d = SYS_DIR . '/activity'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function act_file($id) { return act_dir() . '/' . preg_replace('/[^A-Za-z0-9_-]/', '', $id) . '.json'; }
+function act_put($id, array $data, $throttle = 1) {
+    static $last = [];
+    if ($throttle && isset($last[$id]) && microtime(true) - $last[$id] < $throttle && empty($data['force'])) return;
+    $last[$id] = microtime(true);
+    $f = act_file($id);
+    $old = is_file($f) ? (json_decode((string)@file_get_contents($f), true) ?: []) : [];
+    $rec = array_merge(['id' => $id, 'started' => time()], $old, $data, ['updated' => time()]);
+    unset($rec['force']);
+    @file_put_contents($f, json_encode($rec), LOCK_EX);
+}
+function act_end($id) { @unlink(act_file($id)); }
+function act_list($u) {
+    $out = [];
+    foreach (glob(act_dir() . '/*.json') ?: [] as $f) {
+        $a = json_decode((string)@file_get_contents($f), true);
+        if (!$a) continue;
+        $alive = !empty($a['pid']) ? pid_alive($a['pid']) : (time() - ($a['updated'] ?? 0) < 90);
+        if (!$alive) { @unlink($f); continue; }
+        $out[] = $a;
+    }
+    $j = imp_status();
+    if (!empty($j['running'])) $out[] = ['id' => 'import', 'user' => $j['user'] ?? '', 'kind' => 'import', 'label' => 'Importing ' . ($j['src'] ?? '') . ' → ' . ($j['dest'] ?? ''),
+        'started' => $j['started'] ?? time(), 'total' => $j['bytes'] ?? 0, 'done' => $j['doneBytes'] ?? 0, 'updated' => time()];
+    if (!empty($u['admin'])) {
+        $g = gd_status();
+        if (!empty($g['running'])) { $st = $g['stats'] ?: [];
+            $out[] = ['id' => 'gdrive', 'user' => $g['job']['user'] ?? '', 'kind' => 'gdrive', 'label' => 'Google Drive import', 'started' => $g['job']['started'] ?? time(),
+                'total' => (float)($st['totalBytes'] ?? 0), 'done' => (float)($st['bytes'] ?? 0), 'speedNow' => (float)($st['speed'] ?? 0), 'updated' => time()]; }
+    }
+    foreach ($out as &$a) {
+        $el = max(1, time() - (int)$a['started']);
+        $a['elapsed'] = $el;
+        $a['speed'] = isset($a['speedNow']) ? (int)$a['speedNow'] : (int)(($a['done'] ?? 0) / $el);
+        $left = max(0, ($a['total'] ?? 0) - ($a['done'] ?? 0));
+        $a['eta'] = $a['speed'] > 0 && $left > 0 ? (int)($left / $a['speed']) : null;
+        $a['mine'] = ($a['user'] ?? '') === $u['name'];
+        unset($a['pid']);
+    }
+    unset($a);
+    if (empty($u['admin'])) $out = array_values(array_filter($out, function ($a) { return $a['mine']; }));
+    return $out;
+}
+function path_size($p) { return is_dir($p) ? dir_size($p) : (is_file($p) ? fsize($p) : 0); }

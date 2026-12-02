@@ -21,13 +21,14 @@ import 'netimg.dart';
 import 'sharefiles.dart';
 import 'update.dart';
 import 'offline.dart';
+import 'activity.dart';
 import 'photos.dart';
 import 'server.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.8.1';
+const appVersion = '1.8.2';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -211,6 +212,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final pages = [FilesPage(key: filesKey), const PhotosPage(), const ServerScreen(), const TvScreen()];
     final body = Column(children: [
       Expanded(child: IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])])),
+      const ActivityBar(),
       const LoadStrip(),
       const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 6), child: UploadBar()),
     ]);
@@ -437,6 +439,7 @@ class FilesPageState extends State<FilesPage> {
   Future<void> _moveCopy(List<String> paths, bool move) async {
     final dest = await showDialog<String>(context: context, builder: (_) => FolderPicker(start: path, title: move ? 'Move to' : 'Copy to'));
     if (dest == null) return;
+    if (!await Activity.confirmIfBusy(context)) return;
     try {
       await Transfer.track(move ? 'Moving ${paths.length} item(s)…' : 'Copying ${paths.length} item(s)…',
           () => move ? Api.I.move(paths, dest) : Api.I.copy(paths, dest),

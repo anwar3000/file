@@ -297,6 +297,8 @@ async function pickFolder(title) {
     } });
 }
 async function moveCopy(paths, mode) {
+  const busyNow = (window.ACTS || []).filter(a => ['copy', 'move', 'import', 'gdrive'].includes(a.kind));
+  if (busyNow.length && !await confirmBox('Something is already running', 'Running on the server now:<br><b>' + busyNow.map(a => esc(a.label)).join('<br>') + '</b><br><br>Starting another copy at the same time makes both slower. Start anyway?', 'Start anyway')) return;
   const dest = await pickFolder((mode === 'move' ? 'Move' : 'Copy') + ' ' + paths.length + ' item(s) to…');
   if (dest === null || dest === undefined) return;
   stopAction = () => api('copy_stop', null, 'GET');
@@ -412,6 +414,13 @@ function fmtDur(ms) { const s = Math.max(0, Math.round(ms / 1000)), h = Math.flo
 function remainingBytes() { let r = 0; queue.forEach(j => r += j.f.size); runningJobs.forEach(j => r += Math.max(0, j.f.size - (j.sent || 0))); return r; }
 function showStats() {
   const el = $('#upStats'); if (!el) return;
+  const myCopy = stopAction && !sess.bytes ? (window.ACTS || []).find(a => a.mine && (a.kind === 'copy' || a.kind === 'move')) : null;
+  if (myCopy) {
+    el.className = 'upstats';
+    const p = myCopy.total ? Math.round(myCopy.done / myCopy.total * 100) : 0;
+    el.innerHTML = `<button class="btn sm danger" id="xferStop" style="margin-left:auto;order:9">■ Stop</button><span><b>${p}%</b> · ${fmtSize(myCopy.done)} of ${fmtSize(myCopy.total)}</span><span><b>${fmtSize(myCopy.speed)}/s</b> speed</span><span><b>${fmtDur(myCopy.elapsed * 1000)}</b> elapsed</span>${myCopy.eta ? `<span><b>~${fmtDur(myCopy.eta * 1000)}</b> left</span>` : ''}`;
+    $('#xferStop').onclick = stopTransfers; return;
+  }
   const sp = speed(), el2 = Date.now() - sess.start, rem = remainingBytes();
   if (!sess.bytes && !rem && !stopAction) { el.className = 'upstats hidden'; return; }
   el.className = 'upstats';
@@ -1224,4 +1233,31 @@ function setTheme(t) {
 }
 $('#themes').onclick = (e) => { const b = e.target.closest('[data-th]'); if (b) setTheme(b.dataset.th); };
 setTheme((() => { try { return localStorage.getItem('pc_theme') || 'auto'; } catch (e) { return 'auto'; } })());
+
+// ================= Activity pill: what is running on the server =================
+window.ACTS = [];
+let actTimer = null;
+async function pollActivity() {
+  if (!token || document.hidden) return schedAct(10000);
+  try { window.ACTS = (await api('activity', null, 'GET')).items || []; } catch (e) { return schedAct(15000); }
+  const n = window.ACTS.length;
+  $('#actPill').classList.toggle('hidden', !n); $('#actCount').textContent = n;
+  if (!n) $('#actMenu').classList.add('hidden');
+  if (!$('#actMenu').classList.contains('hidden')) renderActs();
+  if (statTimer) showStats();
+  schedAct(n ? 2000 : 8000);
+}
+function schedAct(ms) { clearTimeout(actTimer); actTimer = setTimeout(pollActivity, ms); }
+function renderActs() {
+  const icon = { copy: 'copy', move: 'move', upload: 'upload', import: 'usb', gdrive: 'cloud' };
+  $('#actMenu').innerHTML = '<div class="muted small" style="padding:4px 10px 8px">Running on the server</div>' + window.ACTS.map(a => {
+    const p = a.total ? Math.min(100, Math.round(a.done / a.total * 100)) : 0;
+    return `<div class="act"><div class="l"><b>${svg(icon[a.kind] || 'server')} ${esc(a.label)}</b><span>${a.total ? p + '%' : ''}</span></div>
+      ${a.total ? `<div class="meter"><i style="width:${p}%"></i></div>` : ''}
+      <div class="m">${a.total ? fmtSize(a.done) + ' of ' + fmtSize(a.total) + ' · ' : ''}${fmtSize(a.speed)}/s · ${fmtDur(a.elapsed * 1000)} elapsed${a.eta ? ' · ~' + fmtDur(a.eta * 1000) + ' left' : ''}${a.mine ? '' : ' · by ' + esc(a.user)}</div></div>`;
+  }).join('');
+}
+$('#actPill').onclick = (e) => { e.stopPropagation(); renderActs(); $('#actMenu').classList.toggle('hidden'); };
+document.addEventListener('click', (e) => { if (!e.target.closest('#actMenu')) $('#actMenu').classList.add('hidden'); });
+pollActivity();
 })();

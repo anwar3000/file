@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.8.1">
+<link rel="stylesheet" href="style.css?v=1.8.2">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.8.1</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.8.2</span></p>
   </form>
 </section>
 
@@ -68,6 +68,8 @@
     <header class="top">
       <button class="icon-btn only-mobile" id="sideBtn" title="Menu"><i data-ic="menu"></i></button>
       <div class="search"><i data-ic="search"></i><input id="search" type="search" placeholder="Search in this folder…"></div>
+      <div class="actpill hidden" id="actPill" title="Running on the server"><span class="spin"></span><b id="actCount">0</b> running</div>
+      <div id="actMenu" class="actmenu hidden"></div>
       <div class="top-actions">
         <button class="icon-btn" id="viewBtn" title="Grid / list"><i data-ic="grid"></i></button>
         <button class="icon-btn only-mobile" id="menuBtn" title="More"><i data-ic="more"></i></button>
@@ -109,7 +111,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.8.1</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.8.2</span></span>
     </footer>
   </div>
 </section>
@@ -231,6 +233,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.8.1"></script>
+<script src="app.js?v=1.8.2"></script>
 </body>
 </html>
