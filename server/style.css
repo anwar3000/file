@@ -206,7 +206,7 @@ input:focus,select:focus{outline:0;border-color:var(--pri);box-shadow:0 0 0 4px 
 .pb i{display:block;height:100%;background:linear-gradient(90deg,var(--pri),#60a5fa);width:0;transition:width .2s}
 .up.done .pb i{background:var(--ok)}
 .up.bad .pb i{background:var(--danger)}
-.loadstrip{display:flex;gap:12px;padding:10px 14px;background:var(--ink);color:#fff;font-size:12px}
+.loadstrip{display:flex;gap:12px;padding:10px 14px;background:#0b1220;color:#fff;font-size:12px}
 .loadstrip div{flex:1}
 .loadstrip .meter{height:4px;margin-top:4px;background:rgba(255,255,255,.18)}
 .loadstrip .meter i{background:var(--ok)}
@@ -242,7 +242,7 @@ input:focus,select:focus{outline:0;border-color:var(--pri);box-shadow:0 0 0 4px 
 .picker div:hover{background:var(--bg2)}
 .sharerow{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
 .sharerow span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:12px;z-index:90;max-width:90%;box-shadow:var(--shadow-lg);font-weight:500;animation:pop .2s ease-out}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#0b1220;color:#fff;padding:11px 18px;border-radius:12px;z-index:90;max-width:90%;box-shadow:var(--shadow-lg);font-weight:500;animation:pop .2s ease-out}
 
 /* ---------- panels (server, TV, Google Drive, duplicates) ---------- */
 .panel{position:fixed;inset:0 0 0 var(--side-w);background:var(--bg);z-index:20;overflow:auto}
@@ -357,3 +357,9 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .chart svg .grid{stroke:var(--line);stroke-width:1}
 .chart .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:5px 9px;border-radius:8px;white-space:nowrap;transform:translate(-50%,-110%);box-shadow:var(--shadow-lg)}
 @media (max-width:640px){.charts{grid-template-columns:1fr}.seg button{padding:6px 8px}.phead{flex-wrap:wrap}}
+
+.up .n{align-items:center}
+.upx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px;width:26px;height:26px;border-radius:7px;flex:none}
+.upx:hover{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)}
+.up .st{margin-left:auto}
+.selbar{background:#0b1220}

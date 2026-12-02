@@ -1175,3 +1175,12 @@ function root_run($tool, array $args, $timeout = 60) {
     exec($cmd . ' 2>&1', $o, $rc);
     return [$rc, implode("\n", $o)];
 }
+
+
+// Bigger upload pieces at home (no Cloudflare in between, which allows max 100 MB per request): fewer round trips, faster
+function chunk_for_request() {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    $viaCf = !empty($_SERVER['HTTP_CF_CONNECTING_IP']) || !empty($_SERVER['HTTP_CF_RAY']);
+    $lan = !$viaCf && preg_match('/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|::1|fe80:|fd)/', $ip);
+    return $lan ? 64 * 1024 * 1024 : CHUNK_SIZE;
+}

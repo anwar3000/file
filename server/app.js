@@ -388,6 +388,16 @@ document.addEventListener('keydown', (e) => {
 let lsTimer = null, busyN = 0, bytesWin = [];
 let sess = { start: 0, bytes: 0 }, statTimer = null, stopAction = null, upStopped = false;
 const upXhrs = new Set();
+// cancel one upload: waiting -> removed from the queue; running -> stopped (the part already sent is discarded later)
+function cancelJob(job) {
+  const i = queue.indexOf(job);
+  if (i >= 0) queue.splice(i, 1);
+  if (job.xhr) { job.cancelled = true; job.xhr.abort(); }
+  if (job.el.classList.contains('done') || job.el.classList.contains('bad') || i >= 0 || job.cancelled) {
+    job.el.remove(); updateUpTitle(); showStats();
+    if (!$('#upList').children.length && !active) $('#upPanel').classList.add('hidden');
+  }
+}
 async function stopTransfers() {
   if (stopAction) { try { await stopAction(); toast('Stopping… files already copied are kept'); } catch (e) {} }
   if (queue.length || active) {
@@ -473,9 +483,11 @@ function addUploads(files, baseDir) {
     const relDir = f.webkitRelativePath ? f.webkitRelativePath.split('/').slice(0, -1).join('/') : (f._rel || '');
     const dir = [baseDir, relDir].filter(Boolean).join('/');
     const el = document.createElement('div'); el.className = 'up';
-    el.innerHTML = `<div class="n"><b>${esc(f.name)}</b><span class="st">Waiting</span></div><div class="pb"><i></i></div>`;
+    el.innerHTML = `<div class="n"><b>${esc(f.name)}</b><span class="st">Waiting</span><button class="upx" title="Cancel this upload">✕</button></div><div class="pb"><i></i></div>`;
     $('#upList').prepend(el);
-    queue.push({ f, dir, el, id: fileId(f, dir) });
+    const job = { f, dir, el, id: fileId(f, dir) };
+    queue.push(job);
+    el.querySelector('.upx').onclick = () => cancelJob(job);
   }
   $('#upPanel').classList.remove('hidden');
   pump();
@@ -504,7 +516,7 @@ function sendChunk(job, offset, blob) {
     fd.append('mtime', Math.floor(job.f.lastModified / 1000));
     fd.append('file', blob, 'chunk');
     const x = new XMLHttpRequest();
-    x.open('POST', API + '?action=upload'); upXhrs.add(x);
+    x.open('POST', API + '?action=upload'); upXhrs.add(x); job.xhr = x;
     x.onloadend = () => upXhrs.delete(x);
     x.onabort = () => { const er = new Error('Stopped'); er.status = -1; reject(er); };
     x.setRequestHeader('Authorization', 'Bearer ' + token);
@@ -549,7 +561,7 @@ async function runUpload(job) {
       offset = j.received;
     } catch (e) {
       if (e.status === 409 && e.data && typeof e.data.received === 'number') { offset = e.data.received; continue; }
-      if (e.status === -1 || upStopped) { st.textContent = 'Stopped'; job.el.classList.add('bad'); return; }
+      if (e.status === -1 || upStopped || job.cancelled) { st.textContent = 'Stopped'; job.el.classList.add('bad'); return; }
       if (e.status === 401) { st.textContent = 'Signed out'; job.el.classList.add('bad'); return; }
       if (++tries > 6) {
         job.el.classList.add('bad'); st.innerHTML = '<a href="#" class="retry">Retry</a>';

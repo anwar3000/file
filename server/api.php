@@ -13,7 +13,7 @@ try {
     switch ($action) {
 
     case 'info':
-        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => CHUNK_SIZE]);
+        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => chunk_for_request()]);
 
     case 'login':
         $ip = client_ip();
@@ -27,12 +27,12 @@ try {
         }
         $exp = time() + TOKEN_DAYS * 86400;
         json_out(['token' => make_token($u, $exp), 'user' => $u, 'exp' => $exp, 'admin' => !empty($users[$u]['admin']),
-                  'version' => APP_VERSION, 'chunk' => CHUNK_SIZE]);
+                  'version' => APP_VERSION, 'chunk' => chunk_for_request()]);
 
     case 'me':
         $u = require_user();
         json_out(['user' => $u['name'], 'admin' => !empty($u['admin']), 'tvpin' => !empty($u['tvpin']),
-                  'version' => APP_VERSION, 'chunk' => CHUNK_SIZE,
+                  'version' => APP_VERSION, 'chunk' => chunk_for_request(),
                   'disk' => disk_info($u), 'drives' => drive_items($u)]);
 
     case 'list':

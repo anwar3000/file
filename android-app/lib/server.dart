@@ -13,7 +13,7 @@ import 'usbdisks.dart';
 import 'perf.dart';
 import 'netsettings.dart';
 
-const kAppVersion = '1.7.7';
+const kAppVersion = '1.7.8';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
