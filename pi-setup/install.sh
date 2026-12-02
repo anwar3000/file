@@ -80,6 +80,7 @@ install -m 755 -o root -g root "$HERE/picloud-automount" /usr/local/bin/picloud-
 install -m 755 -o root -g root "$HERE/picloud-net" /usr/local/bin/picloud-net
 # Root helper queue: lets the (sandboxed) web server ask for disk / network actions without sudo
 install -m 755 -o root -g root "$HERE/picloud-rootq" /usr/local/bin/picloud-rootq
+install -m 755 -o root -g root "$HERE/picloud-jellyfin" /usr/local/bin/picloud-jellyfin
 RQ="$DATA/system/rootq"; mkdir -p "$RQ" /etc/picloud; chown www-data:www-data "$RQ"; chmod 770 "$RQ"
 cat > /etc/systemd/system/picloud-rootq.service <<UNIT
 [Unit]

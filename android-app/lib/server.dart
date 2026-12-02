@@ -12,8 +12,9 @@ import 'uploads.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
 import 'netsettings.dart';
+import 'jellyfin.dart';
 
-const kAppVersion = '1.8.5';
+const kAppVersion = '1.8.6';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -237,6 +238,7 @@ class _ServerScreenState extends State<ServerScreen> {
                 _connectionCard(),
                 _appCard(),
                 const _Header('Tools'),
+                if (admin) const JellyfinCard(),
                 Card(
                   child: ListTile(
                     leading: Container(width: 40, height: 40,

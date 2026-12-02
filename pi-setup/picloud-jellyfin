@@ -1,0 +1,13 @@
+#!/bin/bash
+# Jellyfin control for the Pi Cloud apps (run as root via picloud-rootq): status | start | stop | remove
+case "$1" in
+  status)
+    if ! command -v docker >/dev/null || ! docker inspect jellyfin >/dev/null 2>&1; then echo '{"installed":false}'; exit 0; fi
+    st=$(docker inspect -f '{{.State.Status}}' jellyfin 2>/dev/null)
+    mem=$(docker stats --no-stream --format '{{.MemUsage}}' jellyfin 2>/dev/null | cut -d/ -f1 | tr -d ' ')
+    echo "{\"installed\":true,\"state\":\"$st\",\"mem\":\"$mem\"}" ;;
+  start)  docker update --restart unless-stopped jellyfin >/dev/null && docker start jellyfin >/dev/null && echo started ;;
+  stop)   docker update --restart no jellyfin >/dev/null && docker stop jellyfin >/dev/null && echo stopped ;;   # stays stopped after a restart
+  remove) docker rm -f jellyfin >/dev/null && echo removed ;;   # settings in /srv/jellyfin and all videos stay
+  *) echo "usage: status|start|stop|remove"; exit 1 ;;
+esac

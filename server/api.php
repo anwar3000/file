@@ -741,6 +741,19 @@ try {
         json_out(['drive' => $dn, 'mb' => $mb, 'fs' => $fs, 'write' => round($mb / max(0.01, $tw), 1),
                   'read' => $rc === 0 ? round($mb / max(0.01, $tr), 1) : null, 'readCached' => $cached]);
 
+    case 'jellyfin':
+        // Jellyfin media server (admin): status, or start / stop / remove
+        require_admin();
+        $do = param('do');
+        if (in_array($do, ['start', 'stop', 'remove'], true)) {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+            list($rc, $out) = root_run('picloud-jellyfin', [$do], 120);
+            if ($rc !== 0) fail(trim($out) ?: 'Could not ' . $do . ' Jellyfin', 500);
+        }
+        list(, $out) = root_run('picloud-jellyfin', ['status'], 30);
+        $j = json_decode(trim($out), true) ?: ['installed' => false];
+        json_out($j);
+
     case 'perf_history':
         require_user();
         $r = ['1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800][param('range')] ?? 3600;

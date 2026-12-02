@@ -693,6 +693,7 @@ function srvTab(t) {
   clearInterval(perfTimer); perfTimer = null;
   if (t === 'perf') { $('#charts').innerHTML = ''; setRange(perfRange); }
   if (t === 'disks') loadDisks();
+  if (t === 'overview' && ME.admin) loadJellyfin();
   if (t === 'network') loadNet();
   if (t === 'users') loadUsers();
   if (t === 'speed') { showSpeedHist(); fillDiskSelect(); }
@@ -1286,4 +1287,24 @@ $('#dsBtn').onclick = async () => {
   } catch (e) { $('#dsRes').textContent = 'Test failed: ' + e.message; }
   b.disabled = false;
 };
+
+// ================= Jellyfin media server: status / pause / start / remove (admin) =================
+async function loadJellyfin(j) {
+  if (!j) { try { j = await api('jellyfin', null, 'GET'); } catch (e) { $('#jfCard').innerHTML = ''; return; } }
+  if (!j.installed) { $('#jfCard').innerHTML = ''; return; }
+  const on = j.state === 'running';
+  $('#jfCard').innerHTML = `<div class="card2" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px">
+    <div style="flex:1;min-width:220px"><b>Jellyfin media server</b> <span class="tag ${on ? 'green' : 'red'}">${on ? 'Running' : 'Paused'}</span>
+      <div class="muted small">${on ? 'Using ' + esc(j.mem || '?') + ' memory · ' : ''}<a href="http://${location.hostname}:8096" target="_blank" rel="noopener">Open Jellyfin ↗</a> · read-only access to your drives</div></div>
+    ${on ? '<button class="btn" data-jf="stop">Pause</button>' : '<button class="btn primary" data-jf="start">Start</button>'}
+    <button class="btn danger" data-jf="remove">Remove</button></div>`;
+  $('#jfCard').querySelectorAll('[data-jf]').forEach(b => b.onclick = async () => {
+    const d = b.dataset.jf;
+    if (d === 'remove' && !await confirmBox('Remove Jellyfin?', 'Jellyfin is removed from the server. <b>Your videos are NOT deleted</b>, and its settings stay in /srv/jellyfin, so you can install it again later with pi-setup/jellyfin.sh.', 'Remove', true)) return;
+    if (d === 'stop' && !await confirmBox('Pause Jellyfin?', 'It stops and frees its memory. It stays paused after a restart until you press Start.', 'Pause')) return;
+    b.disabled = true;
+    try { await loadJellyfin(await api('jellyfin', { do: d })); toast(d === 'stop' ? 'Jellyfin paused' : d === 'start' ? 'Jellyfin started' : 'Jellyfin removed'); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
+}
 })();
