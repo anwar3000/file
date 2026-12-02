@@ -173,7 +173,10 @@ class Api {
         if (mode.value == 'auto' && onLocal.value) { onLocal.value = false; i--; continue; }
         if (i + 1 >= tries) {
           offline.value = 'No connection to the server';
-          throw ApiError('Cannot reach server. Check your connection.', 0);
+          final why = '$e'.contains('Failed host lookup') ? ' (the address ${Uri.parse(base).host} was not found — check its spelling or the phone\'s DNS)'
+              : '$e'.contains('Connection refused') ? ' (${Uri.parse(base).host} refused the connection — is Pi Cloud running?)'
+              : '$e'.contains('TimeoutException') || '$e'.contains('timed out') ? ' (no answer from ${Uri.parse(base).host})' : '';
+          throw ApiError('Cannot reach server$why.', 0);
         }
         await Future.delayed(Duration(seconds: 1 << i));
       }
@@ -183,7 +186,17 @@ class Api {
   Future<void> login(String srv, String u, String p) async {
     server = srv.trim().replaceAll(RegExp(r'/+$'), '');
     if (!server.startsWith('http')) server = 'https://$server';
-    final j = await post('login', {'user': u, 'pass': p});
+    // signing in resets the connection to Auto: an old "Home only" choice must not block the internet address
+    if (mode.value != 'auto') await setMode('auto');
+    Map<String, dynamic> j;
+    try {
+      j = await post('login', {'user': u, 'pass': p});
+    } on ApiError catch (e) {
+      // home address failed but we may be away (or it changed): try the internet address directly
+      if (e.status != 0 || !usingLocal) rethrow;
+      onLocal.value = false;
+      j = await post('login', {'user': u, 'pass': p});
+    }
     token = j['token'];
     user = j['user'];
     admin = j['admin'] == true;

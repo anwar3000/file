@@ -28,7 +28,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.8.3';
+const appVersion = '1.8.4';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -80,8 +80,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _login() async {
     setState(() { busy = true; err = ''; });
     try {
-      await Api.I.login(srv.text, usr.text.trim(), pwd.text);
+      // use the addresses typed here (not old saved ones); home address first, so sign-in works at home too
       await Api.I.setLocalServer(local.text);
+      await Api.I.login(srv.text, usr.text.trim(), pwd.text);
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeShell()));
     } catch (e) {
