@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pi Cloud installer for Raspberry Pi (Raspbian Buster / Bullseye / Bookworm, Apache + PHP)
+# Pi Cloud installer: Raspberry Pi OS / Raspbian, Debian or Ubuntu Server (22.04 / 24.04 / 26.04), Pi or mini PC
 # Usage:  sudo bash install.sh [storage-folder]
 #   storage-folder defaults to /srv/picloud  (use your USB drive, e.g. /mnt/usb/picloud)
 set -e
@@ -9,6 +9,11 @@ WEB=/var/www/html/picloud
 
 echo "== Pi Cloud install  (files go to $DATA) =="
 apt-get update -qq || true
+# Fresh Ubuntu / Debian server: install the web server + PHP first
+if ! command -v php >/dev/null 2>&1 || ! command -v apache2 >/dev/null 2>&1; then
+  apt-get install -y apache2 php libapache2-mod-php php-cli php-curl php-json 2>/dev/null || apt-get install -y apache2 php libapache2-mod-php php-cli php-curl
+fi
+apt-get install -y cron curl >/dev/null 2>&1 || true
 # Thumbnails (gd, exif), folder zip download (zip), video thumbnails (ffmpeg)
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true
