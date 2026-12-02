@@ -34,7 +34,10 @@ p = None
 if os.path.exists(sys.argv[2]):
     try: p = json.load(open(sys.argv[2])); p['secondsLeft'] = max(0, int(p['until'] - time.time()))
     except Exception: p = None
-print(json.dumps({'gateway': gw or conf.get('gw', ''), 'ifaces': out, 'pending': p}))
+wifi_off = False
+try: wifi_off = 'Soft blocked: yes' in subprocess.run(['rfkill', 'list', 'wifi'], capture_output=True, text=True).stdout
+except Exception: pass
+print(json.dumps({'gateway': gw or conf.get('gw', ''), 'ifaces': out, 'pending': p, 'wifiOff': wifi_off}))
 PY
   ;;
 set)
@@ -81,6 +84,19 @@ PY
   systemd-run --no-block --collect --on-active=2 /usr/sbin/netplan apply >/dev/null 2>&1 || (sleep 2; netplan apply) &
   echo "ok"
   ;;
+wifi)
+  # Wi-Fi off/on (stays like that after a restart). Off only while the cable is connected, so the server stays reachable.
+  if [ "$2" = off ]; then
+    ok=""
+    for i in /sys/class/net/en* /sys/class/net/eth*; do
+      [ -e "$i/carrier" ] && [ "$(cat $i/carrier 2>/dev/null)" = 1 ] && ip -4 addr show "$(basename $i)" | grep -q inet && ok=1
+    done
+    [ -n "$ok" ] || { echo "Connect the network cable first: without it the server would be unreachable"; exit 1; }
+    command -v rfkill >/dev/null || apt-get install -y rfkill >/dev/null 2>&1
+    rfkill block wifi && echo "Wi-Fi off"
+  else
+    rfkill unblock wifi && echo "Wi-Fi on"
+  fi ;;
 confirm)
   rm -f "$PEND"; systemctl stop picloud-net-revert.timer picloud-net-revert.service 2>/dev/null; echo "kept" ;;
 *) echo "Usage: picloud-net show | set <iface> dhcp|static [ip] | confirm"; exit 1 ;;

@@ -1148,10 +1148,15 @@ async function loadNet() {
       <div style="margin-top:8px"><button class="btn primary sm" id="netKeep">Keep this setting</button></div></div>` : '') +
     netData.ifaces.map(n => `<div class="drow"><div class="t"><div><b>${svg(n.type === 'wifi' ? 'cloud' : 'link')} ${n.type === 'wifi' ? 'Wi-Fi' : 'Cable (Ethernet)'}</b>
         <span class="tag ${n.mode === 'static' ? 'green' : ''}">${n.mode === 'static' ? 'Fixed' : 'Automatic'}</span>${n.default ? '<span class="tag">in use</span>' : ''}${n.up ? '' : '<span class="tag red">not connected</span>'}</div>
-        <div class="acts"><button class="btn sm" data-ni="${esc(n.name)}">Change</button></div></div>
+        <div class="acts">${n.type === 'wifi' ? `<button class="btn sm ${netData.wifiOff ? 'primary' : 'danger'}" data-wifi="${netData.wifiOff ? 1 : 0}">${netData.wifiOff ? 'Turn Wi-Fi on' : 'Turn Wi-Fi off'}</button>` : ''}<button class="btn sm" data-ni="${esc(n.name)}">Change</button></div></div>
       <div class="meta">${n.ips.length ? '<b>' + n.ips.map(x => esc(x.split('/')[0])).join(', ') + '</b>' : 'no address'} · ${esc(n.name)}${n.ssid ? ' · network “' + esc(n.ssid) + '”' : ''} · router ${esc(netData.gateway)}</div></div>`).join('') || '<div class="muted small">No network cards found.</div>';
   if ($('#netKeep')) $('#netKeep').onclick = async () => { await api('net_confirm', null, 'GET'); toast('Network setting kept'); loadNet(); };
   $('#netList').querySelectorAll('[data-ni]').forEach(b => b.onclick = () => netDialog(netData.ifaces.find(n => n.name === b.dataset.ni)));
+  $('#netList').querySelectorAll('[data-wifi]').forEach(b => b.onclick = async () => {
+    const on = b.dataset.wifi === '1';
+    if (!on && !await confirmBox('Turn Wi-Fi off?', 'All traffic then goes over the network cable (faster and steadier). Wi-Fi stays off after a restart until you turn it on here. Only possible while the cable is connected.', 'Turn off')) return;
+    try { await api('net_wifi', { on: on ? '1' : '0' }); toast(on ? 'Wi-Fi on' : 'Wi-Fi off — using the cable'); setTimeout(loadNet, 1500); } catch (e) { toast(e.message); }
+  });
 }
 async function netDialog(n) {
   const cur = n.fixed || (n.ips[0] || '').split('/')[0];

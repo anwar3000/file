@@ -405,6 +405,12 @@ try {
         list($rc, $out) = root_run('picloud-net', ['set', param('iface'), $mode, param('ip')]); $o = explode("\n", trim($out));
         if ($rc !== 0) fail(trim(implode(' ', $o)) ?: 'Could not change the network', 400);
         json_out(['ok' => true, 'seconds' => 120]);
+    case 'net_wifi':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        list($rc, $out) = root_run('picloud-net', ['wifi', param('on') === '1' ? 'on' : 'off']);
+        if ($rc !== 0) fail(trim($out) ?: 'Could not change Wi-Fi', 400);
+        json_out(['ok' => true]);
     case 'net_confirm':
         require_admin();
         list($rc) = root_run('picloud-net', ['confirm']);

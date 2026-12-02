@@ -74,6 +74,30 @@ class _NetScreenState extends State<NetScreen> {
     }
   }
 
+  Future<void> _wifi(bool on) async {
+    if (!on) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Turn Wi-Fi off?'),
+          content: const Text('All traffic then goes over the network cable (faster and steadier). Wi-Fi stays off after a restart until you turn it on here. Only possible while the cable is connected.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Turn off')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    try {
+      await Api.I.post('net_wifi', {'on': on ? '1' : '0'});
+      _toast(on ? 'Wi-Fi on' : 'Wi-Fi off — using the cable');
+      Future.delayed(const Duration(milliseconds: 1500), _load);
+    } catch (e) {
+      _toast('$e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = d?['pending'];
@@ -109,7 +133,14 @@ class _NetScreenState extends State<NetScreen> {
                 title: Text('${n['type'] == 'wifi' ? 'Wi-Fi' : 'Cable (Ethernet)'} · ${n['mode'] == 'static' ? 'Fixed' : 'Automatic'}'),
                 subtitle: Text('${(n['ips'] as List).isEmpty ? 'no address' : (n['ips'] as List).map((x) => (x as String).split('/')[0]).join(', ')}'
                     '${(n['ssid'] ?? '') != '' ? ' · ${n['ssid']}' : ''}${n['default'] == true ? ' · in use' : ''}${n['up'] == true ? '' : ' · not connected'}'),
-                trailing: TextButton(onPressed: () => _change(n), child: const Text('Change')),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (n['type'] == 'wifi')
+                    Switch(
+                      value: d?['wifiOff'] != true,
+                      onChanged: (on) => _wifi(on),
+                    ),
+                  TextButton(onPressed: () => _change(n), child: const Text('Change')),
+                ]),
               ),
             ),
           if (d != null)
