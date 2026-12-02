@@ -11,7 +11,7 @@ Personal file manager + cloud storage: Android app (Flutter) + web app, on the o
 - `android-app/` — Flutter 3.24.5 app; APK is built and released by `.github/workflows/build-apk.yml` on every push to main.
 
 ## The server
-- Ubuntu Server (hostname `cloud`, LAN 192.168.10.112), public URL https://cloud.thepetals.cc (cloudflared token tunnel → http://localhost:4046; Apache serves the same site on 4045 and 4046). A second service `cloudflared-pi` runs the old Pi tunnel (config /etc/cloudflared/pi-tunnel.yml) for the websites still on the Pi (192.168.10.250).
+- Ubuntu Server (hostname `cloud`, LAN 192.168.10.251 (static, netplan; was .112 by DHCP)), public URL https://cloud.thepetals.cc (cloudflared token tunnel → http://localhost:4046; Apache serves the same site on 4045 and 4046). A second service `cloudflared-pi` runs the old Pi tunnel (config /etc/cloudflared/pi-tunnel.yml) for the websites still on the Pi (192.168.10.250).
 - Data: `/srv/picloud/files` (drive "Main", on the NVMe) and `/srv/picloud/system` (users, drives.json, albums, tv, fingerprints, thumbs, perf log).
 - HDD (4.5 TB WD, exFAT): partitions mounted by `/etc/fstab` UUID at `/mnt/disk1` (WD 01), `/mnt/disk2` (Disk 02, photo backup), `/mnt/disk3` (Disk 03).
 - Plugged-in disks are auto-mounted under `/media/picloud/<label>` and appear as orange "USB …" drives.
