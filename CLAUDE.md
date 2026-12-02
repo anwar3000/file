@@ -7,7 +7,7 @@ Personal file manager + cloud storage: Android app (Flutter) + web app, on the o
   `api.php` (all actions), `lib.php` (helpers), `config.php` (APP_VERSION etc.), `index.html` / `app.js` / `style.css` (web UI),
   CLI jobs: `fpscan.php`, `gdrive_cron.php`, `tvsync.php`, `import.php`, `perf.php` (blocked from the web in `pi-setup/picloud.conf`).
 - `pi-setup/` — `install.sh` (idempotent: apt deps, Apache vhost on ports 4045 (Cloudflare) + 4046 (LAN browsers), cron, watchdog,
-  minidlna, auto-mount udev rule, root helper queue `picloud-rootq` (Apache is sandboxed on Ubuntu 26.04: no sudo, so admin helpers run via SYS_DIR/rootq + picloud-rootq.path)), `picloud-net`, `picloud-automount`, `picloud-prepare`, `picloud-watchdog`, `picloud-health`, `migrate.sh`, `add-drive.sh`.
+  minidlna, auto-mount udev rule, root helper queue `picloud-rootq` (Apache is sandboxed on Ubuntu 26.04: no sudo, so admin helpers run via SYS_DIR/rootq + picloud-rootq.path)), `picloud-net`, `picloud-automount`, `picloud-prepare`, `picloud-watchdog`, `picloud-health`, `migrate.sh`, `add-drive.sh`, `jellyfin.sh` (optional Jellyfin media server in Docker on port 8096, drives mounted read-only).
 - `android-app/` — Flutter 3.24.5 app; APK is built and released by `.github/workflows/build-apk.yml` on every push to main.
 
 ## The server

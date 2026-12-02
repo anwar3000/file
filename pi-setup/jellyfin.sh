@@ -1,0 +1,40 @@
+#!/bin/bash
+# Jellyfin media server next to Pi Cloud (Netflix-style library for the TV, phone and browser).
+#   sudo bash pi-setup/jellyfin.sh            install / update
+#   sudo bash pi-setup/jellyfin.sh remove     stop and remove (your videos are not touched)
+# Runs in Docker (works on every Ubuntu version). Your drives are shared READ-ONLY:
+# Jellyfin can show and play everything but can never change or delete your files.
+# Then open http://<server>:8096 and add libraries from /media/...
+set -e
+[ "$(id -u)" = 0 ] || { echo "Run with sudo"; exit 1; }
+if [ "$1" = remove ]; then
+  docker rm -f jellyfin 2>/dev/null || true
+  echo "Jellyfin removed. Its settings stay in /srv/jellyfin (delete that folder yourself if you want)."; exit 0
+fi
+
+command -v docker >/dev/null || { apt-get update -qq; apt-get install -y docker.io; }
+systemctl enable --now docker >/dev/null
+mkdir -p /srv/jellyfin/config /srv/jellyfin/cache /media/picloud
+
+# hardware video decoding/encoding (Intel / AMD graphics) if present: smooth playback on weak TV sticks
+DEV=""; [ -d /dev/dri ] && DEV="--device /dev/dri:/dev/dri"
+RENDER_GID=$(getent group render | cut -d: -f3); [ -n "$RENDER_GID" ] && DEV="$DEV --group-add $RENDER_GID"
+
+docker pull jellyfin/jellyfin:latest
+docker rm -f jellyfin 2>/dev/null || true
+docker run -d --name jellyfin --restart unless-stopped --network host \
+  --cpu-shares 512 \
+  -v /srv/jellyfin/config:/config -v /srv/jellyfin/cache:/cache \
+  -v /srv/picloud/files:/media/Main:ro \
+  --mount type=bind,source=/mnt,target=/media/disks,readonly,bind-propagation=rslave \
+  --mount type=bind,source=/media/picloud,target=/media/usb,readonly,bind-propagation=rslave \
+  $DEV jellyfin/jellyfin:latest >/dev/null
+
+IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
+echo
+echo "Jellyfin is starting (first start takes ~1 minute)."
+echo "  Open:  http://${IP:-<server-ip>}:8096   -> create your Jellyfin user"
+echo "  Add libraries (Dashboard -> Libraries -> Add):"
+echo "     /media/disks/disk1   /media/disks/disk2   /media/disks/disk3   /media/Main   (/media/usb for plugged-in disks)"
+[ -n "$RENDER_GID" ] && echo "  Hardware transcoding: Dashboard -> Playback -> Transcoding -> VAAPI (AMD/Intel), device /dev/dri/renderD128"
+echo "  TV: install the 'Jellyfin' app on Fire TV / Android TV / Apple TV and enter this address."
