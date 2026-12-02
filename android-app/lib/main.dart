@@ -27,7 +27,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.7.6';
+const appVersion = '1.7.7';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -434,7 +434,8 @@ class FilesPageState extends State<FilesPage> {
     if (dest == null) return;
     try {
       await Transfer.track(move ? 'Moving ${paths.length} item(s)…' : 'Copying ${paths.length} item(s)…',
-          () => move ? Api.I.move(paths, dest) : Api.I.copy(paths, dest));
+          () => move ? Api.I.move(paths, dest) : Api.I.copy(paths, dest),
+          onStop: () async { await Api.I.get('copy_stop'); });
       if (mounted) toast(context, move ? 'Moved' : 'Copied');
       _load();
     } catch (e) { if (mounted) toast(context, '$e'); }

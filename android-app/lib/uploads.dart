@@ -52,6 +52,8 @@ class Transfer extends ChangeNotifier {
   Timer? _clear;
   /// Bytes still to send (set by the upload centre) for "time left"
   int Function()? remaining;
+  /// What the Stop button does for the running transfer (null = no Stop button)
+  Future<void> Function()? stopAction;
 
   int get elapsed => DateTime.now().difference(started).inSeconds;
   int? get eta {
@@ -116,11 +118,13 @@ class Transfer extends ChangeNotifier {
   }
 
   /// Wraps a server-side job (copy / move / delete) so the load strip shows while it runs.
-  static Future<T> track<T>(String what, Future<T> Function() job) async {
+  static Future<T> track<T>(String what, Future<T> Function() job, {Future<void> Function()? onStop}) async {
     I.begin(what);
+    if (onStop != null) I.stopAction = onStop;
     try {
       return await job();
     } finally {
+      if (onStop != null) I.stopAction = null;
       I.end();
     }
   }
@@ -173,6 +177,22 @@ class LoadStrip extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(child: Text(t.label, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis)),
               if (t.speed > 0) Text('${fmtSize(t.speed.round())}/s', style: const TextStyle(color: Brand.gold2, fontSize: 12, fontWeight: FontWeight.bold)),
+              if (t.stopAction != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: SizedBox(
+                    height: 28,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.red, padding: const EdgeInsets.symmetric(horizontal: 10), visualDensity: VisualDensity.compact),
+                      onPressed: () async {
+                        await t.stopAction?.call();
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Stopping… what was already copied is kept')));
+                      },
+                      icon: const Icon(Icons.stop_rounded, size: 16),
+                      label: const Text('Stop', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ),
             ]),
             const SizedBox(height: 4),
             Align(
@@ -233,6 +253,19 @@ class UploadCenter extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _stop = false;
+
+  /// Stop uploading: the current file stops after its current piece, waiting files are marked "Stopped"
+  /// (tap "Retry failed" later to continue where it stopped).
+  void stop() {
+    if (!running) return;
+    _stop = true;
+    for (final i in items.where((i) => !i.done && !i.failed && i.status == 'Waiting')) {
+      i..failed = true..status = 'Stopped';
+    }
+    notifyListeners();
+  }
+
   void addFiles(List<UpItem> list) {
     items.addAll(list);
     notifyListeners();
@@ -242,11 +275,13 @@ class UploadCenter extends ChangeNotifier {
   Future<void> _run() async {
     if (running) return;
     running = true;
+    _stop = false;
     Transfer.I.begin('Uploading…');
+    Transfer.I.stopAction = () async => stop();
     try {
       while (true) {
         final batch = items.where((i) => !i.done && !i.failed && i.status == 'Waiting').take(40).toList();
-        if (batch.isEmpty) break;
+        if (batch.isEmpty || _stop) break;
         // 1) fingerprint + ask the server which files it already has (anywhere) → skip those
         final fps = <String, UpItem>{};
         for (final it in batch) {
@@ -275,12 +310,13 @@ class UploadCenter extends ChangeNotifier {
         // 2) upload the rest
         for (final it in batch) {
           if (it.done || it.failed) continue;
+          if (_stop) { it..failed = true..status = 'Stopped'; continue; }
           it.status = 'Uploading';
           Transfer.I.label = 'Uploading ${it.name}';
           int last = 0;
           try {
             await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime,
-                id: Api.hashId('${it.folder}|${it.name}|${it.size}'), onProgress: (s, t) {
+                id: Api.hashId('${it.folder}|${it.name}|${it.size}'), cancelled: () => _stop, onProgress: (s, t) {
               Transfer.I.addBytes(max(0, s - last));
               last = s;
               it.progress = t == 0 ? 1 : s / t;
@@ -295,13 +331,14 @@ class UploadCenter extends ChangeNotifier {
           } catch (e) {
             it
               ..failed = true
-              ..status = '$e';
+              ..status = _stop ? 'Stopped' : '$e';
           }
           notifyListeners();
         }
       }
     } finally {
       running = false;
+      Transfer.I.stopAction = null;
       Transfer.I.end();
       notifyListeners();
     }
@@ -378,7 +415,8 @@ class UploadSheet extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
               child: Row(children: [
                 const Expanded(child: Text('Uploads', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-                if (u.failed > 0) TextButton(onPressed: u.retryFailed, child: const Text('Retry failed')),
+                if (u.running) TextButton(onPressed: u.stop, child: const Text('Stop', style: TextStyle(color: Colors.red))),
+                if (u.failed > 0 && !u.running) TextButton(onPressed: u.retryFailed, child: Text(u.items.any((i) => i.status == 'Stopped') ? 'Continue' : 'Retry failed')),
                 if (!u.running) TextButton(onPressed: () { u.clearFinished(); Navigator.pop(context); }, child: const Text('Clear')),
               ]),
             ),

@@ -128,6 +128,10 @@ class Api {
     } catch (_) {
       j = {'error': 'Server error (${r.statusCode})'};
     }
+    if (r.statusCode == 524) {
+      // Cloudflare stops waiting after 100 s, but the server keeps working (big copy / move)
+      throw ApiError('Still working on the server — it continues in the background. Pull down to refresh in a while.', 524, j);
+    }
     if (r.statusCode >= 520 && r.statusCode <= 530) {
       // Cloudflare can't reach the server: try the home address in case we're at home
       if (!usingLocal && localServer.isNotEmpty) detectLocal();
@@ -150,10 +154,11 @@ class Api {
         return _handle(r);
       });
 
-  Future<Map<String, dynamic>> post(String action, Map<String, dynamic> body) => _retry(() async {
+  // Long jobs (copy / move) are never retried automatically: a retry would start the job a second time.
+  Future<Map<String, dynamic>> post(String action, Map<String, dynamic> body, [Duration timeout = const Duration(seconds: 60)]) => _retry(tries: timeout > const Duration(seconds: 60) ? 1 : 3, () async {
         final r = await _client
             .post(_u(action), headers: {..._h, 'Content-Type': 'application/json'}, body: jsonEncode(body))
-            .timeout(const Duration(seconds: 60));
+            .timeout(timeout);
         return _handle(r);
       });
 
@@ -209,8 +214,8 @@ class Api {
   Future<void> mkdir(String path, String name) => post('mkdir', {'path': path, 'name': name});
   Future<void> rename(String path, String name) => post('rename', {'path': path, 'name': name});
   Future<void> delete(List<String> paths) => post('delete', {'paths': paths});
-  Future<void> move(List<String> paths, String dest) => post('move', {'paths': paths, 'dest': dest});
-  Future<void> copy(List<String> paths, String dest) => post('copy', {'paths': paths, 'dest': dest});
+  Future<void> move(List<String> paths, String dest) => post('move', {'paths': paths, 'dest': dest}, const Duration(hours: 3));
+  Future<void> copy(List<String> paths, String dest) => post('copy', {'paths': paths, 'dest': dest}, const Duration(hours: 3));
 
   Future<String> shareLink(String path) async {
     final j = await post('share_create', {'path': path});

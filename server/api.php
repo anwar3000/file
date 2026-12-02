@@ -98,9 +98,16 @@ try {
         albums_path_changed($u, $rel, (dirname($rel) === '.' ? '' : dirname($rel) . '/') . $name);
         json_out(['ok' => true]);
 
+    case 'copy_stop':
+        // Stop a running copy / move of this user (files already copied are kept)
+        $u = require_user();
+        @touch(copy_stop_file($u));
+        json_out(['ok' => true]);
     case 'move':
     case 'copy':
         $u = require_user();
+        @set_time_limit(0); ignore_user_abort(true);
+        $GLOBALS['COPY_STOP'] = copy_stop_file($u); @unlink($GLOBALS['COPY_STOP']);
         $dest = abs_path($u, clean_rel(param('dest')));
         if (!is_dir($dest)) fail('Destination folder not found', 404);
         $paths = param_list('paths');

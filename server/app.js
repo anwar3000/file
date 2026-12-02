@@ -299,7 +299,9 @@ async function pickFolder(title) {
 async function moveCopy(paths, mode) {
   const dest = await pickFolder((mode === 'move' ? 'Move' : 'Copy') + ' ' + paths.length + ' item(s) to…');
   if (dest === null || dest === undefined) return;
-  try { await busy(mode === 'move' ? 'Moving…' : 'Copying…', () => api(mode, { paths, dest })); toast(mode === 'move' ? 'Moved' : 'Copied'); load(); } catch (e) { toast(e.message); }
+  stopAction = () => api('copy_stop', null, 'GET');
+  try { await busy(mode === 'move' ? 'Moving…' : 'Copying…', () => api(mode, { paths, dest })); toast(mode === 'move' ? 'Moved' : 'Copied'); } catch (e) { toast(e.message); }
+  stopAction = null; load();
 }
 async function download(path) {
   try {
@@ -384,19 +386,31 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- live server load while transferring ----------
 let lsTimer = null, busyN = 0, bytesWin = [];
-let sess = { start: 0, bytes: 0 }, statTimer = null;
+let sess = { start: 0, bytes: 0 }, statTimer = null, stopAction = null, upStopped = false;
+const upXhrs = new Set();
+async function stopTransfers() {
+  if (stopAction) { try { await stopAction(); toast('Stopping… files already copied are kept'); } catch (e) {} }
+  if (queue.length || active) {
+    upStopped = true;
+    queue.splice(0).forEach(j => { j.el.classList.add('bad'); j.el.querySelector('.st').textContent = 'Stopped'; });
+    upXhrs.forEach(x => x.abort());
+    toast('Uploads stopped');
+  }
+}
 const runningJobs = new Set();
 function fmtDur(ms) { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; }
 function remainingBytes() { let r = 0; queue.forEach(j => r += j.f.size); runningJobs.forEach(j => r += Math.max(0, j.f.size - (j.sent || 0))); return r; }
 function showStats() {
   const el = $('#upStats'); if (!el) return;
   const sp = speed(), el2 = Date.now() - sess.start, rem = remainingBytes();
-  if (!sess.bytes && !rem) { el.className = 'upstats hidden'; return; }
+  if (!sess.bytes && !rem && !stopAction) { el.className = 'upstats hidden'; return; }
   el.className = 'upstats';
-  el.innerHTML = `<span><b>${fmtSize(Math.round(sp))}/s</b> speed</span><span><b>${fmtSize(sess.bytes)}</b> sent</span><span><b>${fmtDur(el2)}</b> elapsed</span>` +
+  el.innerHTML = `<button class="btn sm danger" id="xferStop" style="margin-left:auto;order:9">■ Stop</button><span><b>${fmtSize(Math.round(sp))}/s</b> speed</span><span><b>${fmtSize(sess.bytes)}</b> sent</span><span><b>${fmtDur(el2)}</b> elapsed</span>` +
     (rem > 0 && sp > 0 ? `<span><b>~${fmtDur(rem / sp * 1000)}</b> left</span>` : '');
+  $('#xferStop').onclick = stopTransfers;
 }
 function busyStart(label) {
+  if (busyN === 0) { upStopped = false; }
   if (busyN === 0) { sess = { start: Date.now(), bytes: 0 }; clearInterval(statTimer); statTimer = setInterval(showStats, 1000); showStats(); }
   busyN++;
   $('#upPanel').classList.remove('hidden');
@@ -490,7 +504,9 @@ function sendChunk(job, offset, blob) {
     fd.append('mtime', Math.floor(job.f.lastModified / 1000));
     fd.append('file', blob, 'chunk');
     const x = new XMLHttpRequest();
-    x.open('POST', API + '?action=upload');
+    x.open('POST', API + '?action=upload'); upXhrs.add(x);
+    x.onloadend = () => upXhrs.delete(x);
+    x.onabort = () => { const er = new Error('Stopped'); er.status = -1; reject(er); };
     x.setRequestHeader('Authorization', 'Bearer ' + token);
     let sent = 0;
     x.upload.onprogress = (e) => { addBytes(e.loaded - sent); sent = e.loaded; setProg(job, offset + e.loaded); };
@@ -533,6 +549,7 @@ async function runUpload(job) {
       offset = j.received;
     } catch (e) {
       if (e.status === 409 && e.data && typeof e.data.received === 'number') { offset = e.data.received; continue; }
+      if (e.status === -1 || upStopped) { st.textContent = 'Stopped'; job.el.classList.add('bad'); return; }
       if (e.status === 401) { st.textContent = 'Signed out'; job.el.classList.add('bad'); return; }
       if (++tries > 6) {
         job.el.classList.add('bad'); st.innerHTML = '<a href="#" class="retry">Retry</a>';

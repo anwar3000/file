@@ -331,12 +331,28 @@ function delete_any($p) {
         if (!@unlink($p)) fail('Could not delete ' . basename($p), 500);
     }
 }
+// "Stop" for copy / move: the apps create this flag file; copying stops after the current 32 MB piece
+function copy_stop_file($u) { return SYS_DIR . '/copystop-' . md5($u['name']); }
+function copy_check_stop() {
+    $f = $GLOBALS['COPY_STOP'] ?? null;
+    if ($f && is_file($f)) { @unlink($f); fail('Stopped — files copied before stopping are kept', 409); }
+}
 function copy_any($src, $dst) {
+    copy_check_stop();
     if (is_dir($src)) {
         @mkdir($dst, 0775);
         foreach (scandir($src) as $n) if ($n !== '.' && $n !== '..') copy_any($src . '/' . $n, $dst . '/' . $n);
     } else {
-        if (!@copy($src, $dst)) fail('Copy failed: ' . basename($src), 500);
+        $in = @fopen($src, 'rb'); $out = $in ? @fopen($dst, 'wb') : false;
+        if (!$in || !$out) fail('Copy failed: ' . basename($src), 500);
+        while (!feof($in)) {
+            $b = fread($in, 32 << 20);
+            if ($b === false || ($b !== '' && fwrite($out, $b) !== strlen($b))) { fclose($in); fclose($out); @unlink($dst); fail('Copy failed: ' . basename($src), 500); }
+            $f = $GLOBALS['COPY_STOP'] ?? null;
+            if ($f && is_file($f)) { fclose($in); fclose($out); @unlink($dst); copy_check_stop(); }
+        }
+        fclose($in); fclose($out);
+        $mt = @filemtime($src); if ($mt) @touch($dst, $mt);
     }
 }
 function dir_size($p) {
