@@ -436,12 +436,17 @@ function send_thumb($f, $max = 320) {
     $t = $dir . '/' . substr($key, 0, 2) . '/' . $key . '.jpg';
     if (!is_file($t)) {
         @mkdir(dirname($t), 0770, true);
-        // At most 2 previews are made at the same time (a Pi freezes if a photo folder starts dozens of ffmpeg jobs)
-        $lock = thumb_slot();
-        if ($lock === null) { http_response_code(503); header('Retry-After: 3'); exit; }
+        // Cheapest first: the small preview cameras store inside the JPEG (no decoding at all)
+        if ($max <= 320 && exif_thumb($f, $t)) { $lock = null; }
+        else {
+            // Busy or low on memory? answer "try again" at once instead of piling up processes (1 GB Pi!)
+            if (mem_available_mb() < 220) { http_response_code(503); header('Retry-After: 5'); exit; }
+            $lock = thumb_slot();
+            if ($lock === null) { http_response_code(503); header('Retry-After: 3'); exit; }
+        }
         clearstatcache(true, $t);
         $ok = is_file($t) || make_thumb($f, $t, $max);   // another request may have made it meanwhile
-        flock($lock, LOCK_UN); fclose($lock);
+        if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
         if (!$ok) { http_response_code(204); exit; }
     }
     while (ob_get_level()) ob_end_clean();
@@ -451,18 +456,37 @@ function send_thumb($f, $max = 320) {
     readfile($t);
     exit;
 }
-// Waits up to ~25 s for one of 2 preview "slots"; returns the held lock, or null if the server is busy
+// One free preview "slot" (1 on servers with < 2 GB RAM, else 2) or null at once if busy — never waits
 function thumb_slot() {
     $dir = SYS_DIR . '/thumbs';
-    for ($i = 0; $i < 100; $i++) {
-        for ($n = 0; $n < 2; $n++) {
-            $h = @fopen("$dir/.slot$n", 'c');
-            if ($h && flock($h, LOCK_EX | LOCK_NB)) return $h;
-            if ($h) fclose($h);
-        }
-        usleep(250000);
+    $slots = mem_total_mb() < 2000 ? 1 : 2;
+    for ($n = 0; $n < $slots; $n++) {
+        $h = @fopen("$dir/.slot$n", 'c');
+        if ($h && flock($h, LOCK_EX | LOCK_NB)) return $h;
+        if ($h) fclose($h);
     }
     return null;
+}
+function meminfo_mb($key) {
+    if (preg_match('/^' . $key . ':\s+(\d+)/m', (string)@file_get_contents('/proc/meminfo'), $m)) return (int)($m[1] / 1024);
+    return 99999;
+}
+function mem_available_mb() { return meminfo_mb('MemAvailable'); }
+function mem_total_mb() { return meminfo_mb('MemTotal'); }
+// Grid thumbnail from the JPEG's built-in preview (a few KB, no decoding), rotated if needed
+function exif_thumb($src, $dst) {
+    if (!function_exists('exif_thumbnail') || media_kind($src) !== 'image') return false;
+    $data = @exif_thumbnail($src, $w, $h);
+    if (!$data || $w < 120) return false;
+    $o = jpeg_orientation($src);
+    if ($o > 1 && function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring($data))) {
+        if ($o == 3) $im = imagerotate($im, 180, 0);
+        elseif ($o == 6) $im = imagerotate($im, -90, 0);
+        elseif ($o == 8) $im = imagerotate($im, 90, 0);
+        $ok = imagejpeg($im, $dst, 80); imagedestroy($im);
+        return $ok;
+    }
+    return @file_put_contents($dst, $data) > 0;
 }
 function ffmpeg_bin() {
     static $ff = null;
@@ -488,13 +512,16 @@ function make_thumb($src, $dst, $max = 320) {
     }
     $info = @getimagesize($src);
     if (!$info) return false;
-    $big = $info[0] * $info[1] > 12000000;          // > 12 MP: too big for PHP's memory on a Pi
+    $big = $info[0] * $info[1] > 4000000;           // > 4 MP: let ffmpeg do it (decodes at reduced size, little memory)
     $o = $info[2] === IMAGETYPE_JPEG ? jpeg_orientation($src) : 1;
     // Large photos (phone cameras, 50-200 MP): ffmpeg scales them with little memory
     if (($big || !function_exists('imagecreatetruecolor')) && $ff !== '') {
         $rot = ['3' => ',transpose=1,transpose=1', '6' => ',transpose=1', '8' => ',transpose=2'];
         $vf = "scale='min($max,iw)':'min($max,ih)':force_original_aspect_ratio=decrease" . (isset($rot[(string)$o]) ? $rot[(string)$o] : '');
-        @shell_exec('nice -n 15 ' . escapeshellarg($ff) . ' -threads 1 -loglevel error -y -noautorotate -i ' . escapeshellarg($src) .
+        // JPEG: decode at 1/2, 1/4 or 1/8 size straight away (memory use drops 4-64x)
+        $lowres = 0;
+        if ($info[2] === IMAGETYPE_JPEG) { $d = max($info[0], $info[1]); while ($lowres < 3 && $d / 2 >= $max) { $d /= 2; $lowres++; } }
+        @shell_exec('nice -n 15 ' . escapeshellarg($ff) . ' -threads 1 -loglevel error -y -noautorotate' . ($lowres ? ' -lowres ' . $lowres : '') . ' -i ' . escapeshellarg($src) .
             ' -frames:v 1 -vf "' . $vf . '" -q:v 3 ' . escapeshellarg($dst) . ' 2>&1');
         if (is_file($dst) && fsize($dst) > 0) return true;
     }

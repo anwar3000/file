@@ -15,6 +15,7 @@ import 'dart:async';
 import 'conn.dart';
 import 'duplicates.dart';
 import 'liveload.dart';
+import 'netimg.dart';
 import 'update.dart';
 import 'photos.dart';
 import 'server.dart';
@@ -22,10 +23,11 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.5.5';
+const appVersion = '1.5.6';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = LimitedHttp(); // max 6 connections to the server
   final loggedIn = await Api.I.restore();
   await BackupService.I.load();
   UploadCenter.I.onAssetDone = BackupService.I.markDone;
@@ -585,8 +587,8 @@ class FilesPageState extends State<FilesPage> {
     if (it.thumb != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(size * 0.22),
-        child: Image.network(Api.I.url(it.thumb!), width: size, height: size, fit: BoxFit.cover, cacheWidth: 320, gaplessPlayback: true,
-            errorBuilder: (_, __, ___) => FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: size)),
+        child: RetryImage(Api.I.url(it.thumb!), width: size, height: size, cacheWidth: 320,
+            fallback: () => FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: size)),
       );
     }
     return FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: size);

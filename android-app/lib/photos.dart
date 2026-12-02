@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'backup.dart';
 import 'conn.dart';
+import 'netimg.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -180,8 +181,8 @@ class _PhotosPageState extends State<PhotosPage> {
       child: Stack(fit: StackFit.expand, children: [
         Container(color: Theme.of(context).colorScheme.surfaceContainerHighest),
         if (it.thumb != null)
-          Image.network(Api.I.url(it.thumb!), fit: BoxFit.cover, cacheWidth: 300, gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => Center(child: FileTypeIcon(name: it.name, type: 'file', kind: it.kind, size: 40))),
+          RetryImage(Api.I.url(it.thumb!), cacheWidth: 300,
+              fallback: () => Center(child: FileTypeIcon(name: it.name, type: 'file', kind: it.kind, size: 40))),
         if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
       ]),
     );
@@ -340,6 +341,8 @@ class _PhotoPage extends StatefulWidget {
 class _PhotoPageState extends State<_PhotoPage> {
   String? url;
   bool full = false;
+  int retries = 0;
+  bool _waiting = false;
 
   @override
   void initState() {
@@ -375,12 +378,21 @@ class _PhotoPageState extends State<_PhotoPage> {
                     loadingBuilder: (_, child, prog) => prog == null
                         ? child
                         : Stack(alignment: Alignment.center, children: [widget.thumb, const CircularProgressIndicator(color: Colors.white)]),
-                    errorBuilder: (_, e, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+                    errorBuilder: (_, e, __) {
+                      // server busy making previews: try again a few times before giving up
+                      if (!full && retries < 5) {
+                        if (!_waiting) { _waiting = true; Future.delayed(Duration(seconds: 3 + retries * 2), () {
+                          if (mounted) setState(() { _waiting = false; retries++; url = '${widget.preview}&r=$retries'; });
+                        }); }
+                        return Stack(alignment: Alignment.center, children: [widget.thumb, const CircularProgressIndicator(color: Colors.white)]);
+                      }
+                      return Column(mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.broken_image_rounded, color: Colors.white54, size: 56),
                       const SizedBox(height: 8),
                       Text(full ? 'Could not show this photo' : 'No preview available', style: const TextStyle(color: Colors.white70)),
                       if (!full) TextButton(onPressed: _loadOriginal, child: const Text('Load original')),
-                    ]),
+                    ]);
+                    },
                   ),
                 ),
               ),

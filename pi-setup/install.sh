@@ -65,6 +65,16 @@ echo 'www-data ALL=(root) NOPASSWD: /usr/local/bin/picloud-prepare' > /etc/sudoe
 chmod 440 /etc/sudoers.d/picloud
 visudo -cf /etc/sudoers.d/picloud >/dev/null || rm -f /etc/sudoers.d/picloud
 
+# Small servers (1 GB RAM): cap Apache processes so many photo requests can't use up all memory
+MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+if [ "$MEM_MB" -lt 2000 ] && [ -f /etc/apache2/mods-available/mpm_prefork.conf ]; then
+  sed -i 's/^\(\s*MaxRequestWorkers\s*\).*/\118/' /etc/apache2/mods-available/mpm_prefork.conf
+fi
+# More swap on 1 GB Pis (Raspberry Pi OS default is only 100 MB)
+if [ "$MEM_MB" -lt 2000 ] && [ -f /etc/dphys-swapfile ] && grep -q '^CONF_SWAPSIZE=100$' /etc/dphys-swapfile; then
+  sed -i 's/^CONF_SWAPSIZE=.*/CONF_SWAPSIZE=1024/' /etc/dphys-swapfile && dphys-swapfile setup && dphys-swapfile swapon
+fi
+
 cp "$HERE/picloud.conf" /etc/apache2/sites-available/picloud.conf
 a2ensite picloud >/dev/null
 apache2ctl configtest
