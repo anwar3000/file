@@ -16,6 +16,7 @@ import 'conn.dart';
 import 'duplicates.dart';
 import 'liveload.dart';
 import 'netimg.dart';
+import 'sharefiles.dart';
 import 'update.dart';
 import 'photos.dart';
 import 'server.dart';
@@ -23,7 +24,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.5.6';
+const appVersion = '1.5.7';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -503,6 +504,10 @@ class FilesPageState extends State<FilesPage> {
             const Divider(),
             ListTile(leading: const Icon(Icons.info_outline_rounded), title: const Text('Info'), subtitle: const Text('Size, contents, date, location'),
                 onTap: () { Navigator.pop(c); _info(it); }),
+            if (!it.isDir) ListTile(leading: const Icon(Icons.share_rounded), title: const Text('Share to an app'), subtitle: const Text('Edit in Snapseed, send on WhatsApp…'),
+                onTap: () { Navigator.pop(c); ShareFiles.share(context, [it]); }),
+            if (!it.isDir) ListTile(leading: const Icon(Icons.open_in_new_rounded), title: const Text('Open with…'),
+                onTap: () { Navigator.pop(c); ShareFiles.openWith(context, it); }),
             if (!it.isDir) ListTile(leading: const Icon(Icons.download_rounded), title: const Text('Download & open'), onTap: () { Navigator.pop(c); _downloadAndOpen(it); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.play_circle_rounded), title: const Text('Play (stream)'), onTap: () { Navigator.pop(c); _stream(it); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
@@ -704,6 +709,8 @@ class FilesPageState extends State<FilesPage> {
             Expanded(child: Text('${selected.length} selected', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
             IconButton(tooltip: 'Select all', icon: const Icon(Icons.select_all_rounded),
                 onPressed: () => setState(() => selected.addAll(items.where((i) => !i.isDrive).map((i) => i.path)))),
+            IconButton(tooltip: 'Share to an app', icon: const Icon(Icons.share_rounded),
+                onPressed: () => ShareFiles.share(context, items.where((i) => selected.contains(i.path)).toList())),
             IconButton(tooltip: 'Add to TV', icon: const Icon(Icons.tv_rounded), onPressed: () => _addToTv(selected.toList())),
             IconButton(tooltip: 'Move', icon: const Icon(Icons.drive_file_move_rounded), onPressed: () => _moveCopy(selected.toList(), true)),
             IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy_rounded), onPressed: () => _moveCopy(selected.toList(), false)),

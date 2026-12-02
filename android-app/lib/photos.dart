@@ -7,6 +7,7 @@ import 'api.dart';
 import 'backup.dart';
 import 'conn.dart';
 import 'netimg.dart';
+import 'sharefiles.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -289,6 +290,8 @@ class _MediaViewerState extends State<MediaViewer> {
         foregroundColor: Colors.white,
         title: Text(it.name, style: const TextStyle(fontSize: 15)),
         actions: [
+          IconButton(icon: const Icon(Icons.share_rounded), tooltip: 'Share to an app (edit, send…)', onPressed: () => ShareFiles.share(context, [it])),
+          IconButton(icon: const Icon(Icons.open_in_new_rounded), tooltip: 'Open with…', onPressed: () => ShareFiles.openWith(context, it)),
           if (it.kind == 'video')
             IconButton(icon: const Icon(Icons.tv_rounded), tooltip: 'Add to TV', onPressed: () async {
               await Api.I.tvAdd([it.path]);
@@ -301,6 +304,7 @@ class _MediaViewerState extends State<MediaViewer> {
           }),
         ],
       ),
+      bottomNavigationBar: const LoadStrip(),
       body: PageView.builder(
         controller: pc,
         itemCount: widget.items.length,
