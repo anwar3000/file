@@ -7,6 +7,11 @@ import 'theme.dart';
 const kUsbColor = Color(0xFFF97316);
 const kUsbGradient = [Color(0xFFFB923C), Color(0xFFEA580C)];
 
+String fmtDur(int s) {
+  final h = s ~/ 3600, m = s % 3600 ~/ 60, x = s % 60;
+  return h > 0 ? '${h}h ${m}m' : m > 0 ? '${m}m ${x}s' : '${x}s';
+}
+
 void _toast(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
 class UsbActions {
@@ -151,6 +156,15 @@ class ImportCard extends StatelessWidget {
                     '${j['copied']} copied · ${j['skipped']} already in Pi Cloud${(j['errors'] ?? 0) > 0 ? ' · ${j['errors']} errors' : ''}',
             style: const TextStyle(fontSize: 12),
           ),
+          if (files > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${fmtSize((j['speed'] as num? ?? 0).toInt())}/s ${running ? 'speed' : 'average'} · ${fmtDur((j['elapsed'] as num? ?? 0).toInt())} ${running ? 'elapsed' : 'taken'}'
+                '${running && (j['eta'] as num? ?? 0) > 0 ? ' · ~${fmtDur((j['eta'] as num).toInt())} left' : ''}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kUsbColor),
+              ),
+            ),
           if (running && (j['current'] ?? '') != '')
             Text('${j['current']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
         ]),

@@ -45,10 +45,24 @@ class Transfer extends ChangeNotifier {
   double? load;
   final List<(DateTime, int)> _samples = [];
   Timer? _poll;
+  // this transfer session: started, bytes moved, finished summary
+  DateTime started = DateTime.now();
+  int moved = 0;
+  String? summary;
+  Timer? _clear;
+  /// Bytes still to send (set by the upload centre) for "time left"
+  int Function()? remaining;
+
+  int get elapsed => DateTime.now().difference(started).inSeconds;
+  int? get eta {
+    final r = remaining?.call() ?? 0;
+    return r > 0 && speed > 0 ? (r / speed).round() : null;
+  }
 
   bool get active => _active > 0;
 
   void begin(String what) {
+    if (_active == 0) { started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); }
     _active++;
     label = what;
     _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _fetchLoad());
@@ -61,6 +75,12 @@ class Transfer extends ChangeNotifier {
     if (_active == 0) {
       _poll?.cancel();
       _poll = null;
+      if (moved > 0) {
+        final secs = max(1, elapsed);
+        summary = '✓ ${fmtSize(moved)} in ${_dur(secs)} · average ${fmtSize(moved ~/ secs)}/s';
+        _clear?.cancel();
+        _clear = Timer(const Duration(seconds: 20), () { summary = null; notifyListeners(); });
+      }
       speed = 0;
       _samples.clear();
     }
@@ -69,6 +89,7 @@ class Transfer extends ChangeNotifier {
 
   void addBytes(int n) {
     final now = DateTime.now();
+    moved += n;
     _samples.add((now, n));
     _samples.removeWhere((s) => now.difference(s.$1).inMilliseconds > 3000);
     final total = _samples.fold<int>(0, (a, s) => a + s.$2);
@@ -76,6 +97,12 @@ class Transfer extends ChangeNotifier {
     speed = total * 1000 / span;
     notifyListeners();
   }
+
+  static String _dur(int s) {
+    final h = s ~/ 3600, m = s % 3600 ~/ 60, x = s % 60;
+    return h > 0 ? '${h}h ${m}m' : m > 0 ? '${m}m ${x}s' : '${x}s';
+  }
+  static String dur(int s) => _dur(s);
 
   Future<void> _fetchLoad() async {
     try {
@@ -108,7 +135,15 @@ class LoadStrip extends StatelessWidget {
       listenable: Transfer.I,
       builder: (context, _) {
         final t = Transfer.I;
-        if (!t.active) return const SizedBox.shrink();
+        if (!t.active) {
+          if (t.summary == null) return const SizedBox.shrink();
+          return Container(
+            margin: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: Colors.green.withOpacity(0.15), borderRadius: BorderRadius.circular(14)),
+            child: Text(t.summary!, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
+          );
+        }
         Widget chip(IconData ic, String label, int? v, {String unit = '%', double maxV = 100}) {
           final p = v == null ? 0.0 : v / maxV * 100;
           return Expanded(
@@ -139,6 +174,14 @@ class LoadStrip extends StatelessWidget {
               Expanded(child: Text(t.label, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis)),
               if (t.speed > 0) Text('${fmtSize(t.speed.round())}/s', style: const TextStyle(color: Brand.gold2, fontSize: 12, fontWeight: FontWeight.bold)),
             ]),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '${fmtSize(t.moved)} sent · ${Transfer.dur(t.elapsed)} elapsed${t.eta != null ? ' · ~${Transfer.dur(t.eta!)} left' : ''}',
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+            ),
             const SizedBox(height: 6),
             Row(children: [
               chip(Icons.memory, 'CPU', t.cpu),
@@ -170,7 +213,11 @@ class UpItem {
 
 class UploadCenter extends ChangeNotifier {
   static final UploadCenter I = UploadCenter._();
-  UploadCenter._();
+  UploadCenter._() {
+    Transfer.I.remaining = () => running
+        ? items.where((i) => !i.done && !i.failed).fold<int>(0, (a, i) => a + (i.size * (1 - i.progress)).round())
+        : 0;
+  }
 
   final List<UpItem> items = [];
   bool running = false;

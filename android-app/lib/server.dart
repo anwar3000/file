@@ -10,8 +10,9 @@ import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
 import 'usbdisks.dart';
+import 'perf.dart';
 
-const kAppVersion = '1.7.1';
+const kAppVersion = '1.7.2';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -194,11 +195,13 @@ class _ServerScreenState extends State<ServerScreen> {
           : RefreshIndicator(
               onRefresh: () => _load(full: true),
               child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-                // compact live tiles in one row (half the old height)
-                SizedBox(
+                // compact live tiles in one row (half the old height) — tap for graphs
+                GestureDetector(
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PerfScreen())),
+                  child: SizedBox(
                   height: MediaQuery.of(context).size.width > 600 ? 84 : 74,
                   child: Row(children: [for (final c in _cards(s)) Expanded(child: c)]),
-                ),
+                )),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
                   child: Text('${s['model']} · up ${_uptime(s['uptime'] ?? 0)} · live',
@@ -227,6 +230,17 @@ class _ServerScreenState extends State<ServerScreen> {
                 _connectionCard(),
                 _appCard(),
                 const _Header('Tools'),
+                Card(
+                  child: ListTile(
+                    leading: Container(width: 40, height: 40,
+                        decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF06B6D4)]), borderRadius: BorderRadius.circular(11)),
+                        child: const Icon(Icons.show_chart_rounded, color: Colors.white)),
+                    title: const Text('Performance graphs'),
+                    subtitle: const Text('CPU, RAM, network, disk, temperature: live and last 7 days'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PerfScreen())),
+                  ),
+                ),
                 if (admin)
                   Card(
                     child: ListTile(
