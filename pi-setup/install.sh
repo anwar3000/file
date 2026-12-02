@@ -144,6 +144,9 @@ inotify=yes
 wide_links=yes
 notify_interval=300
 DLNA
+  # stream over the cable when there is one (much smoother than the server's Wi-Fi)
+  ETHIF=$(for i in /sys/class/net/en* /sys/class/net/eth*; do [ -e "$i/carrier" ] && [ "$(cat $i/carrier 2>/dev/null)" = 1 ] && basename "$i"; done | head -1)
+  [ -n "$ETHIF" ] && echo "network_interface=$ETHIF" >> /etc/minidlna.conf
   # minidlna must be able to read the drives the links point to
   usermod -a -G www-data minidlna 2>/dev/null || true
   sudo -u www-data php "$WEB/tvsync.php"
