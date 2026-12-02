@@ -141,6 +141,13 @@ class _PhotosPageState extends State<PhotosPage> {
                     ),
                     IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                         onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
+                    IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_rounded, color: Colors.red),
+                        onPressed: () async {
+                          final list = items.where((i) => sel.contains(i.path)).toList();
+                          if (await confirmDeleteMedia(context, list) && mounted) {
+                            setState(() { items.removeWhere((i) => sel.contains(i.path)); total -= list.length; sel.clear(); });
+                          }
+                        }),
                   ]),
                 ),
               ),
@@ -209,7 +216,9 @@ class _PhotosPageState extends State<PhotosPage> {
     return GestureDetector(
       onTap: () {
         if (sel.isNotEmpty) { setState(() => picked ? sel.remove(it.path) : sel.add(it.path)); return; }
-        Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i)));
+        final before = items.length;
+        Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i)))
+            .then((_) { if (mounted) setState(() => total -= before - items.length); });
       },
       onLongPress: () => setState(() => sel.add(it.path)),
       child: Stack(fit: StackFit.expand, children: [
@@ -332,6 +341,13 @@ class _MediaViewerState extends State<MediaViewer> {
               await Api.I.tvAdd([it.path]);
               if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Added to TV')));
             }),
+          IconButton(icon: const Icon(Icons.delete_rounded, color: Colors.redAccent), tooltip: 'Delete', onPressed: () async {
+            if (!await confirmDeleteMedia(context, [it]) || !mounted) return;
+            widget.items.removeAt(i);
+            if (widget.items.isEmpty) { Navigator.pop(context); return; }
+            setState(() { if (i >= widget.items.length) i = widget.items.length - 1; });
+            pc.jumpToPage(i);
+          }),
           IconButton(icon: const Icon(Icons.link_rounded), tooltip: 'Copy share link', onPressed: () async {
             final l = await Api.I.shareLink(it.path);
             await Clipboard.setData(ClipboardData(text: l));
@@ -447,5 +463,34 @@ class _PhotoPageState extends State<_PhotoPage> {
           ),
         ),
     ]);
+  }
+}
+
+
+/// Asks first, then deletes the given photos/videos from Pi Cloud (the copies on the phone are not touched).
+Future<bool> confirmDeleteMedia(BuildContext context, List<CloudItem> list) async {
+  if (list.isEmpty) return false;
+  final what = list.length == 1 ? '"${list.first.name}"' : '${list.length} items';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.delete_forever_rounded, color: Colors.red, size: 36),
+      title: Text('Delete $what?'),
+      content: const Text('They are deleted from Pi Cloud (and removed from albums and the TV list). '
+          'Photos still on your phone are not touched and will not be backed up again.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  try {
+    await Api.I.delete(list.map((e) => e.path).toList());
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deleted $what')));
+    return true;
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    return false;
   }
 }

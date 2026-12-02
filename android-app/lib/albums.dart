@@ -289,7 +289,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
                       return GestureDetector(
                         onTap: () {
                           if (sel.isNotEmpty) { setState(() => s ? sel.remove(it.path) : sel.add(it.path)); return; }
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i)));
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: items, index: i))).then((_) { if (mounted) setState(() {}); });
                         },
                         onLongPress: () => setState(() => sel.add(it.path)),
                         child: Stack(fit: StackFit.expand, children: [

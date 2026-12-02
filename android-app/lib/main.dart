@@ -25,7 +25,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.6.1';
+const appVersion = '1.6.2';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -484,7 +484,9 @@ class FilesPageState extends State<FilesPage> {
     if (it.isDir) return _go(it.path);
     if (it.kind == 'image' || it.kind == 'video') {
       final media = items.where((i) => i.kind == 'image' || i.kind == 'video').toList();
-      Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: media, index: media.indexOf(it))));
+      final n = media.length;
+      Navigator.push(context, MaterialPageRoute(builder: (_) => MediaViewer(items: media, index: media.indexOf(it))))
+          .then((_) { if (media.length != n && mounted) _load(); });
       return;
     }
     _downloadAndOpen(it);

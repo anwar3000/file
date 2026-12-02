@@ -133,6 +133,7 @@ try {
             if (file_exists($t) || is_link($t)) { gd_note_removed($t, is_dir($t)); delete_any($t); albums_path_changed($u, $rel, null); $n++; }
         }
         remove_dead_shares();
+        tv_sync_dlna();
         json_out(['ok' => true, 'deleted' => $n]);
 
     case 'upload_status':
