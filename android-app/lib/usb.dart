@@ -54,6 +54,7 @@ class UsbBackup extends ChangeNotifier {
   final Map<String, bool> what = {'photos': true, 'videos': true, 'documents': true, 'download': true};
   final List<UsbSource> extra = [];
   final Map<String, String> cardNames = {}; // card / camera (picked folder) -> device name used last time
+  bool showFree = false; // "Free up space" is hidden until switched on (no accidental taps)
   /// per drive: asset id -> [folder, name, size] confirmed on that drive (used to free phone space safely)
   Map<String, Map<String, List>> onDrive = {};
 
@@ -85,6 +86,7 @@ class UsbBackup extends ChangeNotifier {
     try { (jsonDecode(p.getString('usb_what') ?? '{}') as Map).forEach((k, v) => what[k] = v == true); } catch (_) {}
     try { for (final j in (jsonDecode(p.getString('usb_extra') ?? '[]') as List)) { extra.add(UsbSource(j['uri'], j['name'])); } } catch (_) {}
     try { (jsonDecode(p.getString('usb_cards') ?? '{}') as Map).forEach((k, v) => cardNames[k] = '$v'); } catch (_) {}
+    showFree = p.getBool('usb_show_free') ?? false;
     try {
       onDrive = (jsonDecode(await (await _onDriveFile()).readAsString()) as Map)
           .map((k, v) => MapEntry(k as String, (v as Map).map((a, b) => MapEntry(a as String, b as List))));
@@ -98,10 +100,12 @@ class UsbBackup extends ChangeNotifier {
     await p.setString('usb_what', jsonEncode(what));
     await p.setString('usb_extra', jsonEncode(extra.map((e) => e.toJson()).toList()));
     await p.setString('usb_cards', jsonEncode(cardNames));
+    await p.setBool('usb_show_free', showFree);
     try { await (await _onDriveFile()).writeAsString(jsonEncode(onDrive)); } catch (_) {}
   }
 
   Future<void> setWhat(String k, bool v) async { what[k] = v; notifyListeners(); await _save(); }
+  Future<void> setShowFree(bool v) async { showFree = v; notifyListeners(); await _save(); }
 
   /// Which drives are plugged in (and still allowed)?
   Future<void> check() async {
@@ -512,15 +516,37 @@ class _UsbCardState extends State<UsbCard> {
       ),
     );
     if (go == null || go.isEmpty || !mounted) return;
+    final typed = TextEditingController();
     final sure = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Delete ${go.length} photos & videos from this phone?'),
-        content: const Text('They stay on your USB drive (and Pi Cloud). Android will ask you once more.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Delete from phone')),
-        ],
+      barrierDismissible: false,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          icon: const Icon(Icons.warning_amber_rounded, color: Colors.red, size: 36),
+          title: Text('Delete ${go.length} photos & videos from this phone?'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('They stay on your USB drive (and Pi Cloud), but they will be gone from this phone. '
+                'Android will ask you once more.'),
+            const SizedBox(height: 12),
+            const Text('Type DELETE to confirm:', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            TextField(
+              controller: typed,
+              autofocus: true,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(border: OutlineInputBorder(), hintText: 'DELETE'),
+              onChanged: (_) => set(() {}),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: typed.text.trim().toUpperCase() == 'DELETE' ? () => Navigator.pop(c, true) : null,
+              child: const Text('Delete from phone'),
+            ),
+          ],
+        ),
       ),
     );
     if (sure != true) return;
@@ -625,6 +651,12 @@ class _UsbCardState extends State<UsbCard> {
                   ]),
                 ),
                 IconButton(tooltip: 'Check drives', onPressed: u.running ? null : u.check, icon: const Icon(Icons.refresh_rounded)),
+                PopupMenuButton<String>(
+                  onSelected: (_) => u.setShowFree(!u.showFree),
+                  itemBuilder: (_) => [
+                    CheckedPopupMenuItem(value: 'free', checked: u.showFree, child: const Text('Show “Free up space”')),
+                  ],
+                ),
               ]),
               const SizedBox(height: 8),
               if (u.drives.isEmpty)
@@ -682,14 +714,17 @@ class _UsbCardState extends State<UsbCard> {
               if (!u.running && u.drives.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _free,
-                      icon: const Icon(Icons.cleaning_services_rounded),
-                      label: const Text('Free up space'),
+                  if (u.showFree) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                        onPressed: _free,
+                        icon: const Icon(Icons.cleaning_services_rounded),
+                        label: const Text('Free up space'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: _import,
