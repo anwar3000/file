@@ -21,10 +21,13 @@ mkdir -p /srv/jellyfin/config /srv/jellyfin/cache /media/picloud /var/lib/piclou
 DEV=""; [ -d /dev/dri ] && DEV="--device /dev/dri:/dev/dri"
 RENDER_GID=$(getent group render | cut -d: -f3); [ -n "$RENDER_GID" ] && DEV="$DEV --group-add $RENDER_GID"
 
+# never let Jellyfin take the whole machine: leave at least one core (about 25%) for Pi Cloud, backups and the system
+N=$(nproc); LIM=$(( N > 2 ? N * 3 / 4 : 1 ))
+
 docker pull jellyfin/jellyfin:latest
 docker rm -f jellyfin 2>/dev/null || true
 docker run -d --name jellyfin --restart unless-stopped --network host \
-  --cpu-shares 512 \
+  --cpu-shares 512 --cpus $LIM \
   -v /srv/jellyfin/config:/config -v /srv/jellyfin/cache:/cache \
   -v /srv/picloud/files:/media/Main:ro \
   --mount type=bind,source=/mnt,target=/media/disks,readonly,bind-propagation=rslave \
@@ -42,5 +45,6 @@ echo "  Open:  http://${IP:-<server-ip>}:8096   -> create your Jellyfin user"
 echo "  Add libraries (Dashboard -> Libraries -> Add):"
 echo "     /media/TV  = your Pi Cloud TV list (videos you 'Add to TV')"
 echo "     /media/disks/disk1   /media/disks/disk2   /media/disks/disk3   /media/Main   (/media/usb for plugged-in disks)"
+echo "  CPU limit: Jellyfin may use at most $LIM of $N cores."
 [ -n "$RENDER_GID" ] && echo "  Hardware transcoding: Dashboard -> Playback -> Transcoding -> VAAPI (AMD/Intel), device /dev/dri/renderD128"
 echo "  TV: install the 'Jellyfin' app on Fire TV / Android TV / Apple TV and enter this address."
