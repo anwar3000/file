@@ -16,7 +16,7 @@ import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.8';
+const kAppVersion = '1.9.9';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -259,8 +259,8 @@ class _ServerScreenState extends State<ServerScreen> {
                       leading: Container(width: 40, height: 40,
                           decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF4285F4), Color(0xFF34A853)]), borderRadius: BorderRadius.circular(11)),
                           child: const Icon(Icons.add_to_drive_rounded, color: Colors.white)),
-                      title: const Text('Google Drive import'),
-                      subtitle: const Text('Copy everything from Google Drive and keep it'),
+                      title: const Text('Google Drive & Photos import'),
+                      subtitle: const Text('Copy Google Drive, and Google Photos via Takeout'),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GDriveScreen())),
                     ),

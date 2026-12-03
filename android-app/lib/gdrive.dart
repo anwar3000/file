@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'takeout.dart';
 import 'theme.dart';
 
 /// Copy everything from Google Drive to the server (runs on the server with rclone:
@@ -88,7 +89,7 @@ class _GDriveScreenState extends State<GDriveScreen> {
     final drives = Api.I.drives;
     drive ??= (drives.where((d) => d.backup && !d.sd).firstOrNull ?? drives.where((d) => !d.sd).firstOrNull ?? drives.firstOrNull)?.name;
     return Scaffold(
-      appBar: AppBar(title: const Text('Google Drive import')),
+      appBar: AppBar(title: const Text('Google Drive & Photos import')),
       body: s == null
           ? Center(child: error != null ? Padding(padding: const EdgeInsets.all(24), child: Text(error!)) : const CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(14), children: [
@@ -110,11 +111,7 @@ class _GDriveScreenState extends State<GDriveScreen> {
               const SizedBox(height: 8),
               _step1(s),
               _step2(s, drives),
-              const Padding(
-                padding: EdgeInsets.all(8),
-                child: Text('Google Photos is separate from Google Drive and is not included. Keep using phone backup for photos.',
-                    style: TextStyle(color: Colors.grey, fontSize: 12)),
-              ),
+              const TakeoutCard(), // Google Photos: export with Takeout, then import here
             ]),
     );
   }

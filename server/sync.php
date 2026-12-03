@@ -16,6 +16,7 @@ $act = function ($force = 0) use (&$job) {
         'total' => $job['bytes'] ?? 0, 'done' => $job['doneBytes'] ?? 0, 'force' => $force]);
 };
 $end = function ($msg) use (&$job, $save) {
+    if (!empty($GLOBALS['TQ'])) { thumb_queue($GLOBALS['TQ']); $GLOBALS['TQ'] = []; }
     $job['phase'] = $msg; $job['finished'] = time(); $save();
     act_end('sync');
     $ok = strpos($msg, 'Finished') === 0 && empty($job['errors']);
@@ -130,7 +131,10 @@ foreach ($toCloud as $rel => $x) {
     $job['current'] = 'to Pi Cloud: ' . $rel;
     $dst = "$C/$rel";
     if (file_exists($dst)) { $job['errors']++; continue; }
-    if ($copy("$D/$rel", $dst, $x[1])) { fp_put($dst); thumb_queue([$dst]); $M[$rel] = $x[0]; $job['toCloud']++; }
+    if ($copy("$D/$rel", $dst, $x[1])) {
+        fp_put($dst); $M[$rel] = $x[0]; $job['toCloud']++;
+        $GLOBALS['TQ'][] = $dst; if (count($GLOBALS['TQ']) >= 100) { thumb_queue($GLOBALS['TQ']); $GLOBALS['TQ'] = []; }
+    }
     else { $job['errors']++; if (!empty($job['full'])) break; }
     $job['done']++;
 }

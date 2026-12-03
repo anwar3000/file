@@ -553,6 +553,39 @@ try {
         try { st_api('POST', (param('pause') === '1' ? 'system/pause' : 'system/resume') . '?device=' . rawurlencode(param('id'))); } catch (Exception $e) { fail($e->getMessage(), 502); }
         json_out(['ok' => true]);
 
+    // ---- Google Takeout (Google Photos export) import ----
+    case 'takeout_scan':
+        // what is in a folder: Takeout archives and/or an unpacked "Google Photos" folder; suggested target
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $abs = resolve($u, $rel);
+        if ($abs === null || !is_dir($abs)) fail('Folder not found', 404);
+        $arch = []; $bytes = 0;
+        foreach (@scandir($abs) ?: [] as $f) if (preg_match('/\.(zip|tgz|tar\.gz|tar)$/i', $f) && is_file("$abs/$f")) { $arch[] = $f; $bytes += fsize("$abs/$f"); }
+        list($dn) = split_rel($rel);
+        json_out(['archives' => $arch, 'bytes' => $bytes, 'unpacked' => to_photos_dir($abs) !== null, 'target' => "$dn/Google Photos (from Google)"]);
+    case 'takeout_suggest':
+        // where Takeout archives usually are after "Google Drive import": <drive>/<folder>/My Drive/Takeout
+        $u = require_user();
+        $g = gd_job();
+        $cand = [];
+        if (!empty($g['drive'])) $cand[] = clean_rel($g['drive'] . '/' . ($g['folder'] ?? 'Google Drive') . '/My Drive/Takeout');
+        foreach (user_drives($u) as $n => $d) if (empty($d['usb'])) $cand[] = "$n/Google Drive/My Drive/Takeout";
+        foreach ($cand as $c) { $a = resolve($u, $c); if ($a !== null && is_dir($a)) json_out(['path' => $c]); }
+        json_out(['path' => '']);
+    case 'takeout_start':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        to_start($u, param('source'), param('target'), param('skipPhone') !== '0');
+        json_out(['ok' => true]);
+    case 'takeout_status':
+        require_user();
+        json_out(to_status());
+    case 'takeout_stop':
+        require_user();
+        @touch(to_dir() . '/stop');
+        json_out(['ok' => true]);
+
     case 'disks':
         // Every disk except the system disk (for "keep as drive" / format)
         require_admin();

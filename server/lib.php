@@ -1314,6 +1314,84 @@ function st_accept_folders() {
     return $n;
 }
 
+// ================= Google Takeout import (Google Photos export; see takeout.php) =================
+function to_dir() { $d = SYS_DIR . '/takeout'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function to_job() { to_dir(); return load_json('takeout/job.json'); }
+function to_job_save($j) { to_dir(); save_json('takeout/job.json', $j); }
+function to_status() {
+    $j = to_job();
+    if (!$j) return ['running' => false];
+    $j['running'] = !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']);
+    unset($j['pid']);
+    $end = !empty($j['finished']) ? $j['finished'] : time();
+    $j['elapsed'] = max(0, $end - (int)($j['started'] ?? $end));
+    return $j;
+}
+// "Takeout/Google Photos/Album/x.jpg" (also "Google Fotos" etc.) -> "Album/x.jpg"
+function to_rel_in_photos($name) {
+    return preg_match('#(?:^|/)Google (?:Photos|Fotos|Foto|Фото)/(.+)$#u', $name, $m) ? $m[1] : null;
+}
+// the "Google Photos" folder inside an unpacked export, or null
+function to_photos_dir($dir) {
+    $dir = rtrim($dir, '/');
+    if (preg_match('#/Google (Photos|Fotos|Foto)$#', $dir)) return $dir;
+    foreach (['', '/Takeout'] as $sub) foreach (glob($dir . $sub . '/Google {Photos,Fotos,Foto}', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $g) return $g;
+    return null;
+}
+// Google's JSON side file for a photo. Names seen in exports:
+//   IMG_1.jpg.json · IMG_1.jpg.supplemental-metadata.json · long names cut at 46/51 characters (…supplemental-met.json)
+//   IMG_1(1).jpg -> IMG_1.jpg(1).json / IMG_1.jpg.supplemental-metadata(1).json · IMG_1-edited.jpg uses IMG_1.jpg's file
+function to_sidecar($dir, $name, array $jsons) {
+    if (!$jsons) return null;
+    $set = array_flip($jsons);
+    $try = function ($n) use ($set, $jsons) {
+        foreach (["$n.json", "$n.supplemental-metadata.json"] as $c) if (isset($set[$c])) return $c;
+        // cut names: the json's name (without .json) is the start of "<name>.supplemental-metadata"
+        $full = "$n.supplemental-metadata"; $best = null;
+        foreach ($jsons as $j) {
+            $stem = substr($j, 0, -5);
+            if (strlen($stem) >= 10 && strpos($full, $stem) === 0 && (!$best || strlen($stem) > strlen($best) - 5)) $best = $j;
+        }
+        return $best;
+    };
+    if (preg_match('/^(.*)\((\d+)\)(\.[^.]+)$/', $name, $m)) {           // IMG(1).jpg
+        foreach (["{$m[1]}{$m[3]}({$m[2]}).json", "{$m[1]}{$m[3]}.supplemental-metadata({$m[2]}).json"] as $c) if (isset($set[$c])) return $c;
+    }
+    if ($r = $try($name)) return $r;
+    $orig = preg_replace('/-(edited|bearbeitet|modifié)(\.[^.]+)$/i', '$2', $name);
+    if ($orig !== $name && ($r = $try($orig))) return $r;
+    $noext = preg_replace('/\.[^.]+$/', '', $name);                    // some exports: IMG_1.json
+    return isset($set["$noext.json"]) ? "$noext.json" : null;
+}
+function to_taken_time($json) {
+    if (!is_array($json)) return 0;
+    foreach (['photoTakenTime', 'creationTime'] as $k) if (!empty($json[$k]['timestamp']) && (int)$json[$k]['timestamp'] > 86400) return (int)$json[$k]['timestamp'];
+    return 0;
+}
+// only ever used on the import's own temporary folder
+function to_rmtree($p) {
+    if (strpos($p, '/.picloud-takeout-tmp') === false || !file_exists($p)) return;
+    if (is_dir($p) && !is_link($p)) { foreach (scandir($p) as $n) if ($n !== '.' && $n !== '..') to_rmtree("$p/$n"); @rmdir($p); }
+    else @unlink($p);
+}
+function to_start($u, $srcRel, $dstRel, $skipPhone) {
+    $j = to_job();
+    if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('A Takeout import is already running');
+    $srcRel = clean_rel($srcRel); $dstRel = clean_rel($dstRel);
+    $src = resolve($u, $srcRel);
+    if ($src === null || !is_dir($src)) fail('Folder not found', 404);
+    list($dn) = split_rel($dstRel);
+    $drives = user_drives($u);
+    if ($dn === '' || !isset($drives[$dn]) || strpos($dstRel, '/') === false) fail('Pick a folder on a Pi Cloud drive for the photos');
+    if (drive_unmounted($drives[$dn])) fail('Drive "' . $dn . '" is not mounted');
+    @unlink(to_dir() . '/stop');
+    to_job_save(['user' => $u['name'], 'src' => $srcRel, 'dest' => $dstRel, 'started' => time(), 'phase' => 'Starting…', 'finished' => 0]);
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/takeout.php') . ' ' . escapeshellarg($u['name']) . ' '
+         . escapeshellarg($srcRel) . ' ' . escapeshellarg($dstRel) . ' ' . ($skipPhone ? '1' : '0');
+    $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(to_dir() . '/takeout.log') . ' 2>&1 < /dev/null & echo $!'));
+    $j = to_job(); $j['pid'] = $pid; to_job_save($j);
+}
+
 // ================= Performance history (sampled every minute by perf.php from cron) =================
 // Counters since boot: network received / sent, disk read / written (bytes)
 function perf_counters() {
