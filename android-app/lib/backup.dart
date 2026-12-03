@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
 import 'bg.dart';
+import 'usb.dart';
 import 'sortalbums.dart';
 import 'uploads.dart';
 
@@ -116,11 +117,14 @@ class BackupService extends ChangeNotifier {
     return ds.firstWhere((d) => d.name == drive, orElse: () => ds.firstWhere((d) => d.backup, orElse: () => ds.first)).name;
   }
 
-  String folderFor(String driveName, AssetEntity a) {
+  String folderFor(String driveName, AssetEntity a) => '$driveName/${relFolder(a)}';
+
+  /// "Camera Backup/<phone>/<album>/YYYY-MM" — the same layout on the server and on a USB drive.
+  String relFolder(AssetEntity a) {
     final d = a.createDateTime;
     final kind = a.type == AssetType.video ? 'Videos' : 'Photos'; // photos and videos kept apart automatically
     final group = byAlbum ? (albumOf(a) ?? kind) : kind;
-    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/$group/${d.year}-${d.month.toString().padLeft(2, '0')}';
+    return 'Camera Backup/${phoneName.replaceAll('/', '-')}/$group/${d.year}-${d.month.toString().padLeft(2, '0')}';
   }
 
   /// The phone album (folder) a photo or video is in: "Camera", "Screenshots", "DJI Album", "WhatsApp Images" …
@@ -410,11 +414,13 @@ class _BackupScreenState extends State<BackupScreen> {
                             label: const Text('Back up now')),
                   ),
                   const SizedBox(height: 6),
-                  const Text('Backup only runs when you tap Back up now. Keep the app open while it runs; the screen stays on until it finishes.',
+                  const Text('Backup only runs when you tap Back up now. It keeps going if you switch apps; the notification shows progress.',
                       style: TextStyle(color: Colors.grey, fontSize: 12)),
                 ]),
               ),
             ),
+            const SizedBox(height: 8),
+            const UsbCard(),
             const SizedBox(height: 8),
             SwitchListTile(
               title: const Text('Wi-Fi only'),

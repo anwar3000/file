@@ -1,0 +1,120 @@
+package ae.llct.pi_cloud
+
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+
+/**
+ * Copies phone photos / videos to a USB drive (or SD card) the user picked with Android's folder picker.
+ * Android 11+ only lets apps write there through the Storage Access Framework (document URIs), not file paths.
+ * Keeps a small cache of folders and their files so "already copied?" checks don't hit the drive every time.
+ */
+object UsbCopy {
+    private val dirs = HashMap<String, Uri>()                       // tree|rel -> folder document
+    private val listing = HashMap<String, HashMap<String, Long>>()  // tree|rel -> name -> size
+    @Volatile var stop = false
+
+    fun reset() { dirs.clear(); listing.clear(); stop = false }
+
+    private fun root(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    /** Drive still plugged in and still allowed? */
+    fun ok(ctx: Context, tree: Uri): Boolean = try {
+        ctx.contentResolver.query(root(tree), arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } ?: false
+    } catch (_: Exception) { false }
+
+    fun name(ctx: Context, tree: Uri): String = try {
+        ctx.contentResolver.query(root(tree), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "USB drive"
+    } catch (_: Exception) { "USB drive" }
+
+    private fun children(cr: ContentResolver, tree: Uri, dir: Uri): List<Triple<String, String, Pair<String, Long>>> {
+        val out = ArrayList<Triple<String, String, Pair<String, Long>>>()
+        val q = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
+        cr.query(q, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE), null, null, null)?.use {
+            while (it.moveToNext()) out.add(Triple(it.getString(0), it.getString(1) ?: "", Pair(it.getString(2) ?: "", if (it.isNull(3)) -1L else it.getLong(3))))
+        }
+        return out
+    }
+
+    /** Folder for "a/b/c" under the picked folder, made if needed. */
+    private fun dir(cr: ContentResolver, tree: Uri, rel: String): Uri {
+        var cur = root(tree)
+        var key = tree.toString()
+        for (part in rel.split('/').filter { it.isNotBlank() }) {
+            key += "/$part"
+            val cached = dirs[key]
+            if (cached != null) { cur = cached; continue }
+            val found = children(cr, tree, cur).firstOrNull { it.third.first == Document.MIME_TYPE_DIR && it.second.equals(part, ignoreCase = true) }
+            cur = if (found != null) DocumentsContract.buildDocumentUriUsingTree(tree, found.first)
+                  else DocumentsContract.createDocument(cr, cur, Document.MIME_TYPE_DIR, part) ?: throw Exception("Cannot create folder $part")
+            dirs[key] = cur
+        }
+        return cur
+    }
+
+    private fun sizeOf(cr: ContentResolver, src: Uri): Long = try {
+        cr.query(src, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+    } catch (_: Exception) { -1L }
+
+    /**
+     * Copy one file. Returns "copied:<bytes>", "skipped" (same name and size already there), "stopped",
+     * "gone" (drive unplugged / permission lost) or "error:<message>".
+     */
+    fun copy(ctx: Context, tree: Uri, rel: String, name: String, src: Uri, progress: (Long) -> Unit): String {
+        val cr = ctx.contentResolver
+        if (!ok(ctx, tree)) return "gone"
+        var out: Uri? = null
+        try {
+            val d = dir(cr, tree, rel)
+            val key = "$tree|$rel"
+            val have = listing.getOrPut(key) { HashMap<String, Long>().also { m -> for (c in children(cr, tree, d)) if (c.third.first != Document.MIME_TYPE_DIR) m[c.second] = c.third.second } }
+            val size = sizeOf(cr, src)
+            val existing = have[name]
+            if (existing != null && (size < 0 || existing == size)) return "skipped"
+            val target = if (existing == null) name else {   // different file with the same name: keep both
+                val dot = name.lastIndexOf('.')
+                var n = 1; var t: String
+                do { t = if (dot > 0) "${name.substring(0, dot)} ($n)${name.substring(dot)}" else "$name ($n)"; n++ } while (have.containsKey(t))
+                t
+            }
+            val ext = target.substringAfterLast('.', "").lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+            val outUri = DocumentsContract.createDocument(cr, d, mime, target) ?: return "error:Cannot create $target"
+            out = outUri
+            var done = 0L
+            var last = System.currentTimeMillis()
+            cr.openInputStream(src).use { inp ->
+                cr.openOutputStream(outUri, "w").use { os ->
+                    if (inp == null || os == null) throw Exception("Cannot open file")
+                    val buf = ByteArray(1 shl 20)
+                    while (true) {
+                        if (stop) throw InterruptedException()
+                        val r = inp.read(buf)
+                        if (r < 0) break
+                        os.write(buf, 0, r)
+                        done += r
+                        val now = System.currentTimeMillis()
+                        if (now - last > 400) { last = now; progress(done) }
+                    }
+                }
+            }
+            progress(done)
+            have[target] = done
+            return "copied:$done"
+        } catch (e: InterruptedException) {
+            out?.let { try { DocumentsContract.deleteDocument(cr, it) } catch (_: Exception) {} } // our own unfinished copy
+            return "stopped"
+        } catch (e: Exception) {
+            out?.let { try { DocumentsContract.deleteDocument(cr, it) } catch (_: Exception) {} }
+            if (!ok(ctx, tree)) return "gone"
+            val m = e.message ?: e.javaClass.simpleName
+            return "error:" + (if (m.contains("ENOSPC") || m.contains("No space")) "USB drive is full" else m)
+        }
+    }
+}

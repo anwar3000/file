@@ -1,7 +1,11 @@
 package ae.llct.pi_cloud
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -12,11 +16,58 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var channel: MethodChannel? = null
+    private var pickResult: MethodChannel.Result? = null
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 9101) {
+            val uri = data?.data
+            val r = pickResult
+            pickResult = null
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                } catch (_: Exception) {}
+                UsbCopy.reset()
+                r?.success(mapOf("uri" to uri.toString(), "name" to UsbCopy.name(this, uri)))
+            } else r?.success(null)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "picloud/bg").setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "picloud/bg")
+        channel = ch
+        ch.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    // ---- copy to a USB drive / SD card plugged into the phone ----
+                    "usbPick" -> {
+                        pickResult = result
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 9101)
+                    }
+                    "usbOk" -> {
+                        val u = Uri.parse(call.argument<String>("uri"))
+                        io.execute { val ok = UsbCopy.ok(this, u); val n = if (ok) UsbCopy.name(this, u) else ""; main.post { result.success(mapOf("ok" to ok, "name" to n)) } }
+                    }
+                    "usbStart" -> { UsbCopy.reset(); result.success(true) }
+                    "usbStop" -> { UsbCopy.stop = true; result.success(true) }
+                    "usbCopy" -> {
+                        val tree = Uri.parse(call.argument<String>("uri"))
+                        val rel = call.argument<String>("rel") ?: ""
+                        val name = call.argument<String>("name") ?: "file"
+                        val src = Uri.parse(call.argument<String>("src"))
+                        io.execute {
+                            val r = UsbCopy.copy(this, tree, rel, name, src) { b -> main.post { ch.invokeMethod("usbProgress", b) } }
+                            main.post { result.success(r) }
+                        }
+                    }
                     "start" -> {
                         val i = Intent(this, TransferService::class.java)
                             .putExtra("title", call.argument<String>("title"))
