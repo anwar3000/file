@@ -43,7 +43,7 @@ class Transfer extends ChangeNotifier {
   double speed = 0; // bytes / second
   int? cpu, mem, temp;
   double? load;
-  final List<(DateTime, int)> _samples = [];
+  final List<(DateTime, int)> _samples = []; // (time, total bytes moved so far)
   Timer? _poll;
   // this transfer session: started, bytes moved, finished summary
   DateTime started = DateTime.now();
@@ -64,7 +64,7 @@ class Transfer extends ChangeNotifier {
   bool get active => _active > 0;
 
   void begin(String what) {
-    if (_active == 0) { started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); }
+    if (_active == 0) { started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); _samples..clear()..add((started, 0)); }
     _active++;
     label = what;
     _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _fetchLoad());
@@ -89,14 +89,23 @@ class Transfer extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Real speed = bytes moved / time taken, over the last ~10 seconds — but always reaching back at least
+  /// to the previous progress report. Big upload pieces (64 MB at home) report only when a piece is done,
+  /// so measuring a single report over a fixed short window gave impossible numbers (64 MB / 0.5 s = 128 MB/s).
   void addBytes(int n) {
     final now = DateTime.now();
+    if (_samples.isEmpty) _samples.add((started, moved));
     moved += n;
-    _samples.add((now, n));
-    _samples.removeWhere((s) => now.difference(s.$1).inMilliseconds > 3000);
-    final total = _samples.fold<int>(0, (a, s) => a + s.$2);
-    final span = max(500, now.difference(_samples.first.$1).inMilliseconds);
-    speed = total * 1000 / span;
+    _samples.add((now, moved));
+    // keep the newest sample that is at least 10 s old as the starting point, drop anything older
+    var base = 0;
+    for (var i = 0; i < _samples.length - 1; i++) {
+      if (now.difference(_samples[i].$1).inMilliseconds >= 10000) base = i;
+    }
+    if (base > 0) _samples.removeRange(0, base);
+    final from = _samples.first;
+    final ms = now.difference(from.$1).inMilliseconds;
+    if (ms >= 300) speed = (moved - from.$2) * 1000 / ms;
     notifyListeners();
   }
 

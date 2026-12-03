@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
+import 'sortalbums.dart';
 import 'uploads.dart';
 
 /// Backs up the phone's photos & videos to the Pi:
@@ -440,6 +441,18 @@ class _BackupScreenState extends State<BackupScreen> {
                       b.saveSettings();
                     },
             ),
+            if (b.byAlbum)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.drive_file_move_rounded),
+                    label: const Text('Sort earlier backups into albums…'),
+                    onPressed: b.running ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SortAlbumsScreen())),
+                  ),
+                ),
+              ),
             if (Api.I.drives.length > 1)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

@@ -10,6 +10,7 @@ import 'conn.dart';
 import 'netimg.dart';
 import 'sharefiles.dart';
 import 'videoplayer.dart';
+import 'sortalbums.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -247,8 +248,13 @@ class _PhotosPageState extends State<PhotosPage> {
               const ConnChip(),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
-                onSelected: (_) => _organize(),
-                itemBuilder: (_) => const [PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos'))],
+                onSelected: (v) => v == 'albums'
+                    ? Navigator.push(context, MaterialPageRoute(builder: (_) => const SortAlbumsScreen())).then((_) => _reload())
+                    : _organize(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'albums', child: Text('Sort old backups into albums…')),
+                  PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos')),
+                ],
               ),
               IconButton(
                 tooltip: 'Backup settings',

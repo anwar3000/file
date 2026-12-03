@@ -702,6 +702,47 @@ try {
         }
         json_out(['ok' => true, 'moved' => $moved, 'skipped' => $skipped]);
 
+    case 'sort_albums':
+        // Move already backed-up photos into album folders.
+        // Body JSON: {base: "Main/Camera Backup/My Phone", dry: 0|1,
+        //             items: [{name, size (optional), month: "YYYY-MM", kind: "Photos|Videos", to: "Screenshots"}]}
+        // Looks for each file in  base/<kind>/<month>/name  then  base/<month>/name  (older layout); same size only.
+        // Moves it to  base/<to>/<month>/name.  Nothing is deleted; a different file with the same name gets a new name.
+        // dry=1 only counts what would move.  -> {found, moved, missing, already, byAlbum: {to: found}}
+        $u = require_user();
+        $baseRel = clean_rel(param('base'));
+        $base = abs_path($u, $baseRel);
+        if (!is_dir($base)) fail('Backup folder not found', 404);
+        $dry = param('dry') === '1';
+        @set_time_limit(0); ignore_user_abort(true);
+        $r = ['found' => 0, 'moved' => 0, 'missing' => 0, 'already' => 0, 'byAlbum' => [], 'foundIdx' => []];
+        $idx = -1;
+        $t0 = microtime(true); $bytes = 0;
+        foreach (param_list('items') as $it) {
+            $idx++;
+            if (!is_array($it) || empty($it['name']) || empty($it['to'])) continue;
+            $name = clean_name((string)$it['name']);
+            $to = clean_name((string)$it['to']);
+            $month = preg_match('/^\d{4}-\d{2}$/', (string)($it['month'] ?? '')) ? $it['month'] : '';
+            $kind = in_array($it['kind'] ?? '', ['Photos', 'Videos'], true) ? $it['kind'] : 'Photos';
+            $size = isset($it['size']) ? (float)$it['size'] : -1;
+            if ($name === '' || $to === '' || $month === '') continue;
+            $dstDir = "$base/$to/$month";
+            if (is_file("$dstDir/$name") && ($size < 0 || fsize("$dstDir/$name") == $size)) { $r['already']++; continue; }
+            $src = null;
+            foreach (["$base/$kind/$month/$name", "$base/$month/$name"] as $c) {
+                if (is_file($c) && ($size < 0 || fsize($c) == $size)) { $src = $c; break; }
+            }
+            if (!$src) { $r['missing']++; continue; }
+            $r['found']++; $r['byAlbum'][$to] = ($r['byAlbum'][$to] ?? 0) + 1; $r['foundIdx'][] = $idx;
+            if ($dry) continue;
+            if (!is_dir($dstDir)) @mkdir($dstDir, 0775, true);
+            $dst = unique_path("$dstDir/$name");
+            if (@rename($src, $dst)) { fp_put($dst); $r['moved']++; $bytes += fsize($dst); @rmdir(dirname($src)); }
+        }
+        if (!$dry && $r['moved']) hist_add(['user' => $u['name'], 'kind' => 'move', 'label' => 'Sorted ' . $r['moved'] . ' backed-up files into albums', 'bytes' => 0, 'ok' => 1]);
+        json_out(['ok' => true] + $r);
+
     case 'speedtest':
         // Network speed test between this device and the server: GET = download N MB, POST = upload (discarded)
         require_user();

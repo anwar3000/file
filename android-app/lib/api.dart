@@ -286,7 +286,7 @@ class Api {
     try {
       while (true) {
         if (cancelled?.call() == true) throw ApiError('Cancelled', -1);
-        final len = min(usingLocal ? 64 * 1024 * 1024 : min(chunk, 10 * 1024 * 1024), size - offset); // big pieces at home, small via Cloudflare
+        final len = min(usingLocal ? 16 * 1024 * 1024 : min(chunk, 10 * 1024 * 1024), size - offset); // big pieces at home, small via Cloudflare
         await raf.setPosition(offset);
         final bytes = await raf.read(len);
         final req = http.MultipartRequest('POST', _u('upload'))
