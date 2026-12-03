@@ -9,7 +9,13 @@ $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
 $job = imp_job();
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
-$end = function ($msg) use (&$job, $save) { $job['phase'] = $msg; $job['finished'] = time(); $save(); exit; };
+$end = function ($msg) use (&$job, $save) {
+    $job['phase'] = $msg; $job['finished'] = time(); $save();
+    hist_add(['user' => $job['user'] ?? '', 'kind' => 'import', 'label' => 'Import ' . ($job['src'] ?? '') . ' → ' . ($job['dest'] ?? ''),
+              'files' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'secs' => max(1, time() - (int)($job['started'] ?? time())),
+              'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0, 'error' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? null : $msg]);
+    exit;
+};
 $destRoot = $u ? resolve($u, $target) : null;
 if (!$u || empty($drives[$srcName]['usb']) || $destRoot === null) $end('USB disk or folder not found');
 if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);

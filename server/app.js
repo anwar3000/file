@@ -151,8 +151,6 @@ async function start() {
     renderSideDrives(me.drives || []);
     startSideLoad();
     $('#disk').textContent = me.user + ' · ' + (me.drives ? me.drives.length + ' drive' + (me.drives.length === 1 ? '' : 's') + ' · ' : '') + fmtSize(me.disk.free) + ' free';
-    // One drive only: open it straight away
-    if (!location.hash && me.drives && me.drives.length === 1) location.hash = encodeURIComponent(me.drives[0].path);
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
     go(decodeURIComponent(location.hash.slice(1)) || '');
   } catch (e) { showLogin(); }
@@ -173,6 +171,7 @@ async function load() {
     if (localStorage.getItem('pc_grid') === null) grid = media > 0 && media >= items.length / 2;
     if (cwd === '' && !searchQ) grid = false;
     render();
+    if (cwd === '' && !searchQ) loadHome();
   } catch (e) {
     if (e.status === 404 && cwd) { toast('Folder not found'); go(''); } else toast(e.message);
   }
@@ -180,7 +179,7 @@ async function load() {
 function render() {
   // breadcrumbs
   const parts = cwd ? cwd.split('/') : [];
-  let html = '<a data-p="">Drives</a>', acc = '';
+  let html = '<a data-p="">Home</a>', acc = '';
   parts.forEach(p => { acc += (acc ? '/' : '') + p; html += '<span>›</span><a data-p="' + esc(acc) + '">' + esc(p) + '</a>'; });
   if (searchQ) html += '<span>›</span><span>Search “' + esc(searchQ) + '”</span>';
   $('#crumbs').innerHTML = html;
@@ -194,18 +193,9 @@ function render() {
   $('#empty').classList.toggle('hidden', items.length > 0);
   if (!document.querySelector('.panel:not(.hidden)')) setNav('files'); sideActive();
   if (atRoot) {
-    list.innerHTML = items.map((it, i) => {
-      const used = it.total - it.free, p = it.total ? Math.round(used / it.total * 100) : 0;
-      const c = it.usb ? 'var(--usb)' : p >= 90 ? 'var(--danger)' : p >= 75 ? 'var(--warn)' : 'var(--ok)';
-      return `<div class="dcard${it.usb ? ' usb' : ''}" data-i="${i}">
-        ${it.usb ? '<span class="chip usb chip-abs">USB</span>' : it.backup ? '<span class="chip gold chip-abs">Photo backup</span>' : ''}
-        <div class="ring" style="--p:${it.ok === false ? 0 : p};--c:${c}"><div>${it.ok === false ? '!' : p + '%'}</div></div>
-        <div class="dn"><b>${svg(it.usb ? 'usb' : 'drive')}${esc(it.name)}</b>
-          ${it.ok === false ? '<small style="color:var(--danger)">Not available — check the disk</small>'
-            : `<div class="free">${fmtSize(it.free)} <span class="muted small" style="font-weight:500">free</span></div><small>${fmtSize(used)} used of ${fmtSize(it.total)}${it.sd ? ' · ⚠ on SD card' : ''}</small>`}
-        </div></div>`;
-    }).join('');
-    list.querySelectorAll('.dcard').forEach(c => c.onclick = () => go(items[+c.dataset.i].path));
+    list.className = 'list home';
+    $('#empty').classList.add('hidden');
+    renderHome();
     updateSelBar();
     document.querySelector('.bar-actions').classList.add('hidden');
     return;
@@ -250,6 +240,7 @@ async function itemMenu(it) {
       <div data-a="share">🔗 Share link</div>
       ${it.kind === 'video' ? '<div data-a="tv">📺 Add to TV</div>' : ''}
       ${isFile ? '' : '<div data-a="dups">🧹 Find duplicates here</div>'}
+      ${isFile ? '' : `<div data-a="fav">${favs().includes(it.path) ? '★ Remove from favourites' : '☆ Add to favourites'}</div>`}
       <div data-a="rename">✏️ Rename</div>
       <div data-a="move">➜ Move</div>
       <div data-a="copy">⧉ Copy</div>
@@ -265,6 +256,7 @@ async function itemMenu(it) {
   if (v === 'tv') addToTV([it.path]);
   if (v === 'rename') rename(it);
   if (v === 'dups') openDups(it.path);
+  if (v === 'fav') toggleFav(it.path);
   if (v === 'move' || v === 'copy') moveCopy([it.path], v);
   if (v === 'delete') del([it.path]);
 }
@@ -1306,5 +1298,98 @@ async function loadJellyfin(j) {
     try { await loadJellyfin(await api('jellyfin', { do: d })); toast(d === 'stop' ? 'Jellyfin paused' : d === 'start' ? 'Jellyfin started' : 'Jellyfin removed'); }
     catch (e) { toast(e.message); b.disabled = false; }
   });
+}
+
+// ---------- home dashboard ----------
+function favs() { try { return JSON.parse(localStorage.getItem('pc_favs') || '[]'); } catch (e) { return []; } }
+async function toggleFav(p) {
+  let f = favs();
+  if (f.includes(p)) {
+    if (!await confirmBox('Remove from favourites?', 'Only the shortcut on the home page is removed — <b>' + esc(p.split('/').pop()) + '</b> and its files stay.', 'Remove')) return;
+    f = f.filter(x => x !== p);
+  } else { f.unshift(p); toast('Added to favourites'); }
+  localStorage.setItem('pc_favs', JSON.stringify(f));
+  if (cwd === '' && !searchQ) renderHome();
+}
+function agoT(t) {
+  if (!t) return 'never';
+  const s = Date.now() / 1000 - t;
+  if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago'; if (s < 172800) return 'yesterday';
+  return Math.round(s / 86400) + ' days ago';
+}
+function pl(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+function upT(s) { return s >= 86400 ? Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; }
+let homeR = null, homeL = null;
+function renderHome() {
+  const list = $('#list');
+  const drives = items.filter(i => i.type === 'drive');
+  const seen = new Set(); let total = 0, free = 0;
+  drives.forEach(d => { if (d.ok === false || d.usb || seen.has(d.mount || d.name)) return; seen.add(d.mount || d.name); total += d.total; free += d.free; });
+  const used = total - free, p = total ? Math.round(used / total * 100) : 0;
+  const col = x => x >= 90 ? 'var(--danger)' : x >= 75 ? 'var(--warn)' : 'var(--ok)';
+  const h = new Date().getHours(), greet = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const r = homeR, l = homeL;
+  const driveRows = drives.map((d, i) => {
+    const u = d.total - d.free, dp = d.total ? Math.round(u / d.total * 100) : 0, c = d.usb ? 'var(--usb)' : col(dp);
+    return `<div class="hd-row" data-p="${esc(d.path)}"><span class="hd-ic" style="--c:${c}">${svg(d.usb ? 'usb' : 'drive')}</span>
+      <div class="hd-grow"><div class="hd-line"><b>${esc(d.name)}</b>${d.backup ? '<span class="chip gold">Photo backup</span>' : ''}${d.usb ? '<span class="chip usb">USB</span>' : ''}
+      <span class="muted small">${d.ok === false ? '<span style="color:var(--danger)">not available</span>' : fmtSize(d.free) + ' free of ' + fmtSize(d.total)}</span></div>
+      <div class="hd-bar"><i style="width:${d.ok === false ? 0 : dp}%;background:${c}"></i></div></div></div>`;
+  }).join('');
+  let recap = '<div class="hd-load">Loading…</div>';
+  if (r) {
+    const mx = Math.max(1, ...r.days.map(d => d.bytes)), t = r.totals;
+    const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    recap = `<div class="hd-bars">${r.days.map(d => `<div title="${d.day}: ${fmtSize(d.bytes)} · ${d.files} files"><i style="height:${Math.max(4, Math.round(70 * d.bytes / mx))}px" class="${d.bytes ? '' : 'z'}"></i><small>${wd[new Date(d.day + 'T12:00').getDay()]}</small></div>`).join('')}</div>
+      <div class="hd-stats">
+        <div><span style="--c:var(--ok)">${svg('image')}</span><b>${pl(t.backup.photos, 'photo')} · ${pl(t.backup.videos, 'video')}</b><small>backed up · ${fmtSize(t.backup.bytes)}</small></div>
+        <div><span style="--c:var(--pri)">${svg('upload')}</span><b>${pl(t.upload.files, 'file')}</b><small>uploaded · ${fmtSize(t.upload.bytes)}</small></div>
+        <div><span style="--c:#8b5cf6">${svg('chart')}</span><b>${r.avgSpeed ? fmtSize(r.avgSpeed) + '/s' : '–'}</b><small>average speed</small></div>
+        <div><span style="--c:var(--usb)">${svg('usb')}</span><b>${pl(t.import.files, 'file')}</b><small>imported from cameras</small></div>
+      </div>
+      <div class="hd-note">📷 Last photo backup: <b>${agoT(r.lastBackup)}</b>${t.copy.runs ? ` · ${t.copy.runs} copy/move job${t.copy.runs === 1 ? '' : 's'} (${fmtSize(t.copy.bytes)})` : ''}</div>
+      ${r.errorCount ? `<details class="hd-err"><summary>⚠ ${r.errorCount} problem${r.errorCount === 1 ? '' : 's'} in the last 7 days</summary>${r.errors.map(e => `<div><b>${esc(e.label)}</b><small>${esc(e.error)} · ${agoT(e.t)}</small></div>`).join('')}</details>`
+        : '<div class="hd-ok">✓ No errors in the last 7 days</div>'}`;
+  }
+  const f = favs();
+  const recent = r && r.recent.length ? `<div class="hd-card"><h4>Recently added</h4><div class="hd-recent">${r.recent.map((x, i) => `<a data-i="${i}" title="${esc(x.name)}">${x.thumb ? `<img loading="lazy" src="${esc(x.thumb)}" onerror="this.remove()">` : ''}<span>${icon(x)}</span>${x.kind === 'video' ? '<em>▶</em>' : ''}</a>`).join('')}</div></div>` : '';
+  list.innerHTML = `<div class="hd">
+    <div class="hd-col">
+      <div class="hd-hero"><h2>${greet}, ${esc(ME.user)}</h2>
+        <div class="hd-on"><i></i>Server online${r ? ' · up ' + upT(r.uptime) : ''}${r && r.host ? ' · ' + esc(r.host) : ''}</div>
+        <div class="hd-chips"><span>CPU ${l && l.cpu != null ? l.cpu : '–'}%</span><span>RAM ${l && l.mem != null ? l.mem : '–'}%</span>${l && l.temp != null ? `<span>${l.temp}°C</span>` : ''}</div></div>
+      <div class="hd-card"><h4>Storage <span style="color:${col(p)}">${fmtSize(free)} free</span></h4>
+        <div class="hd-sum"><div class="ring" style="--p:${p};--c:${col(p)}"><div>${p}%</div></div><div><b>${fmtSize(used)} of ${fmtSize(total)}</b><small class="muted">${seen.size} disk${seen.size === 1 ? '' : 's'} · ${drives.length} drive${drives.length === 1 ? '' : 's'}</small></div></div>
+        ${driveRows}</div>
+      <div class="hd-card hd-acts">
+        <a data-nav="perf"><span style="--c:#db2777">${svg('chart')}</span>Performance</a>
+        <a data-nav="tv"><span style="--c:#7c3aed">${svg('tv')}</span>TV videos</a>
+        <a data-nav="dups"><span style="--c:#d97706">${svg('dups')}</span>Duplicates</a>
+        <a data-nav="server"><span style="--c:#2563eb">${svg('server')}</span>Server</a>
+      </div>
+    </div>
+    <div class="hd-col">
+      <div class="hd-card"><h4>Last 7 days <button class="btn sm" id="hdRef">↻</button></h4>${recap}</div>
+      <div class="hd-card"><h4>Favourites <span style="color:var(--gold)">★</span></h4>
+        ${f.length ? f.map(x => `<div class="hd-row hd-fav" data-p="${esc(x)}"><span class="hd-ic" style="--c:var(--gold)">${svg('folder')}</span><div class="hd-grow"><b>${esc(x.split('/').pop())}</b><small class="muted">/${esc(x)}</small></div><button class="more" data-rm="${esc(x)}" title="Remove from favourites">★</button></div>`).join('')
+          : '<p class="muted small">Open a folder’s ⋯ menu and choose “Add to favourites” to pin it here.</p>'}</div>
+      ${recent}
+    </div></div>`;
+  list.querySelectorAll('.hd-row[data-p]').forEach(e => e.onclick = () => go(e.dataset.p));
+  list.querySelectorAll('[data-rm]').forEach(b => b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.rm); });
+  list.querySelectorAll('.hd-acts a').forEach(a => a.onclick = () => { const b = document.querySelector('.nav-i[data-nav="' + a.dataset.nav + '"]'); if (b) b.click(); });
+  list.querySelectorAll('.hd-recent a').forEach(a => a.onclick = async () => {
+    const x = r.recent[+a.dataset.i];
+    try { const j = await api('link', { path: x.path }, 'GET'); window.open(j.url + '&inline=1', '_blank'); } catch (e) { toast(e.message); }
+  });
+  const ref = $('#hdRef'); if (ref) ref.onclick = () => loadHome(true);
+}
+async function loadHome(force) {
+  try {
+    const [a, b] = await Promise.all([api('recap', null, 'GET'), api('load', null, 'GET').catch(() => null)]);
+    homeR = a; homeL = b;
+    if (cwd === '' && !searchQ) renderHome();
+  } catch (e) { if (force) toast(e.message); }
 }
 })();

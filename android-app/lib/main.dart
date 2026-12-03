@@ -16,6 +16,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
 import 'conn.dart';
 import 'duplicates.dart';
+import 'home.dart';
 import 'liveload.dart';
 import 'netimg.dart';
 import 'sharefiles.dart';
@@ -28,7 +29,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.8.6';
+const appVersion = '1.8.7';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -305,6 +306,7 @@ class FilesPageState extends State<FilesPage> {
   String? error;
   String query = '';
   bool searching = false;
+  int _homeTick = 0; // bumps on refresh so the home dashboard reloads
   final selected = <String>{};
 
   @override
@@ -327,9 +329,7 @@ class FilesPageState extends State<FilesPage> {
     try {
       final l = query.isEmpty ? await Api.I.list(path) : await Api.I.search(path, query);
       if (!mounted) return;
-      setState(() { items = l; selected.removeWhere((p) => !l.any((i) => i.path == p)); });
-      // Only one drive: open it straight away
-      if (path.isEmpty && query.isEmpty && l.length == 1 && l.first.isDrive) _go(l.first.path);
+      setState(() { items = l; if (path.isEmpty) _homeTick++; selected.removeWhere((p) => !l.any((i) => i.path == p)); });
     } on ApiError catch (e) {
       if (e.status == 401 && mounted) return signOut(context);
       if (mounted) setState(() => error = e.message);
@@ -673,7 +673,7 @@ class FilesPageState extends State<FilesPage> {
                     decoration: const InputDecoration(hintText: 'Search…', hintStyle: TextStyle(color: Colors.white54), border: InputBorder.none),
                     onSubmitted: (v) { query = v.trim(); _load(); },
                   )
-                : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'My Drives' : parts.last),
+                : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'Home' : parts.last),
                     style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           if (!searching) const ConnChip(),
@@ -681,6 +681,32 @@ class FilesPageState extends State<FilesPage> {
             icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),
             onPressed: () => setState(() { searching = !searching; if (!searching && query.isNotEmpty) { query = ''; _load(); } }),
           ),
+          if (path.isNotEmpty && query.isEmpty && !searching)
+            ListenableBuilder(
+              listenable: Favorites.I,
+              builder: (_, __) {
+                final fav = Favorites.I.has(path);
+                return IconButton(
+                  tooltip: fav ? 'Remove from favourites' : 'Add to favourites',
+                  icon: Icon(fav ? Icons.star_rounded : Icons.star_border_rounded, color: fav ? Brand.gold : Colors.white),
+                  onPressed: () async {
+                    if (fav) {
+                      final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+                        title: const Text('Remove from favourites?'),
+                        content: const Text('Only the shortcut on the home page is removed — the folder and files stay.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
+                        ],
+                      ));
+                      if (ok != true) return;
+                    }
+                    await Favorites.I.toggle(path);
+                    if (!fav && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Added to favourites on the home page')));
+                  },
+                );
+              },
+            ),
           if (path.isNotEmpty)
             IconButton(icon: Icon(grid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white), onPressed: () => setState(() => gridChoice = !grid)),
           PopupMenuButton<String>(
@@ -772,15 +798,11 @@ class FilesPageState extends State<FilesPage> {
         )
       ];
     }
-    // Drives screen: colourful cards
+    // Home: dashboard (storage, quick actions, last 7 days, favourites, recently added)
     if (path.isEmpty && query.isEmpty) {
       return [
-        SliverPadding(
-          padding: const EdgeInsets.all(12),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 420, mainAxisExtent: 150, mainAxisSpacing: 12, crossAxisSpacing: 12),
-            delegate: SliverChildBuilderDelegate((_, i) => _driveCard(items[i]), childCount: items.length),
-          ),
+        SliverToBoxAdapter(
+          child: HomeDashboard(key: ValueKey(_homeTick), drives: items, open: _go, onSearch: () => setState(() => searching = true)),
         ),
       ];
     }
@@ -808,46 +830,6 @@ class FilesPageState extends State<FilesPage> {
             : SliverList(delegate: SliverChildBuilderDelegate((_, i) => _row(items[i]), childCount: items.length)),
       ),
     ];
-  }
-
-  Widget _driveCard(CloudItem d) {
-    final g = Brand.gradientFor(d.name);
-    final used = d.total - d.free;
-    final p = d.total > 0 ? used / d.total * 100 : 0.0;
-    return InkWell(
-      borderRadius: BorderRadius.circular(22),
-      onTap: () => _go(d.path),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
-          borderRadius: BorderRadius.circular(22),
-          boxShadow: [BoxShadow(color: g.last.withOpacity(0.35), blurRadius: 14, offset: const Offset(0, 6))],
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(d.ok ? Icons.storage_rounded : Icons.warning_amber_rounded, color: Colors.white, size: 28),
-            const SizedBox(width: 10),
-            Expanded(child: Text(d.name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
-            if (d.backup)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(20)),
-                child: const Text('📷 Backup', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
-              ),
-          ]),
-          const Spacer(),
-          Text(d.ok ? '${fmtSize(d.free)} free' : 'Not available', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
-          Text(d.ok ? '${fmtSize(used)} used of ${fmtSize(d.total)}${d.sd ? '  ·  ⚠ on SD card' : ''}' : 'Check the disk',
-              style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(value: p / 100, minHeight: 7, color: Colors.white, backgroundColor: Colors.white24),
-          ),
-        ]),
-      ),
-    );
   }
 
   Widget _gridTile(CloudItem it) {

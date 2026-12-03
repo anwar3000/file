@@ -112,7 +112,13 @@ try {
         $GLOBALS['COPY_ACT'] = 'copy-' . bin2hex(random_bytes(4)); $GLOBALS['COPY_DONE'] = 0;
         $tot = 0; foreach (param_list('paths') as $p0) { $a0 = resolve($u, clean_rel($p0)); if ($a0) $tot += path_size($a0); }
         act_put($GLOBALS['COPY_ACT'], ['user' => $u['name'], 'kind' => $action, 'label' => ($action === 'move' ? 'Moving ' : 'Copying ') . count(param_list('paths')) . ' item(s) to /' . clean_rel(param('dest')), 'total' => $tot, 'done' => 0, 'force' => 1]);
-        register_shutdown_function(function () { act_end($GLOBALS['COPY_ACT']); });
+        $GLOBALS['COPY_T0'] = microtime(true); $GLOBALS['COPY_USER'] = $u['name']; $GLOBALS['COPY_KIND'] = $action;
+        $GLOBALS['COPY_LABEL'] = ($action === 'move' ? 'Move ' : 'Copy ') . count(param_list('paths')) . ' item(s) to /' . clean_rel(param('dest'));
+        register_shutdown_function(function () {
+            act_end($GLOBALS['COPY_ACT']);
+            hist_add(['user' => $GLOBALS['COPY_USER'], 'kind' => $GLOBALS['COPY_KIND'], 'label' => $GLOBALS['COPY_LABEL'], 'bytes' => $GLOBALS['COPY_DONE'] ?? 0,
+                      'secs' => round(microtime(true) - $GLOBALS['COPY_T0'], 1), 'ok' => empty($GLOBALS['LAST_ERR']) ? 1 : 0, 'error' => $GLOBALS['LAST_ERR'] ?? null]);
+        });
         $dest = abs_path($u, clean_rel(param('dest')));
         if (!is_dir($dest)) fail('Destination folder not found', 404);
         $paths = param_list('paths');
@@ -187,6 +193,7 @@ try {
             act_put($aid, ['user' => $u['name'], 'kind' => 'upload', 'label' => 'Uploading ' . $name, 'total' => $size, 'done' => $have, 'force' => 1]);
             json_out(['ok' => true, 'done' => false, 'received' => $have]);
         }
+        $actRec = is_file(act_file($aid)) ? (json_decode((string)@file_get_contents(act_file($aid)), true) ?: []) : [];
         act_end($aid);
         if ($have > $size) { unlink($part); fail('Size mismatch, please retry', 409); }
         $dst = $dir . '/' . $name;
@@ -203,6 +210,10 @@ try {
         if ($mt > 0) @touch($dst, $mt);
         fp_put($dst);
         clean_tmp(SYS_DIR . '/tmp');
+        $relDst = abs_to_rel($u, $dst);
+        hist_add(['user' => $u['name'], 'kind' => (param('src') === 'backup' || stripos((string)$relDst, 'Camera Backup') !== false) ? 'backup' : 'upload',
+                  'path' => $relDst, 'bytes' => $size, 'media' => media_kind($dst), 'ok' => 1,
+                  'secs' => isset($actRec['started']) ? max(1, time() - (int)$actRec['started']) : null]);
         json_out(['ok' => true, 'done' => true, 'name' => basename($dst)]);
 
     case 'exists':
@@ -753,6 +764,11 @@ try {
         list(, $out) = root_run('picloud-jellyfin', ['status'], 30);
         $j = json_decode(trim($out), true) ?: ['installed' => false];
         json_out($j);
+
+    case 'recap':
+        // Home screen summary: last 7 days of backups, uploads, imports, copies, speed, errors, recently added
+        $u = require_user();
+        json_out(recap($u, max(1, min(30, (int)(param('days') ?: 7)))));
 
     case 'perf_history':
         require_user();

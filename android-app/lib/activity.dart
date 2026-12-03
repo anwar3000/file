@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'theme.dart';
+import 'uploads.dart';
 
 String _dur(int s) {
   final h = s ~/ 3600, m = s % 3600 ~/ 60, x = s % 60;
@@ -78,9 +79,10 @@ class _ActivityBarState extends State<ActivityBar> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Activity.I,
+      listenable: Listenable.merge([Activity.I, Transfer.I]),
       builder: (context, _) {
-        final it = Activity.I.items;
+        // this phone's own uploads already show in the upload strip below — don't show them twice
+        final it = Activity.I.items.where((a) => !(Transfer.I.active && a['kind'] == 'upload' && a['mine'] == true)).toList();
         if (it.isEmpty) return const SizedBox.shrink();
         final a = it.first;
         final p = (a['total'] ?? 0) > 0 ? ((a['done'] as num) / (a['total'] as num)).clamp(0.0, 1.0).toDouble() : null;

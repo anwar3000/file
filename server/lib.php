@@ -9,7 +9,7 @@ function json_out($data, $code = 200) {
     echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
 }
-function fail($msg, $code = 400) { json_out(['error' => $msg], $code); }
+function fail($msg, $code = 400) { $GLOBALS['LAST_ERR'] = $msg; json_out(['error' => $msg], $code); }
 
 function param($k, $def = '') {
     if (isset($_POST[$k])) return (string)$_POST[$k];
@@ -658,9 +658,8 @@ function sys_status() {
     }
     $memTotal = isset($mem['MemTotal']) ? $mem['MemTotal'] : 0;
     $memAvail = isset($mem['MemAvailable']) ? $mem['MemAvailable'] : 0;
-    $temp = null;
-    foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $t) {
-        $v = (int)read_file_trim($t); if ($v > 0) { $temp = round($v / 1000, 1); break; }
+    $temp = cpu_temp();
+    if (false) {
     }
     $os = '';
     if (preg_match('/PRETTY_NAME="([^"]+)"/', read_file_trim('/etc/os-release'), $m)) $os = $m[1];
@@ -805,8 +804,7 @@ function quick_load() {
     $mem = [];
     foreach (explode("\n", read_file_trim('/proc/meminfo')) as $line) if (preg_match('/^(\w+):\s+(\d+)/', $line, $m)) $mem[$m[1]] = (int)$m[2] * 1024;
     $t = isset($mem['MemTotal']) ? $mem['MemTotal'] : 0; $av = isset($mem['MemAvailable']) ? $mem['MemAvailable'] : 0;
-    $temp = null;
-    foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $f) { $v = (int)read_file_trim($f); if ($v > 0) { $temp = round($v / 1000); break; } }
+    $temp = cpu_temp(); if ($temp !== null) $temp = round($temp);
     $l = function_exists('sys_getloadavg') ? sys_getloadavg() : [0];
     $c = perf_counters();
     return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2),
@@ -1234,3 +1232,68 @@ function act_list($u) {
     return $out;
 }
 function path_size($p) { return is_dir($p) ? dir_size($p) : (is_file($p) ? fsize($p) : 0); }
+
+
+// CPU temperature: Raspberry Pi thermal zone, or the processor sensor on a PC (AMD k10temp / Intel coretemp)
+function cpu_temp() {
+    foreach (glob('/sys/class/hwmon/hwmon*/name') ?: [] as $n) {
+        if (!in_array(read_file_trim($n), ['k10temp', 'coretemp', 'zenpower', 'cpu_thermal'], true)) continue;
+        $v = (int)read_file_trim(dirname($n) . '/temp1_input');
+        if ($v > 0) return round($v / 1000, 1);
+    }
+    foreach (glob('/sys/class/thermal/thermal_zone*/temp') ?: [] as $t) { $v = (int)read_file_trim($t); if ($v > 0) return round($v / 1000, 1); }
+    return null;
+}
+
+// ================= History: what happened (uploads, backups, imports, copies, errors) for the landing page recap =================
+function hist_file() { return SYS_DIR . '/history.jsonl'; }
+function hist_add(array $e) {
+    $e['t'] = time();
+    $f = hist_file();
+    @file_put_contents($f, json_encode($e) . "\n", FILE_APPEND | LOCK_EX);
+    if (@filesize($f) > 3000000) { $l = @file($f) ?: []; @file_put_contents($f, implode('', array_slice($l, -15000)), LOCK_EX); }
+}
+function hist_read($since) {
+    $f = hist_file(); $out = [];
+    if (!is_file($f)) return $out;
+    $h = fopen($f, 'rb'); $size = fsize($f);
+    if ($size > 2500000) fseek($h, (int)($size - 2500000));
+    foreach (explode("\n", stream_get_contents($h)) as $l) { $e = json_decode($l, true); if (is_array($e) && ($e['t'] ?? 0) >= $since) $out[] = $e; }
+    fclose($h);
+    return $out;
+}
+// Summary for the home screen: last N days of backups / uploads / imports / copies, speed, errors, recently added
+function recap($u, $days = 7) {
+    $since = strtotime('today') - ($days - 1) * 86400;
+    $ev = hist_read($since);
+    if (empty($u['admin'])) $ev = array_values(array_filter($ev, function ($e) use ($u) { return ($e['user'] ?? '') === $u['name']; }));
+    $perDay = [];
+    for ($i = 0; $i < $days; $i++) { $d = date('Y-m-d', $since + $i * 86400); $perDay[$d] = ['day' => $d, 'bytes' => 0, 'files' => 0]; }
+    $k = ['backup' => ['files' => 0, 'bytes' => 0, 'photos' => 0, 'videos' => 0], 'upload' => ['files' => 0, 'bytes' => 0], 'import' => ['files' => 0, 'bytes' => 0, 'runs' => 0], 'copy' => ['runs' => 0, 'bytes' => 0]];
+    $secs = 0; $bytes = 0; $errors = []; $recent = []; $lastBackup = 0;
+    foreach ($ev as $e) {
+        $kind = $e['kind'] ?? '';
+        $b = (float)($e['bytes'] ?? 0);
+        if (empty($e['ok'])) { $errors[] = ['t' => $e['t'], 'kind' => $kind, 'label' => $e['label'] ?? $kind, 'error' => $e['error'] ?? 'failed']; continue; }
+        $day = date('Y-m-d', $e['t']);
+        if (in_array($kind, ['backup', 'upload', 'import'], true) && isset($perDay[$day])) { $perDay[$day]['bytes'] += $b; $perDay[$day]['files'] += (int)($e['files'] ?? 1); }
+        if ($kind === 'backup') { $k['backup']['files']++; $k['backup']['bytes'] += $b; if (($e['media'] ?? '') === 'image') $k['backup']['photos']++; if (($e['media'] ?? '') === 'video') $k['backup']['videos']++; $lastBackup = max($lastBackup, $e['t']); }
+        elseif ($kind === 'upload') { $k['upload']['files']++; $k['upload']['bytes'] += $b; }
+        elseif ($kind === 'import') { $k['import']['runs']++; $k['import']['files'] += (int)($e['files'] ?? 0); $k['import']['bytes'] += $b; }
+        elseif ($kind === 'copy' || $kind === 'move') { $k['copy']['runs']++; $k['copy']['bytes'] += $b; }
+        if (!empty($e['secs']) && $b > 0) { $secs += (float)$e['secs']; $bytes += $b; }
+        if (($kind === 'backup' || $kind === 'upload') && !empty($e['path'])) $recent[] = $e;
+    }
+    // recently added files that still exist, newest first, with thumbnails
+    $items = []; $seen = [];
+    foreach (array_reverse($recent) as $e) {
+        if (count($items) >= 12 || isset($seen[$e['path']])) continue;
+        $seen[$e['path']] = 1;
+        $abs = resolve($u, $e['path']);
+        if (!$abs || !is_file($abs)) continue;
+        $items[] = ['name' => basename($e['path']), 'path' => $e['path'], 'type' => 'file', 'size' => fsize($abs), 'mtime' => (int)@filemtime($abs), 't' => $e['t']];
+    }
+    return ['days' => array_values($perDay), 'totals' => $k, 'avgSpeed' => $secs > 0 ? (int)($bytes / $secs) : 0,
+            'errors' => array_slice(array_reverse($errors), 0, 8), 'errorCount' => count($errors), 'lastBackup' => $lastBackup,
+            'recent' => add_urls($u, $items), 'uptime' => (int)floatval(read_file_trim('/proc/uptime')), 'host' => gethostname()];
+}
