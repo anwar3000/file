@@ -13,7 +13,8 @@ import 'api.dart';
 import 'uploads.dart';
 
 /// Backs up the phone's photos & videos to the Pi:
-///   Camera Backup/<phone name>/Photos/YYYY-MM/<file>   and   .../Videos/YYYY-MM/<file>
+///   Camera Backup/<phone name>/<album>/YYYY-MM/<file>   (album = the phone's folder: Camera, Screenshots, DJI Album, WhatsApp Images …)
+///   or, with albums off:  Camera Backup/<phone name>/Photos|Videos/YYYY-MM/<file>
 /// Keeps a local record of what's done, double-checks the server so a reinstall
 /// doesn't upload everything again, and resumes interrupted uploads.
 class BackupService extends ChangeNotifier {
@@ -24,6 +25,7 @@ class BackupService extends ChangeNotifier {
   bool auto = true;
   bool wifiOnly = true;
   bool videos = true;
+  bool byAlbum = true; // keep the phone's albums (Camera, Screenshots, DJI …) as folders
   String phoneName = 'My Phone';
   String drive = ''; // empty = the drive marked for photo backup on the server
 
@@ -47,6 +49,7 @@ class BackupService extends ChangeNotifier {
     auto = p.getBool('bk_auto') ?? true;
     wifiOnly = p.getBool('bk_wifi') ?? true;
     videos = p.getBool('bk_videos') ?? true;
+    byAlbum = p.getBool('bk_album') ?? true;
     phoneName = p.getString('bk_name') ?? 'My Phone';
     drive = p.getString('bk_drive') ?? '';
     final lr = p.getInt('bk_last');
@@ -63,6 +66,7 @@ class BackupService extends ChangeNotifier {
     await p.setBool('bk_auto', auto);
     await p.setBool('bk_wifi', wifiOnly);
     await p.setBool('bk_videos', videos);
+    await p.setBool('bk_album', byAlbum);
     await p.setString('bk_name', phoneName.trim().isEmpty ? 'My Phone' : phoneName.trim());
     await p.setString('bk_drive', drive);
     notifyListeners();
@@ -114,7 +118,26 @@ class BackupService extends ChangeNotifier {
   String folderFor(String driveName, AssetEntity a) {
     final d = a.createDateTime;
     final kind = a.type == AssetType.video ? 'Videos' : 'Photos'; // photos and videos kept apart automatically
-    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/$kind/${d.year}-${d.month.toString().padLeft(2, '0')}';
+    final group = byAlbum ? (albumOf(a) ?? kind) : kind;
+    return '$driveName/Camera Backup/${phoneName.replaceAll('/', '-')}/$group/${d.year}-${d.month.toString().padLeft(2, '0')}';
+  }
+
+  /// The phone album (folder) a photo or video is in: "Camera", "Screenshots", "DJI Album", "WhatsApp Images" …
+  /// null when the phone doesn't say.
+  static String? albumOf(AssetEntity a) {
+    final rp = a.relativePath;
+    if (rp == null) return null;
+    final parts = rp.split('/').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+    if (parts.isEmpty) return null;
+    var name = parts.last;
+    // ".../WhatsApp Images/Sent", ".../Telegram Video/Private" -> "WhatsApp Images Sent"
+    if (parts.length > 1 && ['sent', 'private'].contains(name.toLowerCase())) name = '${parts[parts.length - 2]} $name';
+    // phone root folders on their own aren't albums
+    if (['dcim', 'pictures', 'movies', 'download', 'downloads'].contains(name.toLowerCase()) && parts.length == 1) {
+      name = name.toLowerCase() == 'dcim' ? 'Camera' : name[0].toUpperCase() + name.substring(1).toLowerCase();
+    }
+    name = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-').replaceAll(RegExp(r'^\.+'), '');
+    return name.isEmpty ? null : name;
   }
 
   Future<void> run({bool fromAuto = false}) async {
@@ -404,6 +427,19 @@ class _BackupScreenState extends State<BackupScreen> {
                 b.saveSettings();
               },
             ),
+            SwitchListTile(
+              title: const Text('Keep phone albums as folders'),
+              subtitle: Text(b.byAlbum
+                  ? 'Camera, Screenshots, DJI Album, WhatsApp … each get their own folder (by month inside)'
+                  : 'Everything goes into Photos and Videos (by month)'),
+              value: b.byAlbum,
+              onChanged: b.running
+                  ? null
+                  : (v) {
+                      b.byAlbum = v;
+                      b.saveSettings();
+                    },
+            ),
             if (Api.I.drives.length > 1)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -432,7 +468,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 enabled: !b.running,
                 decoration: const InputDecoration(
                     labelText: 'Phone name (backup folder)',
-                    helperText: 'Saved to: <drive> / Camera Backup / <phone name> / Photos or Videos / YYYY-MM',
+                    helperText: 'Saved to: <drive> / Camera Backup / <phone name> / <album> / YYYY-MM',
                     border: OutlineInputBorder()),
                 onSubmitted: (v) {
                   b.phoneName = v;

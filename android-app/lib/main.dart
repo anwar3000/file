@@ -29,7 +29,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.8.8';
+const appVersion = '1.8.9';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -549,7 +549,32 @@ class FilesPageState extends State<FilesPage> {
     final picked = await Navigator.push<List>(context, MaterialPageRoute(builder: (_) => MediaPicker(title: 'Upload to /$path', isOnCloud: BackupService.I.isDone)));
     if (picked == null || picked.isEmpty) return;
     final folder = path;
-    UploadCenter.I.addFiles(await itemsFromAssets(picked.cast<AssetEntity>(), (_) => folder));
+    final assets = picked.cast<AssetEntity>();
+    // Picked from several phone albums? Offer to keep them apart: <folder>/Screenshots, <folder>/DJI Album …
+    final albums = <String, int>{};
+    for (final a in assets) {
+      final n = BackupService.albumOf(a) ?? 'Other';
+      albums[n] = (albums[n] ?? 0) + 1;
+    }
+    var keep = false;
+    if (albums.length > 1 && mounted) {
+      final names = albums.entries.map((e) => '• ${e.key} (${e.value})').join('\n');
+      final v = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Keep albums as folders?'),
+          content: Text('These come from ${albums.length} albums on your phone:\n\n$names\n\n'
+              'Put each album in its own folder inside /$folder, or everything together?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('All together')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Album folders')),
+          ],
+        ),
+      );
+      if (v == null) return;
+      keep = v;
+    }
+    UploadCenter.I.addFiles(await itemsFromAssets(assets, (a) => keep ? '$folder/${BackupService.albumOf(a) ?? 'Other'}' : folder));
   }
 
   Future<void> _uploadFiles() async {
