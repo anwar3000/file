@@ -231,6 +231,90 @@ class _AlbumScreenState extends State<AlbumScreen> {
       ) ==
       true;
 
+  /// Move the selected photos to another album.
+  /// Into a phone album ("From phone"): the files move into that album's folder (same drive, phone and month).
+  /// Into one of your own albums: they're added there (and taken out of this one if it's yours too).
+  Future<void> _moveSelected() async {
+    List<Map<String, dynamic>> albums = [];
+    try { albums = await Albums.list(); } catch (_) {}
+    if (!mounted) return;
+    final others = albums.where((a) => a['id'] != widget.id).toList();
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.75),
+          child: ListView(shrinkWrap: true, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('Move ${sel.length} to album', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            ListTile(
+              leading: Container(width: 48, height: 48, decoration: BoxDecoration(gradient: const LinearGradient(colors: [Brand.gold, Brand.orange]), borderRadius: BorderRadius.circular(12)),
+                  child: const Icon(Icons.add_rounded, color: Colors.white)),
+              title: const Text('New album', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(_auto ? 'A new phone album folder' : 'A new album of your own'),
+              onTap: () => Navigator.pop(c, '+new'),
+            ),
+            for (final a in others)
+              ListTile(
+                leading: _Cover(a, size: 48),
+                title: Text(a['name']),
+                subtitle: Text('${a['count']} items${a['auto'] == true ? ' · from phone (moves the files)' : ''}'),
+                onTap: () => Navigator.pop(c, a['id']),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    var to = pick;
+    var toName = '';
+    if (pick == '+new') {
+      final ctl = TextEditingController();
+      final n = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('New album'),
+          content: TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(labelText: 'Album name', border: OutlineInputBorder())),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('Create')),
+          ],
+        ),
+      );
+      if (n == null || n.isEmpty) return;
+      to = _auto ? 'newauto:$n' : 'new:$n';
+      toName = n;
+    } else {
+      toName = others.firstWhere((a) => a['id'] == pick)['name'];
+    }
+    final filesMove = to.startsWith('auto-') || to.startsWith('newauto:');
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Move ${sel.length} to “$toName”?'),
+        content: Text(filesMove
+            ? 'The files move into the “$toName” folder of the phone backup (same phone and month). Nothing is copied or deleted.'
+            : _auto
+                ? 'They are added to “$toName”. The files stay in their phone album folder, so they also stay in “$name”.'
+                : 'They move from “$name” to “$toName”. The files themselves stay where they are.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Move')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final j = await Api.I.post('album_move', {'from': widget.id, 'to': to, 'paths': sel.toList()});
+      setState(sel.clear);
+      _toast('${j['moved']} moved to “$toName”');
+      _load();
+    } catch (e) { _toast('$e'); }
+  }
+
   Future<void> _removeSelected() async {
     if (!await _confirm('Remove ${sel.length} from album?', 'They are only taken out of "$name". The photos and videos stay in Pi Cloud.', 'Remove')) return;
     try {
@@ -283,6 +367,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
                         onPressed: () => _toTv(items.where((i) => sel.contains(i.path)).toList())),
                   IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                       onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
+                  IconButton(tooltip: 'Move to album', icon: const Icon(Icons.drive_file_move_rounded), onPressed: _moveSelected),
+                  IconButton(tooltip: 'Also add to album', icon: const Icon(Icons.library_add_rounded),
+                      onPressed: () async { await Albums.addTo(context, sel.toList()); if (mounted) setState(sel.clear); }),
                   if (sel.length == 1 && !_auto)
                     IconButton(tooltip: 'Use as cover', icon: const Icon(Icons.wallpaper_rounded), onPressed: () async {
                       await Api.I.post('album_cover', {'id': widget.id, 'path': sel.first});

@@ -1012,6 +1012,95 @@ try {
         albums_put($u, $list);
         json_out(['ok' => true]);
 
+    case 'album_move':
+        // Move photos from one album to another.  from / to: album ids ("auto-…" = phone album folder);
+        // to = "newauto:<name>" makes a new phone album folder,  to = "new:<name>" a new album of your own.
+        //  - into a phone album: the FILE moves to  …/Camera Backup/<phone>/<album>/<YYYY-MM>/  (same drive, phone, month)
+        //  - into your own album: it is added there (and taken out of your own source album). Files stay put.
+        // Nothing is ever deleted.
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $from = (string)param('from'); $to = (string)param('to');
+        $paths = array_values(array_filter(array_map('clean_rel', param_list('paths'))));
+        if (!$paths) fail('Nothing selected');
+        $list = albums_of($u);
+        $n = 0; $moved = [];
+        $toAuto = strpos($to, 'auto-') === 0 || strpos($to, 'newauto:') === 0;
+        if ($toAuto) {
+            if (strpos($to, 'newauto:') === 0) {
+                $tname = trim(substr($to, 8));
+                if ($tname === '' || mb_strlen($tname) > 60) fail('Album name: 1-60 characters');
+                $tname = clean_name($tname);
+                if (in_array($tname, ['Photos', 'Videos'], true) || preg_match('/^\d{4}(-\d{2})?$/', $tname)) fail('Please choose another name');
+                $anchorRel = null;
+            } else {
+                $ta = null;
+                foreach (auto_albums($u) as $a) if (auto_album_id($a['name']) === $to) $ta = $a;
+                if (!$ta) fail('Album not found', 404);
+                $tname = $ta['name'];
+                arsort($ta['items']); $anchorRel = array_key_first($ta['items']);
+            }
+            foreach ($paths as $rel) {
+                $src = resolve($u, $rel);
+                if ($src === null || !is_file($src)) continue;
+                $month = date('Y-m', filemtime($src));
+                // where it goes: same drive + phone (+ month folder) when it already is a phone backup
+                if (preg_match('#^(.+?/Camera Backup/[^/]+)/[^/]+/(.+)$#', $rel, $m)) {
+                    $sub = dirname($m[2]);
+                    $destRel = $m[1] . '/' . $tname . '/' . ($sub === '.' ? $month : $sub);
+                } elseif ($anchorRel !== null && preg_match('#^(.+?/Camera Backup/[^/]+)/#', $anchorRel, $m)) {
+                    $destRel = $m[1] . '/' . $tname . '/' . $month;        // e.g. from a manual upload folder
+                } else {
+                    $drive = explode('/', $rel)[0];
+                    $destRel = "$drive/Camera Backup/Other/$tname/$month";
+                }
+                $destDir = resolve($u, $destRel);
+                if ($destDir === null) continue;
+                if (dirname($src) === $destDir) continue;                  // already there
+                if (!is_dir($destDir) && !@mkdir($destDir, 0775, true)) fail('Cannot create the album folder');
+                $dst = unique_path($destDir . '/' . basename($src));
+                if (!@rename($src, $dst)) continue;
+                @rmdir(dirname($src));                                    // only if now empty
+                fp_put($dst);
+                $newRel = $destRel . '/' . basename($dst);
+                albums_path_changed($u, $rel, $newRel);
+                $moved[$rel] = $newRel; $n++;
+            }
+            if ($n && $from !== '' && strpos($from, 'auto-') !== 0) {   // moved out of one of your own albums: take them out there
+                $l2 = albums_of($u);
+                foreach ($l2 as &$a) if ($a['id'] === $from) $a['items'] = array_values(array_diff($a['items'], array_values($moved)));
+                unset($a);
+                albums_put($u, $l2);
+            }
+            hist_add(['user' => $u['name'], 'kind' => 'move', 'label' => "Moved $n to album $tname", 'bytes' => 0, 'ok' => 1]);
+            json_out(['ok' => true, 'moved' => $n, 'paths' => $moved]);
+        }
+        // into one of your own albums
+        if (strpos($to, 'new:') === 0) {
+            $tname = trim(substr($to, 4));
+            if ($tname === '' || mb_strlen($tname) > 60) fail('Album name: 1-60 characters');
+            foreach ($list as $a) if (mb_strtolower($a['name']) === mb_strtolower($tname)) fail('An album with that name already exists');
+            $list[] = ['id' => b64url(random_bytes(6)), 'name' => $tname, 'items' => [], 'cover' => '', 'created' => time()];
+            $ti = count($list) - 1;
+        } else {
+            $ti = album_find($list, $to);
+        }
+        foreach ($paths as $r) {
+            $f = resolve($u, $r);
+            if ($f === null || !is_file($f)) continue;
+            if (!in_array($r, $list[$ti]['items'], true)) { $list[$ti]['items'][] = $r; $n++; }
+        }
+        if ($from !== '' && strpos($from, 'auto-') !== 0 && $from !== $list[$ti]['id']) {   // out of your own source album
+            foreach ($list as &$a) {
+                if ($a['id'] !== $from) continue;
+                $a['items'] = array_values(array_filter($a['items'], function ($p) use ($paths) { return !in_array($p, $paths, true); }));
+                if (in_array($a['cover'], $paths, true)) $a['cover'] = '';
+            }
+            unset($a);
+        }
+        albums_put($u, $list);
+        json_out(['ok' => true, 'moved' => $n]);
+
     case 'album_items':
         $u = require_user();
         if (strpos(param('id'), 'auto-') === 0) {       // automatic album (phone album folder in the backups)
