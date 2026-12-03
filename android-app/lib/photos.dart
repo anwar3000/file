@@ -141,6 +141,18 @@ class _PhotosPageState extends State<PhotosPage> {
                       label: const Text('Add to album'),
                       onPressed: () async { await Albums.addTo(context, sel.toList()); if (mounted) setState(sel.clear); },
                     ),
+                    if (items.any((i) => i.kind == 'video' && sel.contains(i.path)))
+                      IconButton(tooltip: 'Add to TV', icon: const Icon(Icons.tv_rounded), onPressed: () async {
+                        final vids = items.where((i) => i.kind == 'video' && sel.contains(i.path)).map((i) => i.path).toList();
+                        try {
+                          final j = await Api.I.tvAdd(vids);
+                          if (!mounted) return;
+                          setState(sel.clear);
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${j['added']} added to TV (${j['total']} on TV)')));
+                        } catch (e) {
+                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                        }
+                      }),
                     IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                         onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
                     IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_rounded, color: Colors.red),

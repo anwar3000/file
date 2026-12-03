@@ -225,7 +225,18 @@ class _AlbumScreenState extends State<AlbumScreen> {
     } catch (e) { _toast('$e'); }
   }
 
+  Future<void> _toTv(List<CloudItem> list) async {
+    final vids = list.where((i) => i.kind == 'video').map((i) => i.path).toList();
+    if (vids.isEmpty) { _toast('No videos selected — only videos can go to the TV'); return; }
+    try {
+      final j = await Api.I.tvAdd(vids);
+      setState(sel.clear);
+      _toast('${j['added']} added to TV (${j['total']} on TV)');
+    } catch (e) { _toast('$e'); }
+  }
+
   Future<void> _menu(String v) async {
+    if (v == 'tv') return _toTv(items);
     if (v == 'rename') {
       final n = await Albums.askName(context, 'Rename album', name);
       if (n == null) return;
@@ -249,6 +260,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
                 leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(sel.clear)),
                 title: Text('${sel.length} selected'),
                 actions: [
+                  if (items.any((i) => i.kind == 'video' && sel.contains(i.path)))
+                    IconButton(tooltip: 'Add to TV', icon: const Icon(Icons.tv_rounded),
+                        onPressed: () => _toTv(items.where((i) => sel.contains(i.path)).toList())),
                   IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                       onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
                   if (sel.length == 1)
@@ -265,10 +279,11 @@ class _AlbumScreenState extends State<AlbumScreen> {
                 actions: [
                   PopupMenuButton<String>(
                     onSelected: _menu,
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'share', child: Text('Share all to an app')),
-                      PopupMenuItem(value: 'rename', child: Text('Rename album')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete album', style: TextStyle(color: Colors.red))),
+                    itemBuilder: (_) => [
+                      if (items.any((i) => i.kind == 'video')) PopupMenuItem(value: 'tv', child: Text('Add all ${items.where((i) => i.kind == 'video').length} videos to TV')),
+                      const PopupMenuItem(value: 'share', child: Text('Share all to an app')),
+                      const PopupMenuItem(value: 'rename', child: Text('Rename album')),
+                      const PopupMenuItem(value: 'delete', child: Text('Delete album', style: TextStyle(color: Colors.red))),
                     ],
                   ),
                 ],
