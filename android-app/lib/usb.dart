@@ -38,6 +38,7 @@ class UsbBackup extends ChangeNotifier {
   int _fileBytes = 0;
   String? lastError;
   DateTime? lastRun;
+  bool? fast; // writing straight to the drive (needs "All files access"), instead of Android's slower folder access
 
   int get processed => copied + skipped + failed;
 
@@ -112,6 +113,7 @@ class UsbBackup extends ChangeNotifier {
     lastError = null;
     _set('Finding photos…');
     await _ch.invokeMethod('usbStart');
+    try { fast = await _ch.invokeMethod<bool>('usbDirect', {'uri': uri}); } catch (_) { fast = null; }
     Transfer.I.begin('Copying to $name');
     Transfer.I.stopAction = () async => stop();
     var ended = false;
@@ -133,7 +135,7 @@ class UsbBackup extends ChangeNotifier {
           _fileBytes = 0;
           Transfer.I.label = 'Copying to $name: $fname';
           _set('Copying ${processed + 1} of $total');
-          final r = await _ch.invokeMethod<String>('usbCopy', {'uri': uri, 'rel': b.relFolder(a), 'name': fname, 'src': src}) ?? 'error:no answer';
+          final r = await _ch.invokeMethod<String>('usbCopy', {'uri': uri, 'rel': b.relFolder(a), 'name': fname, 'src': src, 'mtime': a.createDateSecond ?? 0}) ?? 'error:no answer';
           if (r.startsWith('copied:')) {
             copied++;
             bytes += int.tryParse(r.substring(7)) ?? 0;
@@ -240,6 +242,17 @@ class _UsbCardState extends State<UsbCard> {
               Text(u.status),
               if (u.lastError != null) Text('Last problem: ${u.lastError}', style: const TextStyle(color: Colors.red, fontSize: 12)),
             ],
+            if (u.fast == false)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Tip: allow “All files access” (Documents & Downloads below) — then copying to the drive is much faster.',
+                    style: TextStyle(fontSize: 12, color: Colors.orange)),
+              ),
+            if (u.running && u.fast == true)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('⚡ Fast mode: writing straight to the drive', style: TextStyle(fontSize: 12, color: Colors.green)),
+              ),
             if (!u.running && u.lastRun != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),

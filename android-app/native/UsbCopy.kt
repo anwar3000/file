@@ -7,6 +7,10 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import android.os.Build
+import android.os.Environment
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Copies phone photos / videos to a USB drive (or SD card) the user picked with Android's folder picker.
@@ -18,7 +22,87 @@ object UsbCopy {
     private val listing = HashMap<String, HashMap<String, Long>>()  // tree|rel -> name -> size
     @Volatile var stop = false
 
-    fun reset() { dirs.clear(); listing.clear(); stop = false }
+    private val direct = HashMap<String, File?>()                    // tree -> real folder when we may write to it directly
+    private val fileListing = HashMap<String, HashMap<String, Long>>() // folder path -> name -> size
+
+    fun reset() { dirs.clear(); listing.clear(); direct.clear(); fileListing.clear(); stop = false }
+
+    /**
+     * Fast path: with "All files access" the drive can be written like a normal folder (no document provider in
+     * between — several times faster for big videos). The picked folder "1A2B-3C4D:Backups" is /storage/1A2B-3C4D/Backups.
+     * Checked once by writing a tiny test file; otherwise the normal (slower) document way is used.
+     */
+    private fun directRoot(tree: Uri): File? {
+        val k = tree.toString()
+        if (direct.containsKey(k)) return direct[k]   // checked once per copy run
+        val r: File? = try {
+            if (Build.VERSION.SDK_INT < 30 || !Environment.isExternalStorageManager()) null else {
+                val id = DocumentsContract.getTreeDocumentId(tree)
+                val vol = id.substringBefore(':'); val sub = id.substringAfter(':', "")
+                val base = if (vol == "primary") Environment.getExternalStorageDirectory() else File("/storage/$vol")
+                val dir = if (sub.isEmpty()) base else File(base, sub)
+                if (!dir.isDirectory) null else {
+                    val t = File(dir, ".picloud-write-test")
+                    FileOutputStream(t).use { it.write(1) }
+                    t.delete()
+                    dir
+                }
+            }
+        } catch (_: Exception) { null }
+        direct[k] = r
+        return r
+    }
+
+    fun isDirect(tree: Uri): Boolean = directRoot(tree) != null
+
+    private fun copyDirect(ctx: Context, root: File, rel: String, name: String, src: Uri, mtime: Long, progress: (Long) -> Unit): String {
+        val cr = ctx.contentResolver
+        val d = if (rel.isBlank()) root else File(root, rel)
+        if (!d.isDirectory && !d.mkdirs()) return if (root.isDirectory) "error:Cannot create folder $rel" else "gone"
+        val have = fileListing.getOrPut(d.path) { HashMap<String, Long>().also { m -> d.listFiles()?.forEach { f -> if (f.isFile) m[f.name] = f.length() } } }
+        val size = sizeOf(cr, src)
+        val existing = have[name]
+        if (existing != null && (size < 0 || existing == size)) return "skipped"
+        val target = if (existing == null) name else {
+            val dot = name.lastIndexOf('.')
+            var n = 1; var t: String
+            do { t = if (dot > 0) "${name.substring(0, dot)} ($n)${name.substring(dot)}" else "$name ($n)"; n++ } while (have.containsKey(t))
+            t
+        }
+        val out = File(d, target)
+        val part = File(d, ".$target.picloud-part")
+        try {
+            var done = 0L
+            var last = System.currentTimeMillis()
+            cr.openInputStream(src).use { inp ->
+                FileOutputStream(part).use { os ->
+                    if (inp == null) throw Exception("Cannot open file")
+                    val buf = ByteArray(4 shl 20)
+                    while (true) {
+                        if (stop) throw InterruptedException()
+                        val r = inp.read(buf)
+                        if (r < 0) break
+                        os.write(buf, 0, r)
+                        done += r
+                        val now = System.currentTimeMillis()
+                        if (now - last > 400) { last = now; progress(done) }
+                    }
+                }
+            }
+            if (!part.renameTo(out)) throw Exception("Cannot save $target")
+            if (mtime > 0) out.setLastModified(mtime * 1000)
+            progress(done)
+            have[target] = done
+            return "copied:$done"
+        } catch (e: InterruptedException) {
+            part.delete(); return "stopped"     // our own unfinished copy
+        } catch (e: Exception) {
+            part.delete()
+            if (!root.isDirectory) return "gone"
+            val m = e.message ?: e.javaClass.simpleName
+            return "error:" + (if (m.contains("ENOSPC") || m.contains("No space")) "USB drive is full" else m)
+        }
+    }
 
     private fun root(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
 
@@ -66,9 +150,10 @@ object UsbCopy {
      * Copy one file. Returns "copied:<bytes>", "skipped" (same name and size already there), "stopped",
      * "gone" (drive unplugged / permission lost) or "error:<message>".
      */
-    fun copy(ctx: Context, tree: Uri, rel: String, name: String, src: Uri, progress: (Long) -> Unit): String {
+    fun copy(ctx: Context, tree: Uri, rel: String, name: String, src: Uri, mtime: Long, progress: (Long) -> Unit): String {
         val cr = ctx.contentResolver
         if (!ok(ctx, tree)) return "gone"
+        directRoot(tree)?.let { return copyDirect(ctx, it, rel, name, src, mtime, progress) }
         var out: Uri? = null
         try {
             val d = dir(cr, tree, rel)

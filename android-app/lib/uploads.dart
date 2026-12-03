@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
 import 'bg.dart';
@@ -57,8 +58,11 @@ class Transfer extends ChangeNotifier {
   Future<void> Function()? stopAction;
 
   int get elapsed => DateTime.now().difference(started).inSeconds;
+  /// bytes a server-side copy / move still has to do (see [track])
+  int serverLeft = 0;
+
   int? get eta {
-    final r = remaining?.call() ?? 0;
+    final r = (remaining?.call() ?? 0) + serverLeft;
     return r > 0 && speed > 0 ? (r / speed).round() : null;
   }
 
@@ -68,6 +72,7 @@ class Transfer extends ChangeNotifier {
     if (_active == 0) {
       started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); _samples..clear()..add((started, 0));
       BgService.start(what); // keeps running at full speed in the background / with the screen off
+      WakelockPlus.enable().catchError((_) {}); // and the screen doesn't time out while you watch it
     }
     _active++;
     label = what;
@@ -81,6 +86,7 @@ class Transfer extends ChangeNotifier {
     if (_active == 0) {
       _poll?.cancel();
       _poll = null;
+      WakelockPlus.disable().catchError((_) {});
       if (moved > 0) {
         final secs = max(1, elapsed);
         summary = '✓ ${fmtSize(moved)} in ${_dur(secs)} · average ${fmtSize(moved ~/ secs)}/s';
@@ -117,7 +123,7 @@ class Transfer extends ChangeNotifier {
     final from = _samples.first;
     final ms = now.difference(from.$1).inMilliseconds;
     if (ms >= 300) speed = (moved - from.$2) * 1000 / ms;
-    final left = remaining?.call() ?? 0;
+    final left = (remaining?.call() ?? 0) + serverLeft;
     final e = eta;
     BgService.update(label, [
       if (speed > 0) '${fmtSize(speed.round())}/s',
@@ -145,12 +151,30 @@ class Transfer extends ChangeNotifier {
   }
 
   /// Wraps a server-side job (copy / move / delete) so the load strip shows while it runs.
-  static Future<T> track<T>(String what, Future<T> Function() job, {Future<void> Function()? onStop}) async {
+  static Future<T> track<T>(String what, Future<T> Function() job, {Future<void> Function()? onStop, String? serverKind}) async {
     I.begin(what);
     if (onStop != null) I.stopAction = onStop;
+    // a copy / move done by the server: follow its real progress (speed, time left, notification)
+    Timer? follow;
+    if (serverKind != null) {
+      var seen = 0;
+      follow = Timer.periodic(const Duration(seconds: 2), (_) async {
+        try {
+          final items = ((await Api.I.get('activity'))['items'] as List).cast<Map>();
+          final mine = items.where((a) => a['mine'] == true && a['kind'] == serverKind).toList();
+          if (mine.isEmpty) return;
+          final done = mine.fold<num>(0, (n, a) => n + ((a['done'] ?? 0) as num)).toInt();
+          final total = mine.fold<num>(0, (n, a) => n + ((a['total'] ?? 0) as num)).toInt();
+          I.serverLeft = max(0, total - done);
+          if (done > seen) { I.addBytes(done - seen); seen = done; }
+        } catch (_) {}
+      });
+    }
     try {
       return await job();
     } finally {
+      follow?.cancel();
+      I.serverLeft = 0;
       if (onStop != null) I.stopAction = null;
       I.end();
     }

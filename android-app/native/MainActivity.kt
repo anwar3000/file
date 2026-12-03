@@ -57,14 +57,19 @@ class MainActivity : FlutterActivity() {
                         io.execute { val ok = UsbCopy.ok(this, u); val n = if (ok) UsbCopy.name(this, u) else ""; main.post { result.success(mapOf("ok" to ok, "name" to n)) } }
                     }
                     "usbStart" -> { UsbCopy.reset(); result.success(true) }
+                    "usbDirect" -> {   // can we write straight to the drive (fast)?
+                        val u = Uri.parse(call.argument<String>("uri"))
+                        io.execute { val d = UsbCopy.isDirect(u); main.post { result.success(d) } }
+                    }
                     "usbStop" -> { UsbCopy.stop = true; result.success(true) }
                     "usbCopy" -> {
                         val tree = Uri.parse(call.argument<String>("uri"))
                         val rel = call.argument<String>("rel") ?: ""
                         val name = call.argument<String>("name") ?: "file"
                         val src = Uri.parse(call.argument<String>("src"))
+                        val mtime = (call.argument<Number>("mtime") ?: 0).toLong()
                         io.execute {
-                            val r = UsbCopy.copy(this, tree, rel, name, src) { b -> main.post { ch.invokeMethod("usbProgress", b) } }
+                            val r = UsbCopy.copy(this, tree, rel, name, src, mtime) { b -> main.post { ch.invokeMethod("usbProgress", b) } }
                             main.post { result.success(r) }
                         }
                     }
