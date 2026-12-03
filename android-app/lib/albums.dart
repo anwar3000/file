@@ -34,7 +34,7 @@ class Albums {
               title: const Text('New album', style: TextStyle(fontWeight: FontWeight.w600)),
               onTap: () => Navigator.pop(c, '+new'),
             ),
-            for (final a in albums)
+            for (final a in albums.where((a) => a['auto'] != true))
               ListTile(
                 leading: _Cover(a, size: 48),
                 title: Text(a['name']),
@@ -151,7 +151,22 @@ class AlbumsGridState extends State<AlbumsGrid> {
           borderRadius: BorderRadius.circular(18),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(id: a['id'], name: a['name']))).then((_) => reload()),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: LayoutBuilder(builder: (_, c) => _Cover(a, size: c.maxWidth))),
+            Expanded(child: LayoutBuilder(builder: (_, c) => Stack(children: [
+              _Cover(a, size: c.maxWidth),
+              if (a['auto'] == true)
+                Positioned(
+                  left: 8, bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.black.withOpacity(.55), borderRadius: BorderRadius.circular(10)),
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.phone_android_rounded, size: 12, color: Colors.white),
+                      SizedBox(width: 3),
+                      Text('From phone', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+            ]))),
             const SizedBox(height: 6),
             Text(a['name'], maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             Text('${a['count']} items', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
@@ -249,6 +264,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
     }
   }
 
+  /// Made automatically from a phone album folder in the backups (follows the folders)
+  bool get _auto => widget.id.startsWith('auto-');
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -265,13 +283,14 @@ class _AlbumScreenState extends State<AlbumScreen> {
                         onPressed: () => _toTv(items.where((i) => sel.contains(i.path)).toList())),
                   IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                       onPressed: () => ShareFiles.share(context, items.where((i) => sel.contains(i.path)).toList())),
-                  if (sel.length == 1)
+                  if (sel.length == 1 && !_auto)
                     IconButton(tooltip: 'Use as cover', icon: const Icon(Icons.wallpaper_rounded), onPressed: () async {
                       await Api.I.post('album_cover', {'id': widget.id, 'path': sel.first});
                       setState(sel.clear);
                       _toast('Cover updated');
                     }),
-                  IconButton(tooltip: 'Remove from album', icon: const Icon(Icons.playlist_remove_rounded, color: Colors.red), onPressed: _removeSelected),
+                  if (!_auto)
+                    IconButton(tooltip: 'Remove from album', icon: const Icon(Icons.playlist_remove_rounded, color: Colors.red), onPressed: _removeSelected),
                 ],
               )
             : AppBar(
@@ -282,8 +301,8 @@ class _AlbumScreenState extends State<AlbumScreen> {
                     itemBuilder: (_) => [
                       if (items.any((i) => i.kind == 'video')) PopupMenuItem(value: 'tv', child: Text('Add all ${items.where((i) => i.kind == 'video').length} videos to TV')),
                       const PopupMenuItem(value: 'share', child: Text('Share all to an app')),
-                      const PopupMenuItem(value: 'rename', child: Text('Rename album')),
-                      const PopupMenuItem(value: 'delete', child: Text('Delete album', style: TextStyle(color: Colors.red))),
+                      if (!_auto) const PopupMenuItem(value: 'rename', child: Text('Rename album')),
+                      if (!_auto) const PopupMenuItem(value: 'delete', child: Text('Delete album', style: TextStyle(color: Colors.red))),
                     ],
                   ),
                 ],

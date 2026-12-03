@@ -945,7 +945,11 @@ try {
         $u = require_user();
         $list = albums_of($u);
         usort($list, function ($a, $b) { return $b['created'] <=> $a['created']; });
-        json_out(['albums' => array_map(function ($a) use ($u) { return album_card($u, $a); }, $list)]);
+        $cards = array_map(function ($a) use ($u) { return album_card($u, $a); }, $list);
+        // then the automatic ones from the phone backups, newest photo first
+        $auto = array_map(function ($a) use ($u) { return auto_album_card($u, $a); }, array_values(auto_albums($u)));
+        usort($auto, function ($a, $b) { return $b['created'] <=> $a['created']; });
+        json_out(['albums' => array_merge($cards, $auto)]);
 
     case 'album_create':
         $u = require_user();
@@ -1010,6 +1014,19 @@ try {
 
     case 'album_items':
         $u = require_user();
+        if (strpos(param('id'), 'auto-') === 0) {       // automatic album (phone album folder in the backups)
+            foreach (auto_albums($u) as $a) {
+                if (auto_album_id($a['name']) !== param('id')) continue;
+                $items = [];
+                foreach ($a['items'] as $r => $_) {
+                    $f = resolve($u, $r);
+                    if ($f !== null) $items[] = item_info($f, basename($r), dirname($r));
+                }
+                usort($items, function ($x, $y) { return $y['mtime'] <=> $x['mtime']; });
+                json_out(['album' => auto_album_card($u, $a), 'items' => add_urls($u, $items)]);
+            }
+            fail('Album not found', 404);
+        }
         $list = albums_of($u); $i = album_find($list, param('id'));
         $items = []; $alive = [];
         foreach ($list[$i]['items'] as $r) {

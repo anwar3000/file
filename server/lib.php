@@ -968,6 +968,45 @@ function albums_path_changed($u, $old, $new) {
     unset($a);
     if ($changed) albums_put($u, $list);
 }
+// Automatic albums: one per phone album folder in the backups
+//   <drive>/Camera Backup/<phone>/<album>/YYYY-MM/<file>   (Camera, Screenshots, DJI Album, WhatsApp Images …)
+// Same album name from several phones / drives = one album. Always up to date; nothing to maintain.
+// Returns [lowercase name => ['name' => ..., 'items' => [rel => mtime]]]
+function auto_albums($u) {
+    $out = [];
+    foreach (user_drives($u) as $dname => $d) {
+        if (!empty($d['usb']) || drive_unmounted($d)) continue;
+        $cb = resolve($u, "$dname/Camera Backup");
+        if ($cb === null || !is_dir($cb)) continue;
+        foreach (@scandir($cb) ?: [] as $phone) {
+            if ($phone[0] === '.' || !is_dir("$cb/$phone")) continue;
+            foreach (@scandir("$cb/$phone") ?: [] as $al) {
+                // old layouts are not albums: Photos / Videos / YYYY-MM
+                if ($al[0] === '.' || in_array($al, ['Photos', 'Videos'], true) || preg_match('/^\d{4}(-\d{2})?$/', $al)) continue;
+                $adir = "$cb/$phone/$al";
+                if (!is_dir($adir)) continue;
+                $k = mb_strtolower($al);
+                if (!isset($out[$k])) $out[$k] = ['name' => $al, 'items' => []];
+                $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($adir, FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+                foreach ($it as $f) {
+                    if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+                    $rel = "$dname/Camera Backup/$phone/$al/" . substr($f->getPathname(), strlen($adir) + 1);
+                    $out[$k]['items'][$rel] = $f->getMTime();
+                }
+                if (!$out[$k]['items']) unset($out[$k]);
+            }
+        }
+    }
+    return $out;
+}
+function auto_album_id($name) { return 'auto-' . b64url(mb_strtolower($name)); }
+function auto_album_card($u, $a) {
+    arsort($a['items']);
+    $newest = array_key_first($a['items']);
+    return ['id' => auto_album_id($a['name']), 'name' => $a['name'], 'count' => count($a['items']), 'auto' => true,
+        'created' => $a['items'][$newest] ?? 0, 'cover' => $newest !== null ? signed_url($u, $newest, 'thumb') : null];
+}
 function album_card($u, $a) {
     $cover = !empty($a['cover']) ? $a['cover'] : (count($a['items']) ? $a['items'][count($a['items']) - 1] : '');
     return ['id' => $a['id'], 'name' => $a['name'], 'count' => count($a['items']), 'created' => $a['created'],
