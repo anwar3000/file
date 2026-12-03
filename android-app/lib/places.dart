@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'home.dart' show Favorites;
+import 'drivebrowser.dart';
 import 'localdrive.dart';
 import 'theme.dart';
 
@@ -113,8 +114,11 @@ class _PlacesListState extends State<PlacesList> with WidgetsBindingObserver {
             color: v.primary ? Colors.blueGrey : const Color(0xFFF97316),
             title: v.primary ? 'Phone storage' : v.name,
             sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}${v.readOnly ? ' · read only' : ''}',
-            onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => LocalDriveScreen(name: v.primary ? 'Phone storage' : v.name, root: v.path))).then((_) => _vols()),
+            // USB drive / SD card: Photos · Videos · Albums · Files (offline). Phone storage: files (the phone's Gallery shows its photos)
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => v.primary
+                    ? LocalDriveScreen(name: 'Phone storage', root: v.path)
+                    : DriveBrowser(name: v.name, root: v.path))).then((_) => _vols()),
           ),
         if (vols.where((v) => !v.primary).isEmpty)
           const Padding(

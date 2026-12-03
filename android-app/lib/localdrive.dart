@@ -41,7 +41,8 @@ String _base(String p) => p.split('/').last;
 /// Needs "All files access" (asked here if missing).
 class LocalDriveScreen extends StatefulWidget {
   final String name, root;
-  const LocalDriveScreen({super.key, required this.name, required this.root});
+  final bool embedded; // shown as the "Files" tab of the drive view
+  const LocalDriveScreen({super.key, required this.name, required this.root, this.embedded = false});
   @override
   State<LocalDriveScreen> createState() => _LocalDriveScreenState();
 }
@@ -254,6 +255,7 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
       child: Scaffold(
         appBar: sel.isNotEmpty
             ? AppBar(
+                primary: !widget.embedded,
                 leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(sel.clear)),
                 title: Text('${sel.length} selected'),
                 actions: [
@@ -265,8 +267,12 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
                 ],
               )
             : AppBar(
+                primary: !widget.embedded,
+                automaticallyImplyLeading: !widget.embedded,
+                leading: widget.embedded && !_atRoot ? IconButton(icon: const Icon(Icons.arrow_upward_rounded), tooltip: 'Up', onPressed: _up) : null,
+                toolbarHeight: widget.embedded ? 48 : null,
                 title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(rel.isEmpty ? widget.name : _base(dir)),
+                  Text(rel.isEmpty ? widget.name : _base(dir), style: widget.embedded ? const TextStyle(fontSize: 16) : null),
                   if (rel.isNotEmpty) Text('${widget.name} / $rel', style: const TextStyle(fontSize: 12, color: Colors.grey), overflow: TextOverflow.ellipsis),
                 ]),
                 actions: [

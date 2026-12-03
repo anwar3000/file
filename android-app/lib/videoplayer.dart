@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,17 +12,21 @@ import 'theme.dart';
 /// Plays a video inside Pi Cloud (streamed, seeks without downloading the whole file).
 class VideoScreen extends StatefulWidget {
   final String url, title;
-  const VideoScreen({super.key, required this.url, required this.title});
+  final File? file; // a video on the phone / a USB drive (offline)
+  const VideoScreen({super.key, required this.url, required this.title, this.file});
 
   static Future<void> open(BuildContext context, String url, String title) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => VideoScreen(url: url, title: title)));
+  static Future<void> openFile(BuildContext context, File f) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => VideoScreen(url: '', title: f.path.split('/').last, file: f)));
 
   @override
   State<VideoScreen> createState() => _VideoScreenState();
 }
 
 class _VideoScreenState extends State<VideoScreen> {
-  late final VideoPlayerController c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+  late final VideoPlayerController c =
+      widget.file != null ? VideoPlayerController.file(widget.file!) : VideoPlayerController.networkUrl(Uri.parse(widget.url));
   bool ready = false, controls = true, landscape = false;
   String? error;
   Timer? hide;

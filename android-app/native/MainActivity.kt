@@ -6,6 +6,10 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
+import android.graphics.Bitmap
+import android.media.ThumbnailUtils
+import java.io.ByteArrayOutputStream
+import java.io.File
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -21,6 +25,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pickResult: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
+    private val thumbs = Executors.newFixedThreadPool(3) // previews for files on a USB drive / the phone
     private val main = Handler(Looper.getMainLooper())
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -59,6 +64,25 @@ class MainActivity : FlutterActivity() {
                         io.execute { val ok = UsbCopy.ok(this, u); val n = if (ok) UsbCopy.name(this, u) else ""; main.post { result.success(mapOf("ok" to ok, "name" to n)) } }
                     }
                     "usbStart" -> { UsbCopy.reset(); result.success(true) }
+                    "thumb" -> {   // small preview of a photo / video file (Android's own thumbnailer: fast, uses the photo's built-in preview)
+                        val path = call.argument<String>("path") ?: ""
+                        val sz = call.argument<Int>("size") ?: 256
+                        thumbs.execute {
+                            val bytes: ByteArray? = try {
+                                if (Build.VERSION.SDK_INT < 29) null else {
+                                    val f = File(path)
+                                    val size = android.util.Size(sz, sz)
+                                    val video = Regex("\\.(mp4|mov|mkv|m4v|avi|3gp|mts|m2ts|webm|insv)$", RegexOption.IGNORE_CASE).containsMatchIn(path)
+                                    val bmp = if (video) ThumbnailUtils.createVideoThumbnail(f, size, null) else ThumbnailUtils.createImageThumbnail(f, size, null)
+                                    val out = ByteArrayOutputStream()
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                    bmp.recycle()
+                                    out.toByteArray()
+                                }
+                            } catch (_: Throwable) { null }
+                            main.post { result.success(bytes) }
+                        }
+                    }
                     "volumes" -> {   // every storage on the phone: internal + plugged USB drives / SD cards (detected automatically)
                         val sm = getSystemService(StorageManager::class.java)
                         val out = ArrayList<Map<String, Any>>()
