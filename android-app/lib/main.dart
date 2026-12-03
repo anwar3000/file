@@ -26,13 +26,12 @@ import 'offline.dart';
 import 'activity.dart';
 import 'photos.dart';
 import 'places.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'server.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.15';
+const appVersion = '1.9.16';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -180,7 +179,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadPlaces();
     // Home Wi-Fi? use the direct address; re-check whenever the network changes
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
@@ -223,27 +221,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     (Icons.tv_outlined, Icons.tv_rounded, 'TV'),
   ];
 
-  bool places = true; // Places panel shown on the big screen (remembered)
-
-  Future<void> _loadPlaces() async {
-    final p = await SharedPreferences.getInstance();
-    if (mounted) setState(() => places = p.getBool('places_panel') ?? true);
-  }
-
-  Future<void> _togglePlaces() async {
-    setState(() => places = !places);
-    (await SharedPreferences.getInstance()).setBool('places_panel', places);
-  }
-
   void _openCloud(String p) {
     if (homeShellKey.currentState?.isDrawerOpen == true) Navigator.of(context).pop();
     setState(() => tab = 0);
     WidgetsBinding.instance.addPostFrameCallback((_) => filesKey.currentState?.openPath(p));
   }
 
-  Widget _places() => ValueListenableBuilder<String>(
+  Widget _places({bool compact = false}) => ValueListenableBuilder<String>(
         valueListenable: filesPath,
-        builder: (_, cur, __) => PlacesList(openCloud: _openCloud, current: tab == 0 ? cur : '\u0000'),
+        builder: (_, cur, __) => PlacesList(
+          openCloud: _openCloud,
+          current: tab == 0 ? cur : '\u0000',
+          compact: compact,
+          onExpand: () => homeShellKey.currentState?.openDrawer(),
+        ),
+      );
+
+  Widget _drawer() => Drawer(
+        width: 290,
+        child: SafeArea(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Row(children: [O2Logo(size: 34), SizedBox(width: 10), Text('Places', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))]),
+            ),
+            Expanded(child: _places()),
+          ]),
+        ),
       );
 
   @override
@@ -260,18 +264,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       return Scaffold(
         key: homeShellKey,
         drawerEdgeDragWidth: 28,
-        drawer: Drawer(
-          width: 290,
-          child: SafeArea(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-                child: Row(children: [O2Logo(size: 34), SizedBox(width: 10), Text('Places', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))]),
-              ),
-              Expanded(child: _places()),
-            ]),
-          ),
-        ),
+        drawer: _drawer(),
         body: OfflineFrame(child: body),
         bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
           const StripLoad(),
@@ -287,6 +280,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // Inner (big) screen: side rail
     final ext = Screen.extraWide(context);
     return Scaffold(
+      key: homeShellKey,
+      drawer: _drawer(), // full Places list, slides over from the left
       body: Row(children: [
         NavigationRail(
           extended: ext,
@@ -308,16 +303,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
           trailing: Expanded(
             child: LayoutBuilder(builder: (context, c) => Column(children: [
-              // live server CPU / RAM (hidden if the screen is too short, e.g. landscape)
-              if (c.maxHeight > 260) ...[const SizedBox(height: 24), const RailLoad()],
-              const Spacer(),
-              IconButton(
-                tooltip: places ? 'Hide places' : 'Show places',
-                icon: Icon(places ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
-                onPressed: _togglePlaces,
-              ),
+              const SizedBox(height: 6),
+              const SizedBox(width: 40, child: Divider(height: 1)),
+              // Places: drives, favourites, phone drives — slim icons; tap ☰ (or long-press) for the full list
+              Expanded(child: ext ? _places() : _places(compact: true)),
+              // live server CPU / RAM / temperature as small rings (hidden if the screen is too short)
+              if (c.maxHeight > 300) ...[const SizedBox(height: 6), const RailLoad()],
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: 8, top: 4),
                 child: IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded), onPressed: () => signOut(context)),
               ),
             ])),
@@ -325,10 +318,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
         ),
         const VerticalDivider(width: 1),
-        if (places) ...[
-          SizedBox(width: ext ? 250 : 220, child: _places()),
-          const VerticalDivider(width: 1),
-        ],
         Expanded(child: OfflineFrame(child: body)),
       ]),
     );

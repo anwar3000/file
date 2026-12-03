@@ -60,27 +60,39 @@ class RailLoad extends StatelessWidget {
       listenable: LiveLoad.I,
       builder: (context, _) {
         final l = LiveLoad.I;
-        Widget bar(String label, int? v) => Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(v == null ? '–' : '$v', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: LiveLoad.color(v))),
-              const SizedBox(height: 3),
-              Container(
-                width: 12,
-                height: 120,
-                decoration: BoxDecoration(color: LiveLoad.color(v).withOpacity(0.15), borderRadius: BorderRadius.circular(6)),
-                alignment: Alignment.bottomCenter,
-                child: AnimatedContainer(
+        // small ring gauges: green → amber → red as the server gets busy
+        Widget ring(String label, int? v, {String? inner}) {
+          final c = LiveLoad.color(v);
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              width: 30, height: 30,
+              child: Stack(alignment: Alignment.center, children: [
+                TweenAnimationBuilder<double>(
+                  tween: Tween(end: ((v ?? 0).clamp(0, 100)) / 100),
                   duration: const Duration(milliseconds: 600),
-                  width: 12,
-                  height: 120 * ((v ?? 0).clamp(0, 100)) / 100,
-                  decoration: BoxDecoration(color: LiveLoad.color(v), borderRadius: BorderRadius.circular(6)),
+                  builder: (_, x, __) => SizedBox.expand(
+                    child: CircularProgressIndicator(value: x, strokeWidth: 3.2, color: c, backgroundColor: c.withOpacity(.16), strokeCap: StrokeCap.round),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(label, style: TextStyle(fontSize: 10, color: Theme.of(context).hintColor)),
-            ]);
+                Text(inner ?? (v == null ? '–' : '$v'), style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: c)),
+              ]),
+            ),
+            const SizedBox(height: 2),
+            Text(label, style: TextStyle(fontSize: 8.5, letterSpacing: .3, color: Theme.of(context).hintColor)),
+          ]);
+        }
+        final t = l.temp;
+        final tc = t == null ? Theme.of(context).hintColor : t >= 80 ? const Color(0xFFEF4444) : t >= 65 ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
         return Tooltip(
-          message: 'Server  CPU ${l.cpu ?? '–'}% · RAM ${l.mem ?? '–'}%${l.temp != null ? ' · ${l.temp}°C' : ''}${l.load != null ? ' · load ${l.load}' : ''}',
-          child: Row(mainAxisSize: MainAxisSize.min, children: [bar('CPU', l.cpu), const SizedBox(width: 10), bar('RAM', l.mem)]),
+          message: 'Server  CPU ${l.cpu ?? '–'}% · RAM ${l.mem ?? '–'}%${t != null ? ' · $t°C' : ''}${l.load != null ? ' · load ${l.load}' : ''}',
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [ring('CPU', l.cpu), const SizedBox(width: 6), ring('RAM', l.mem)]),
+            if (t != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text('$t°C', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: tc)),
+              ),
+          ]),
         );
       },
     );
