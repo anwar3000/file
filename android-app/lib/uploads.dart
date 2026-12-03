@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'api.dart';
+import 'bg.dart';
 import 'theme.dart';
 
 /// Quick content fingerprint, identical to the server's:
@@ -64,7 +65,10 @@ class Transfer extends ChangeNotifier {
   bool get active => _active > 0;
 
   void begin(String what) {
-    if (_active == 0) { started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); _samples..clear()..add((started, 0)); }
+    if (_active == 0) {
+      started = DateTime.now(); moved = 0; summary = null; _clear?.cancel(); _samples..clear()..add((started, 0));
+      BgService.start(what); // keeps running at full speed in the background / with the screen off
+    }
     _active++;
     label = what;
     _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _fetchLoad());
@@ -80,6 +84,13 @@ class Transfer extends ChangeNotifier {
       if (moved > 0) {
         final secs = max(1, elapsed);
         summary = '✓ ${fmtSize(moved)} in ${_dur(secs)} · average ${fmtSize(moved ~/ secs)}/s';
+        // "finished" notification only when you're not looking at the app
+        final away = WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+        BgService.stop(title: away ? 'Pi Cloud: finished' : null, text: summary!.substring(2));
+      } else {
+        BgService.stop();
+      }
+      if (moved > 0) {
         _clear?.cancel();
         _clear = Timer(const Duration(seconds: 20), () { summary = null; notifyListeners(); });
       }
@@ -106,6 +117,13 @@ class Transfer extends ChangeNotifier {
     final from = _samples.first;
     final ms = now.difference(from.$1).inMilliseconds;
     if (ms >= 300) speed = (moved - from.$2) * 1000 / ms;
+    final left = remaining?.call() ?? 0;
+    final e = eta;
+    BgService.update(label, [
+      if (speed > 0) '${fmtSize(speed.round())}/s',
+      if (e != null) '${_dur(e)} left',
+      '${fmtSize(moved)} sent',
+    ].join(' · '), left > 0 ? (moved * 100 ~/ (moved + left)) : -1);
     notifyListeners();
   }
 

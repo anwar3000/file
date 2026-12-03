@@ -12,6 +12,7 @@ import 'api.dart';
 import 'videoplayer.dart';
 import 'albums.dart';
 import 'backup.dart';
+import 'bg.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
 import 'conn.dart';
@@ -29,7 +30,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.2';
+const appVersion = '1.9.3';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -177,6 +178,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
     LiveLoad.I.start(); // live server CPU / RAM bars
+    // once: notification permission + no battery restriction, so uploads keep going in the background
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) BgService.askOnce(context); });
     // New version on GitHub? offer it (checked at most every 6 hours)
     WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 4), () {
           if (mounted) Updater.autoCheck(context, appVersion);

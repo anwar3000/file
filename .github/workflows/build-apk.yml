@@ -66,6 +66,13 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>\n    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.VIEW"/><data android:mimeType="video/*"/></intent></queries>\n    <application android:usesCleartextTraffic="true" android:requestLegacyExternalStorage="true"#' $M
           sed -i 's#android:label="pi_cloud"#android:label="Pi Cloud"#' $M
+          # Background transfers: foreground service (notification + wake / Wi-Fi locks) so Android doesn't freeze uploads
+          sed -i 's#<uses-permission android:name="android.permission.WAKE_LOCK"/>#&\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>#' $M
+          sed -i 's#</application>#    <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync"/>\n    </application>#' $M
+          KD=$(dirname "$(find android/app/src/main -name MainActivity.kt | head -1)")
+          PKG=$(grep -m1 '^package' "$KD/MainActivity.kt")
+          for f in native/*.kt; do sed "1s/^package .*/$PKG/" "$f" > "$KD/$(basename "$f")"; done
+          ls "$KD"
           # Newer Kotlin for the photo / network plugins
           sed -i 's/id "org.jetbrains.kotlin.android" version "[^"]*"/id "org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle || true
           rm -f test/widget_test.dart

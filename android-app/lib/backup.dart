@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
+import 'bg.dart';
 import 'sortalbums.dart';
 import 'uploads.dart';
 
@@ -444,6 +445,17 @@ class _BackupScreenState extends State<BackupScreen> {
                       b.byAlbum = v;
                       b.saveSettings();
                     },
+            ),
+            FutureBuilder<bool>(
+              future: BgService.batteryOk(),
+              builder: (_, s) => s.data == false
+                  ? ListTile(
+                      leading: const Icon(Icons.battery_alert_rounded, color: Colors.orange),
+                      title: const Text('Allow running in the background'),
+                      subtitle: const Text('Android is limiting Pi Cloud: uploads slow down or stop when you leave the app. Tap and choose “Allow”.'),
+                      onTap: () => BgService.askBattery(),
+                    )
+                  : const SizedBox.shrink(),
             ),
             if (b.byAlbum)
               Padding(
