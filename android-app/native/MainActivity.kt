@@ -57,6 +57,21 @@ class MainActivity : FlutterActivity() {
                         io.execute { val ok = UsbCopy.ok(this, u); val n = if (ok) UsbCopy.name(this, u) else ""; main.post { result.success(mapOf("ok" to ok, "name" to n)) } }
                     }
                     "usbStart" -> { UsbCopy.reset(); result.success(true) }
+                    "usbScan" -> {   // every file in a picked folder / card
+                        val u = Uri.parse(call.argument<String>("uri"))
+                        io.execute {
+                            val r = try { UsbCopy.scan(this, u) } catch (e: Exception) { null }
+                            main.post { if (r == null) result.error("scan", "Cannot read that folder (unplugged?)", null) else result.success(r) }
+                        }
+                    }
+                    "usbHas" -> {
+                        val u = Uri.parse(call.argument<String>("uri"))
+                        val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        io.execute {
+                            val r = items.map { m -> UsbCopy.has(this, u, m["rel"] as String, m["name"] as String, (m["size"] as Number).toLong()) }
+                            main.post { result.success(r) }
+                        }
+                    }
                     "usbDirect" -> {   // can we write straight to the drive (fast)?
                         val u = Uri.parse(call.argument<String>("uri"))
                         io.execute { val d = UsbCopy.isDirect(u); main.post { result.success(d) } }
@@ -68,8 +83,9 @@ class MainActivity : FlutterActivity() {
                         val name = call.argument<String>("name") ?: "file"
                         val src = Uri.parse(call.argument<String>("src"))
                         val mtime = (call.argument<Number>("mtime") ?: 0).toLong()
+                        val size = (call.argument<Number>("size") ?: -1).toLong()
                         io.execute {
-                            val r = UsbCopy.copy(this, tree, rel, name, src, mtime) { b -> main.post { ch.invokeMethod("usbProgress", b) } }
+                            val r = UsbCopy.copy(this, tree, rel, name, src, mtime, size) { b -> main.post { ch.invokeMethod("usbProgress", b) } }
                             main.post { result.success(r) }
                         }
                     }

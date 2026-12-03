@@ -55,6 +55,69 @@ object UsbCopy {
 
     fun isDirect(tree: Uri): Boolean = directRoot(tree) != null
 
+    /** Readable as a normal folder (a camera card may be read-only, so no write test here). */
+    private fun readRoot(tree: Uri): File? = try {
+        if (Build.VERSION.SDK_INT < 30 || !Environment.isExternalStorageManager()) null else {
+            val id = DocumentsContract.getTreeDocumentId(tree)
+            val vol = id.substringBefore(':'); val sub = id.substringAfter(':', "")
+            val base = if (vol == "primary") Environment.getExternalStorageDirectory() else File("/storage/$vol")
+            val dir = if (sub.isEmpty()) base else File(base, sub)
+            if (dir.isDirectory && dir.listFiles() != null) dir else null
+        }
+    } catch (_: Exception) { null }
+
+    private val skipDirs = setOf("android", "lost.dir", "system volume information", "\$recycle.bin", ".trashes", ".spotlight-v100", ".fseventsd")
+
+    /** Every file under a picked folder (card, camera, phone folder): uri, rel path, size, date (seconds). */
+    fun scan(ctx: Context, tree: Uri): List<Map<String, Any>> {
+        val out = ArrayList<Map<String, Any>>()
+        readRoot(tree)?.let { root ->
+            fun walk(d: File, rel: String) {
+                for (f in d.listFiles() ?: return) {
+                    if (f.name.startsWith(".")) continue
+                    if (f.isDirectory) { if (f.name.lowercase() !in skipDirs) walk(f, if (rel.isEmpty()) f.name else "$rel/${f.name}") }
+                    else out.add(mapOf("u" to Uri.fromFile(f).toString(), "rel" to (if (rel.isEmpty()) f.name else "$rel/${f.name}"),
+                                       "size" to f.length(), "mtime" to f.lastModified() / 1000))
+                }
+            }
+            walk(root, "")
+            return out
+        }
+        val cr = ctx.contentResolver
+        fun walkDoc(docId: String, rel: String) {
+            val q = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+            cr.query(q, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED), null, null, null)?.use {
+                while (it.moveToNext()) {
+                    val id = it.getString(0); val name = it.getString(1) ?: continue
+                    if (name.startsWith(".")) continue
+                    val r = if (rel.isEmpty()) name else "$rel/$name"
+                    if (it.getString(2) == Document.MIME_TYPE_DIR) { if (name.lowercase() !in skipDirs) walkDoc(id, r) }
+                    else out.add(mapOf("u" to DocumentsContract.buildDocumentUriUsingTree(tree, id).toString(), "rel" to r,
+                                       "size" to (if (it.isNull(3)) -1L else it.getLong(3)), "mtime" to (if (it.isNull(4)) 0L else it.getLong(4) / 1000)))
+                }
+            }
+        }
+        walkDoc(DocumentsContract.getTreeDocumentId(tree), "")
+        return out
+    }
+
+    /** Is <rel>/<name> on the drive with this size? (checked again right before freeing phone space) */
+    fun has(ctx: Context, tree: Uri, rel: String, name: String, size: Long): Boolean {
+        directRoot(tree)?.let { root ->
+            val f = File(if (rel.isBlank()) root else File(root, rel), name)
+            return f.isFile && (size < 0 || f.length() == size)
+        }
+        return try {
+            val cr = ctx.contentResolver
+            var cur = DocumentsContract.getTreeDocumentId(tree)
+            for (part in rel.split('/').filter { it.isNotBlank() }) {
+                cur = children(cr, tree, DocumentsContract.buildDocumentUriUsingTree(tree, cur))
+                    .firstOrNull { it.third.first == Document.MIME_TYPE_DIR && it.second.equals(part, ignoreCase = true) }?.first ?: return false
+            }
+            children(cr, tree, DocumentsContract.buildDocumentUriUsingTree(tree, cur)).any { it.second == name && (size < 0 || it.third.second == size) }
+        } catch (_: Exception) { false }
+    }
+
     private fun copyDirect(ctx: Context, root: File, rel: String, name: String, src: Uri, mtime: Long, progress: (Long) -> Unit): String {
         val cr = ctx.contentResolver
         val d = if (rel.isBlank()) root else File(root, rel)
@@ -142,7 +205,8 @@ object UsbCopy {
         return cur
     }
 
-    private fun sizeOf(cr: ContentResolver, src: Uri): Long = try {
+    @Volatile private var srcSize = -1L   // size of the file being copied, when the caller knows it
+    private fun sizeOf(cr: ContentResolver, src: Uri): Long = if (srcSize >= 0) srcSize else try {
         cr.query(src, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
     } catch (_: Exception) { -1L }
 
@@ -150,9 +214,10 @@ object UsbCopy {
      * Copy one file. Returns "copied:<bytes>", "skipped" (same name and size already there), "stopped",
      * "gone" (drive unplugged / permission lost) or "error:<message>".
      */
-    fun copy(ctx: Context, tree: Uri, rel: String, name: String, src: Uri, mtime: Long, progress: (Long) -> Unit): String {
+    fun copy(ctx: Context, tree: Uri, rel: String, name: String, src: Uri, mtime: Long, knownSize: Long, progress: (Long) -> Unit): String {
         val cr = ctx.contentResolver
         if (!ok(ctx, tree)) return "gone"
+        srcSize = knownSize
         directRoot(tree)?.let { return copyDirect(ctx, it, rel, name, src, mtime, progress) }
         var out: Uri? = null
         try {
