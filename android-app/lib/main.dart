@@ -29,11 +29,15 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.1';
+const appVersion = '1.9.2';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = LimitedHttp(); // max 6 connections to the server
+  // keep plenty of decoded previews in memory: scrolling back up is instant
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 3000
+    ..maximumSizeBytes = 300 << 20;
   final loggedIn = await Api.I.restore();
   await BackupService.I.load();
   UploadCenter.I.onAssetDone = BackupService.I.markDone;
@@ -667,7 +671,7 @@ class FilesPageState extends State<FilesPage> {
             : FloatingActionButton.extended(onPressed: _addMenu, icon: const Icon(Icons.add_rounded), label: const Text('Add')),
         body: RefreshIndicator(
           onRefresh: _load,
-          child: CustomScrollView(slivers: [
+          child: CustomScrollView(cacheExtent: 1600, slivers: [
             SliverToBoxAdapter(child: selected.isNotEmpty ? _selHeader() : _header()),
             ..._content(),
             const SliverToBoxAdapter(child: BrandFooter(appVersion)),

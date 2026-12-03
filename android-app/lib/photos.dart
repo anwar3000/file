@@ -173,7 +173,7 @@ class _PhotosPageState extends State<PhotosPage> {
         },
         child: RefreshIndicator(
           onRefresh: _reload,
-          child: CustomScrollView(slivers: [
+          child: CustomScrollView(cacheExtent: 1600, slivers: [
             SliverToBoxAdapter(child: _header(wide)),
             // Photos | Videos tabs
             SliverToBoxAdapter(
@@ -383,7 +383,7 @@ class _MediaViewerState extends State<MediaViewer> {
         onPageChanged: (p) => setState(() => i = p),
         itemBuilder: (_, p) {
           final x = widget.items[p];
-          final thumb = x.thumb != null ? Image.network(Api.I.url(x.thumb!), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const SizedBox()) : const SizedBox();
+          final thumb = x.thumb != null ? RetryImage(Api.I.url(x.thumb!), fit: BoxFit.contain, fallback: () => const SizedBox()) : const SizedBox(); // grid preview from the phone's cache: the viewer opens instantly
           if (x.kind == 'video' || x.name.toLowerCase().endsWith('.heic')) {
             return Stack(alignment: Alignment.center, children: [
               Positioned.fill(child: thumb),

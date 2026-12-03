@@ -42,7 +42,6 @@ class BackupService extends ChangeNotifier {
   DateTime? lastRun;
   bool _stop = false;
   bool _transfer = false;
-  int _last = 0;
   Set<String> _done = {};
 
   Future<void> load() async {
@@ -262,50 +261,55 @@ class BackupService extends ChangeNotifier {
         await _saveDone();
         notifyListeners();
 
-        for (final it in infos) {
-          if (_stop) break;
-          if (it.skip) continue;
-          currentName = it.name;
-          fileProgress = 0;
-          _last = 0;
-          _set('Backing up ${doneCount + 1} of ${doneCount + pending}');
-          try {
-            await Api.I.upload(
-              it.file,
-              it.folder,
-              name: it.name,
-              id: Api.hashId('${it.asset.id}|${it.size}'),
-              skipDuplicate: true,
-              mtime: it.asset.createDateSecond,
-              cancelled: () => _stop,
-              onProgress: (s, t) {
-                Transfer.I.addBytes(s - _last > 0 ? s - _last : 0);
-                _last = s;
-                Transfer.I.label = 'Backing up ${it.name}';
-                fileProgress = t == 0 ? 1 : s / t;
-                notifyListeners();
-              },
-            );
-            bytesSent += it.size;
-            _done.add(_key(it.asset));
-            doneCount++;
-            pending--;
-            if (doneCount % 5 == 0) await _saveDone();
-          } on ApiError catch (e) {
-            if (e.status == -1) break; // stopped
-            if (e.status == 401) {
-              _set('Signed out — please sign in again.');
-              return;
-            }
-            failed++;
-            if (e.status == 0) {
-              // Connection is gone: stop now, resume next time.
-              _set('Connection lost. Will resume next time.');
-              await _saveDone();
-              return;
+        // Several files at once: over the internet each request waits on the tunnel, so parallel files
+        // fill the line much better (3 via Cloudflare, 2 at home).
+        String? halt; // set when the whole backup must stop (signed out / connection gone)
+        final queue = infos.where((x) => !x.skip).toList();
+        Future<void> worker() async {
+          while (queue.isNotEmpty && !_stop && halt == null) {
+            final it = queue.removeAt(0);
+            currentName = it.name;
+            fileProgress = 0;
+            var last = 0;
+            _set('Backing up ${doneCount + 1} of ${doneCount + pending}');
+            try {
+              await Api.I.upload(
+                it.file,
+                it.folder,
+                name: it.name,
+                id: Api.hashId('${it.asset.id}|${it.size}'),
+                skipDuplicate: true,
+                mtime: it.asset.createDateSecond,
+                cancelled: () => _stop || halt != null,
+                onProgress: (s, t) {
+                  Transfer.I.addBytes(s - last > 0 ? s - last : 0);
+                  last = s;
+                  Transfer.I.label = 'Backing up ${it.name}';
+                  currentName = it.name;
+                  fileProgress = t == 0 ? 1 : s / t;
+                  notifyListeners();
+                },
+              );
+              bytesSent += it.size;
+              _done.add(_key(it.asset));
+              doneCount++;
+              pending--;
+              if (doneCount % 5 == 0) await _saveDone();
+            } on ApiError catch (e) {
+              if (e.status == -1) return; // stopped
+              if (e.status == 401) { halt = 'Signed out — please sign in again.'; return; }
+              failed++;
+              if (e.status == 0) { halt = 'Connection lost. Will resume next time.'; return; }
             }
           }
         }
+        await Future.wait(List.generate(Api.I.usingLocal ? 2 : 3, (_) => worker()));
+        if (halt != null) {
+          _set(halt!);
+          await _saveDone();
+          return;
+        }
+        if (_stop) break;
       }
       await _saveDone();
       if (_stop) {

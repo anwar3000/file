@@ -316,34 +316,38 @@ class UploadCenter extends ChangeNotifier {
           }
         }
         notifyListeners();
-        // 2) upload the rest
-        for (final it in batch) {
-          if (it.done || it.failed) continue;
-          if (_stop) { it..failed = true..status = 'Stopped'; continue; }
-          it.status = 'Uploading';
-          Transfer.I.label = 'Uploading ${it.name}';
-          int last = 0;
-          try {
-            await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime,
-                id: Api.hashId('${it.folder}|${it.name}|${it.size}'), cancelled: () => _stop, onProgress: (s, t) {
-              Transfer.I.addBytes(max(0, s - last));
-              last = s;
-              it.progress = t == 0 ? 1 : s / t;
-              notifyListeners();
-            });
-            it
-              ..done = true
-              ..progress = 1
-              ..status = 'Uploaded';
-            onFolderChanged?.call(it.folder);
-            if (it.assetId != null) onAssetDone?.call(it.assetId!);
-          } catch (e) {
-            it
-              ..failed = true
-              ..status = _stop ? 'Stopped' : '$e';
+        // 2) upload the rest — several files at once (3 over the internet, 2 at home)
+        final queue = batch.where((i) => !i.done && !i.failed).toList();
+        Future<void> worker() async {
+          while (queue.isNotEmpty) {
+            final it = queue.removeAt(0);
+            if (_stop) { it..failed = true..status = 'Stopped'; continue; }
+            it.status = 'Uploading';
+            Transfer.I.label = 'Uploading ${it.name}';
+            int last = 0;
+            try {
+              await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime,
+                  id: Api.hashId('${it.folder}|${it.name}|${it.size}'), cancelled: () => _stop, onProgress: (s, t) {
+                Transfer.I.addBytes(max(0, s - last));
+                last = s;
+                it.progress = t == 0 ? 1 : s / t;
+                notifyListeners();
+              });
+              it
+                ..done = true
+                ..progress = 1
+                ..status = 'Uploaded';
+              onFolderChanged?.call(it.folder);
+              if (it.assetId != null) onAssetDone?.call(it.assetId!);
+            } catch (e) {
+              it
+                ..failed = true
+                ..status = _stop ? 'Stopped' : '$e';
+            }
+            notifyListeners();
           }
-          notifyListeners();
         }
+        await Future.wait(List.generate(Api.I.usingLocal ? 2 : 3, (_) => worker()));
       }
     } finally {
       running = false;

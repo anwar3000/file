@@ -295,6 +295,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
                     padding: EdgeInsets.all(32),
                     child: Text('This album is empty.\nIn Photos or Files, long-press photos and choose "Add to album".', textAlign: TextAlign.center)))
                 : GridView.builder(
+                    cacheExtent: 1600,
                     padding: const EdgeInsets.all(3),
                     gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: Screen.wide(context) ? 150 : 120, mainAxisSpacing: 3, crossAxisSpacing: 3),
                     itemCount: items.length,

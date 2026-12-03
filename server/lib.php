@@ -478,32 +478,42 @@ function add_urls($u, $items) {
     foreach ($items as &$it) {
         if ($it['type'] !== 'file') continue;
         $k = media_kind($it['name']);
-        if ($k !== '') { $it['kind'] = $k; $it['thumb'] = signed_url($u, $it['path'], 'thumb'); }
+        // v= changes only when the file changes: the apps keep previews on disk under a key without the signature
+        if ($k !== '') { $it['kind'] = $k; $it['thumb'] = signed_url($u, $it['path'], 'thumb') . '&v=' . ($it['mtime'] ?? 0) . '-' . ($it['size'] ?? 0); }
     }
     return $items;
 }
 // $max: 320 = grid thumbnail, 1600 = screen-size preview for the viewer (much faster than the original)
+function thumb_path($f, $max) {
+    $key = sha1($f . '|' . nstr(fsize($f)) . '|' . filemtime($f) . '|' . $max);
+    return SYS_DIR . '/thumbs/' . substr($key, 0, 2) . '/' . $key . '.jpg';
+}
+// Make the preview if it isn't there yet. $wait: CLI jobs may wait for a slot; web requests never wait.
+// Returns the thumbnail file, '' = cannot be made, null = busy (try again).
+function ensure_thumb($f, $max = 320, $wait = false) {
+    $t = thumb_path($f, $max);
+    if (is_file($t)) return $t;
+    @mkdir(dirname($t), 0770, true);
+    $lock = null;
+    // Cheapest first: the small preview cameras store inside the JPEG (no decoding at all)
+    if (!($max <= 320 && exif_thumb($f, $t))) {
+        while (true) {
+            if (mem_available_mb() >= 220 && ($lock = thumb_slot())) break;
+            if (!$wait) return null;
+            sleep(1);
+        }
+    }
+    clearstatcache(true, $t);
+    $ok = is_file($t) || make_thumb($f, $t, $max);   // another request may have made it meanwhile
+    if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
+    return $ok ? $t : '';
+}
 function send_thumb($f, $max = 320) {
     $max = $max >= 1000 ? 1600 : 320;
-    $dir = SYS_DIR . '/thumbs';
-    if (!is_dir($dir)) @mkdir($dir, 0770, true);
-    $key = sha1($f . '|' . nstr(fsize($f)) . '|' . filemtime($f) . '|' . $max);
-    $t = $dir . '/' . substr($key, 0, 2) . '/' . $key . '.jpg';
-    if (!is_file($t)) {
-        @mkdir(dirname($t), 0770, true);
-        // Cheapest first: the small preview cameras store inside the JPEG (no decoding at all)
-        if ($max <= 320 && exif_thumb($f, $t)) { $lock = null; }
-        else {
-            // Busy or low on memory? answer "try again" at once instead of piling up processes (1 GB Pi!)
-            if (mem_available_mb() < 220) { http_response_code(503); header('Retry-After: 5'); exit; }
-            $lock = thumb_slot();
-            if ($lock === null) { http_response_code(503); header('Retry-After: 3'); exit; }
-        }
-        clearstatcache(true, $t);
-        $ok = is_file($t) || make_thumb($f, $t, $max);   // another request may have made it meanwhile
-        if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
-        if (!$ok) { http_response_code(204); exit; }
-    }
+    $t = ensure_thumb($f, $max);
+    // Busy? answer "try again" at once instead of piling up processes
+    if ($t === null) { http_response_code(503); header('Retry-After: 2'); exit; }
+    if ($t === '') { http_response_code(204); exit; }
     while (ob_get_level()) ob_end_clean();
     header('Content-Type: image/jpeg');
     header('Content-Length: ' . nstr(fsize($t)));
@@ -511,10 +521,21 @@ function send_thumb($f, $max = 320) {
     readfile($t);
     exit;
 }
+// New photos/videos: queue them so their previews are ready before anyone scrolls to them
+function thumb_queue(array $absFiles) {
+    $files = array_filter($absFiles, fn($f) => media_kind($f) !== '');
+    if (!$files) return;
+    @file_put_contents(SYS_DIR . '/thumbq.txt', implode("\n", $files) . "\n", FILE_APPEND | LOCK_EX);
+    @exec('nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/thumbgen.php') . ' --queue > /dev/null 2>&1 &');
+}
 // One free preview "slot" (1 on servers with < 2 GB RAM, else 2) or null at once if busy — never waits
 function thumb_slot() {
     $dir = SYS_DIR . '/thumbs';
-    $slots = mem_total_mb() < 2000 ? 1 : 2;
+    // 1 GB Pi: one at a time; bigger servers: about half the cores (max 6)
+    $mem = mem_total_mb();
+    static $cores = null;
+    if ($cores === null) $cores = (int)@shell_exec('nproc') ?: 2;
+    $slots = $mem < 2000 ? 1 : ($mem < 4000 ? 2 : max(2, min(6, intdiv($cores, 2))));
     for ($n = 0; $n < $slots; $n++) {
         $h = @fopen("$dir/.slot$n", 'c');
         if ($h && flock($h, LOCK_EX | LOCK_NB)) return $h;

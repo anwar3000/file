@@ -209,6 +209,7 @@ try {
         $mt = (int)param('mtime');
         if ($mt > 0) @touch($dst, $mt);
         fp_put($dst);
+        thumb_queue([$dst]); // preview ready before anyone scrolls to it
         clean_tmp(SYS_DIR . '/tmp');
         $relDst = abs_to_rel($u, $dst);
         hist_add(['user' => $u['name'], 'kind' => (param('src') === 'backup' || stripos((string)$relDst, 'Camera Backup') !== false) ? 'backup' : 'upload',
