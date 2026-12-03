@@ -213,7 +213,7 @@ try {
         $relDst = abs_to_rel($u, $dst);
         hist_add(['user' => $u['name'], 'kind' => (param('src') === 'backup' || stripos((string)$relDst, 'Camera Backup') !== false) ? 'backup' : 'upload',
                   'path' => $relDst, 'bytes' => $size, 'media' => media_kind($dst), 'ok' => 1,
-                  'secs' => isset($actRec['started']) ? max(1, time() - (int)$actRec['started']) : null]);
+                  'secs' => isset($actRec['started']) ? max(1, time() - (int)$actRec['started']) : round(max(0.05, microtime(true) - ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))), 2)]);
         json_out(['ok' => true, 'done' => true, 'name' => basename($dst)]);
 
     case 'exists':

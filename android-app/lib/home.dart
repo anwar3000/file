@@ -426,7 +426,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                     width: 96,
                     child: Stack(fit: StackFit.expand, children: [
                       it.thumb != null
-                          ? RetryImage(it.thumb!, cacheWidth: 240, fallback: () => FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 40))
+                          ? RetryImage(Api.I.url(it.thumb!), cacheWidth: 240, fallback: () => FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 40))
                           : Container(color: Colors.grey.withOpacity(.15), child: Center(child: FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 40))),
                       if (it.kind == 'video') const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 30)),
                     ]),
