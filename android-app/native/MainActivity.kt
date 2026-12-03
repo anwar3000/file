@@ -91,6 +91,18 @@ class MainActivity : FlutterActivity() {
                             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
                         result.success(true)
                     }
+                    // ---- phone Documents / Download backup: needs "All files access" (Android 11+) ----
+                    "filesOk" -> {
+                        result.success(if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+                                       else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
+                    }
+                    "askFiles" -> {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) }
+                            catch (_: Exception) { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                        } else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 8)
+                        result.success(true)
+                    }
                     "batteryOk" -> {
                         val pm = getSystemService(POWER_SERVICE) as PowerManager
                         result.success(Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(packageName))

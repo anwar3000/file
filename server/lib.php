@@ -1179,8 +1179,9 @@ function sync_state_save($k, $s) { sync_dir(); save_json("sync/state-$k.json", $
 function sync_job() { sync_dir(); return load_json('sync/job.json'); }
 function sync_job_save($j) { sync_dir(); save_json('sync/job.json', $j); }
 function sync_running() { $j = sync_job(); return !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']); }
-// The USB drive + where it syncs to, for this user
-function sync_target($u, $usbName, $dest = '') {
+// The USB drive + where it syncs to, for this user.
+// $pairId '' / 'photos' = <USB>/Camera Backup <-> <dest>/Camera Backup;  otherwise one of the folder pairs you added
+function sync_target($u, $usbName, $dest = '', $pairId = '') {
     $drives = user_drives($u);
     if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
     $abs = rtrim($drives[$usbName]['path'], '/');
@@ -1188,26 +1189,50 @@ function sync_target($u, $usbName, $dest = '') {
     $label = $id['label'] !== '' ? $id['label'] : preg_replace('/^USB /', '', $usbName);
     $key = usb_key($id, $label);
     $rem = sync_disks()[$key] ?? null;
-    if ($dest === '' && $rem && ($rem['user'] ?? '') === $u['name']) $dest = $rem['dest'];
-    if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d) && !empty($d['backup'])) $dest = $n;
-    if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) { $dest = $n; break; }
+    $mine = $rem && ($rem['user'] ?? '') === $u['name'];
+    if ($pairId !== '' && $pairId !== 'photos') {
+        $pair = null;
+        foreach ($mine ? ($rem['pairs'] ?? []) : [] as $p) if ($p['id'] === $pairId) $pair = $p;
+        if (!$pair) fail('Folder pair not found', 404);
+        $usbRel = clean_rel($pair['usb']); $cloudRel = clean_rel($pair['cloud']);
+        list($dest) = split_rel($cloudRel);
+    } else {
+        $pairId = 'photos';
+        if ($dest === '' && $mine) $dest = $rem['dest'];
+        if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d) && !empty($d['backup'])) $dest = $n;
+        if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) { $dest = $n; break; }
+        $usbRel = 'Camera Backup'; $cloudRel = "$dest/Camera Backup";
+    }
     if ($dest === '' || !isset($drives[$dest]) || !empty($drives[$dest]['usb'])) fail('Pick a Pi Cloud drive to sync with');
     if (drive_unmounted($drives[$dest])) fail('Drive "' . $dest . '" is not mounted, pick another one');
-    $cloud = resolve($u, "$dest/Camera Backup");
-    if ($cloud === null) fail('Cannot use that drive');
-    return ['usb' => $usbName, 'usbAbs' => $abs, 'drive' => "$abs/Camera Backup", 'dest' => $dest, 'cloud' => $cloud,
-            'key' => $key, 'label' => $label, 'state' => sync_state_key($key, $u['name'], $dest), 'auto' => !empty($rem['auto']) && ($rem['dest'] ?? '') === $dest];
+    $cloud = resolve($u, $cloudRel);
+    if ($cloud === null) fail('Cannot use that folder');
+    return ['usb' => $usbName, 'usbAbs' => $abs, 'drive' => $usbRel === '' ? $abs : "$abs/$usbRel", 'usbRel' => $usbRel,
+            'dest' => $dest, 'cloud' => $cloud, 'cloudRel' => $cloudRel, 'pair' => $pairId,
+            'key' => $key, 'label' => $label,
+            'state' => $pairId === 'photos' ? sync_state_key($key, $u['name'], $dest) : sync_state_key($key, $u['name'], "pair:$pairId|$cloudRel|$usbRel"),
+            'auto' => !empty($rem['auto']) && $mine,
+            'pairs' => $mine ? ($rem['pairs'] ?? []) : []];
 }
-function sync_start($u, $usbName, $dest, $auto = null, $foreground = false) {
-    if (sync_running()) fail('A sync is already running');
-    $t = sync_target($u, $usbName, $dest);
+// remember the disk for this user (keeps its folder pairs)
+function sync_remember($u, $t, $auto = null, $dest = null) {
     $disks = sync_disks();
-    $disks[$t['key']] = ['user' => $u['name'], 'dest' => $t['dest'], 'label' => $t['label'], 'auto' => $auto === null ? $t['auto'] : (bool)$auto, 'last' => time()];
+    $old = $disks[$t['key']] ?? [];
+    if (($old['user'] ?? $u['name']) !== $u['name']) $old = [];
+    $disks[$t['key']] = ['user' => $u['name'], 'dest' => $dest ?? ($old['dest'] ?? $t['dest']), 'label' => $t['label'],
+        'auto' => $auto === null ? !empty($old['auto']) : (bool)$auto, 'last' => time(), 'pairs' => $old['pairs'] ?? []];
     save_json('sync/disks.json', $disks);
+}
+function sync_start($u, $usbName, $dest, $auto = null, $foreground = false, $pairId = '') {
+    if (sync_running()) fail('A sync is already running');
+    $t = sync_target($u, $usbName, $dest, $pairId);
+    sync_remember($u, $t, $auto, $t['pair'] === 'photos' ? $t['dest'] : null);
     @unlink(sync_dir() . '/stop');
-    sync_job_save(['user' => $u['name'], 'usb' => $usbName, 'dest' => $t['dest'], 'state' => $t['state'], 'started' => time(), 'phase' => 'Comparing…',
+    sync_job_save(['user' => $u['name'], 'usb' => $usbName, 'dest' => $t['dest'], 'pair' => $t['pair'],
+                   'what' => $t['pair'] === 'photos' ? 'Photos' : basename($t['cloudRel']), 'state' => $t['state'], 'started' => time(), 'phase' => 'Comparing…',
                    'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'toCloud' => 0, 'toDrive' => 0, 'moved' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
-    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/sync.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg($usbName) . ' ' . escapeshellarg($t['dest']);
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/sync.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg($usbName) . ' '
+         . escapeshellarg($t['dest']) . ' ' . escapeshellarg($t['pair']);
     if ($foreground) { $j = sync_job(); $j['pid'] = getmypid(); sync_job_save($j); passthru($cmd . ' > ' . escapeshellarg(sync_dir() . '/sync.log') . ' 2>&1'); return; }
     $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(sync_dir() . '/sync.log') . ' 2>&1 < /dev/null & echo $!'));
     $j = sync_job(); $j['pid'] = $pid; sync_job_save($j);
@@ -1232,6 +1257,61 @@ function sync_scan($root) {
         RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
     foreach ($it as $f) if ($f->isFile() && !$f->isLink()) $out[substr($f->getPathname(), strlen($root) + 1)] = [fsize($f->getPathname()), $f->getMTime()];
     return $out;
+}
+
+// ================= Computer backup (Syncthing, receive only; see pi-setup/syncthing.sh) =================
+// Each computer's folders go to  <backup drive>/Computers/<computer name>/<folder name>.
+function st_home() { return SYS_DIR . '/syncthing'; }
+function st_key() {
+    static $k = null;
+    if ($k !== null) return $k;
+    $x = @file_get_contents(st_home() . '/config.xml');
+    return $k = ($x && preg_match('#<apikey>([^<]+)</apikey>#', $x, $m)) ? $m[1] : '';
+}
+function st_installed() { return st_key() !== ''; }
+function st_api($method, $path, $body = null) {
+    $ch = curl_init('http://127.0.0.1:8384/rest/' . $path);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_HTTPHEADER => ['X-API-Key: ' . st_key(), 'Content-Type: application/json']]);
+    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
+    $out = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($out === false || $code >= 400) throw new Exception('Computer backup service not answering' . ($code ? " ($code)" : ''));
+    $j = json_decode((string)$out, true);
+    return $j === null ? [] : $j;
+}
+// drive that receives computer backups: the photo backup drive, else the first mounted drive
+function st_drive() {
+    $pick = null;
+    foreach (stored_drives() as $d) if (!drive_unmounted($d) && !empty($d['backup'])) $pick = $d;
+    if (!$pick) foreach (stored_drives() as $d) if (!drive_unmounted($d)) { $pick = $d; break; }
+    return $pick;
+}
+// Folders a known computer wants to back up: add them here (receive only, ignore deletions, 30-day versions)
+function st_accept_folders() {
+    if (!st_installed()) return 0;
+    $d = st_drive();
+    if (!$d) return 0;
+    $devs = [];
+    foreach (st_api('GET', 'config/devices') as $x) $devs[$x['deviceID']] = $x['name'] ?: substr($x['deviceID'], 0, 7);
+    $have = [];
+    foreach (st_api('GET', 'config/folders') as $f) $have[$f['id']] = $f;
+    $n = 0;
+    foreach (st_api('GET', 'cluster/pending/folders') as $fid => $p) {
+        foreach (($p['offeredBy'] ?? []) as $dev => $o) {
+            if (!isset($devs[$dev])) continue;                  // only computers you accepted
+            if (isset($have[$fid])) continue;
+            $label = trim($o['label'] ?? '') ?: $fid;
+            $path = rtrim($d['path'], '/') . '/Computers/' . clean_name($devs[$dev]) . '/' . clean_name($label);
+            @mkdir($path, 0775, true);
+            st_api('POST', 'config/folders', ['id' => $fid, 'label' => $label, 'path' => $path, 'type' => 'receiveonly',
+                'ignoreDelete' => true, 'ignorePerms' => true, 'rescanIntervalS' => 3600, 'fsWatcherEnabled' => false,
+                'devices' => [['deviceID' => $dev]], 'versioning' => ['type' => 'trashcan', 'params' => ['cleanoutDays' => '30']]]);
+            $have[$fid] = true; $n++;
+        }
+    }
+    return $n;
 }
 
 // ================= Performance history (sampled every minute by perf.php from cron) =================

@@ -9,13 +9,14 @@ import 'gdrive.dart';
 import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
+import 'computers.dart';
 import 'sync.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.7';
+const kAppVersion = '1.9.8';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -240,6 +241,7 @@ class _ServerScreenState extends State<ServerScreen> {
                 _appCard(),
                 const _Header('Tools'),
                 if (admin) const JellyfinCard(),
+                if (admin) const ComputersCard(),
                 Card(
                   child: ListTile(
                     leading: Container(width: 40, height: 40,

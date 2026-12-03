@@ -202,7 +202,20 @@ try {
                 unlink($part);
                 json_out(['ok' => true, 'done' => true, 'name' => $name, 'skipped' => true]);
             }
-            $dst = unique_path($dst);
+            if (param('dup') === 'replace' && is_file($dst) && fsize($dst) == $size && (int)param('mtime') > 0 && abs(filemtime($dst) - (int)param('mtime')) <= 2) {
+                unlink($part);   // unchanged (same size and date): nothing to do
+                json_out(['ok' => true, 'done' => true, 'name' => $name, 'skipped' => true]);
+            }
+            if (param('dup') === 'replace' && is_file($dst)) {
+                // a changed document (phone Documents backup): the new version replaces the old one,
+                // the old one is kept 30 days in a hidden .picloud-versions folder next to it
+                $vd = $dir . '/.picloud-versions';
+                if (!is_dir($vd)) @mkdir($vd, 0775);
+                $vf = $vd . '/' . $name . '.' . date('Ymd-His', filemtime($dst) ?: time());   // name keeps its old date
+                if (@rename($dst, $vf)) @touch($vf);                                                 // 30 days count from now
+                foreach (glob($vd . '/*') ?: [] as $old) if (is_file($old) && filemtime($old) < time() - 30 * 86400) @unlink($old);
+            }
+            if (file_exists($dst)) $dst = unique_path($dst);
         }
         if (!@rename($part, $dst)) fail('Could not save file', 500);
         @chmod($dst, 0664);
@@ -368,7 +381,7 @@ try {
     // ---- two-way sync with a plugged-in USB disk (see sync.php) ----
     case 'sync_info':
         $u = require_user();
-        $t = sync_target($u, param('name'), param('dest'));
+        $t = sync_target($u, param('name'), param('dest'), param('pair'));
         $st = sync_state($t['state']);
         $list = function ($gone, $base, $baseRel) use ($u) {
             $items = [];
@@ -384,14 +397,15 @@ try {
         foreach (user_drives($u) as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) $dests[] = $n;
         json_out(['usb' => $t['usb'], 'label' => $t['label'], 'dest' => $t['dest'], 'dests' => $dests, 'auto' => $t['auto'],
                   'last' => $st['last'] ?? 0, 'result' => $st['result'] ?? null,
-                  'goneDrive' => $list($st['goneDrive'] ?? [], $t['cloud'], $t['dest'] . '/Camera Backup'),   // deleted on the USB disk, still in Pi Cloud
-                  'goneCloud' => $list($st['goneCloud'] ?? [], $t['drive'], $t['usb'] . '/Camera Backup'),    // deleted in Pi Cloud, still on the USB disk
+                  'pair' => $t['pair'], 'usbRel' => $t['usbRel'], 'cloudRel' => $t['cloudRel'], 'pairs' => $t['pairs'],
+                  'goneDrive' => $list($st['goneDrive'] ?? [], $t['cloud'], $t['cloudRel']),                                  // deleted on the USB disk, still in Pi Cloud
+                  'goneCloud' => $list($st['goneCloud'] ?? [], $t['drive'], rtrim($t['usb'] . '/' . $t['usbRel'], '/')),     // deleted in Pi Cloud, still on the USB disk
                   'job' => sync_status()]);
     case 'sync_start':
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         if (imp_status()['running'] ?? false) fail('An import is running — wait for it to finish');
-        sync_start($u, param('name'), param('dest'), param('auto') === '' ? null : param('auto') === '1');
+        sync_start($u, param('name'), param('dest'), param('auto') === '' ? null : param('auto') === '1', false, param('pair'));
         json_out(['ok' => true]);
     case 'sync_status':
         require_user();
@@ -404,9 +418,39 @@ try {
         // sync automatically whenever this disk is plugged in (deletions still wait for you)
         $u = require_user();
         $t = sync_target($u, param('name'), param('dest'));
+        sync_remember($u, $t, param('auto') === '1', $t['dest']);
+        json_out(['ok' => true]);
+    case 'sync_pair_add':
+        // another folder to keep in sync: <USB disk>/<usb>  <->  <Pi Cloud folder> (e.g. Documents)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $t = sync_target($u, param('name'));
+        $usbRel = clean_rel(param('usb'));
+        $cloudRel = clean_rel(param('cloud'));
+        $drives = user_drives($u);
+        list($cd) = split_rel($cloudRel);
+        if ($cloudRel === '' || !isset($drives[$cd]) || !empty($drives[$cd]['usb']) || strpos($cloudRel, '/') === false) fail('Pick a folder on a Pi Cloud drive (not the drive itself)');
+        if (drive_unmounted($drives[$cd])) fail('That drive is not mounted');
+        $cabs = resolve($u, $cloudRel);
+        if ($cabs === null || (!is_dir($cabs) && !@mkdir($cabs, 0775, true))) fail('Cannot use ' . $cloudRel);
+        $uabs = $usbRel === '' ? $t['usbAbs'] : $t['usbAbs'] . '/' . $usbRel;
+        if (!is_dir($uabs) && !@mkdir($uabs, 0775, true)) fail('Cannot use that folder on the USB disk');
+        sync_remember($u, $t);
         $disks = sync_disks();
-        $disks[$t['key']] = ['user' => $u['name'], 'dest' => $t['dest'], 'label' => $t['label'], 'auto' => param('auto') === '1', 'last' => $disks[$t['key']]['last'] ?? 0];
+        foreach ($disks[$t['key']]['pairs'] as $p) if ($p['usb'] === $usbRel && $p['cloud'] === $cloudRel) json_out(['ok' => true, 'id' => $p['id']]);
+        $id = 'p' . bin2hex(random_bytes(3));
+        $disks[$t['key']]['pairs'][] = ['id' => $id, 'usb' => $usbRel, 'cloud' => $cloudRel];
         save_json('sync/disks.json', $disks);
+        json_out(['ok' => true, 'id' => $id]);
+    case 'sync_pair_remove':
+        // stop syncing a folder pair — no files are touched on either side (the app asks first)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $t = sync_target($u, param('name'), '', param('pair'));
+        $disks = sync_disks();
+        $disks[$t['key']]['pairs'] = array_values(array_filter($disks[$t['key']]['pairs'] ?? [], function ($p) use ($t) { return $p['id'] !== $t['pair']; }));
+        save_json('sync/disks.json', $disks);
+        @unlink(sync_dir() . '/state-' . $t['state'] . '.json');
         json_out(['ok' => true]);
     case 'sync_resolve':
         // Files deleted on one side since the last sync:
@@ -416,7 +460,7 @@ try {
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         if (sync_running()) fail('Wait for the sync to finish');
-        $t = sync_target($u, param('name'), param('dest'));
+        $t = sync_target($u, param('name'), param('dest'), param('pair'));
         $st = sync_state($t['state']);
         $side = param('side') === 'cloud' ? 'cloud' : 'drive';
         $key = $side === 'drive' ? 'goneDrive' : 'goneCloud';
@@ -428,7 +472,7 @@ try {
             if ($del) {
                 $abs = ($side === 'drive' ? $t['cloud'] : $t['drive']) . '/' . $rel;
                 if (is_file($abs)) {
-                    if ($side === 'drive') { delete_any($abs); albums_path_changed($u, $t['dest'] . '/Camera Backup/' . $rel, null); }
+                    if ($side === 'drive') { delete_any($abs); albums_path_changed($u, $t['cloudRel'] . '/' . $rel, null); }
                     else @unlink($abs);
                     @rmdir(dirname($abs));
                 }
@@ -440,6 +484,74 @@ try {
         sync_state_save($t['state'], $st);
         if ($del && $n) hist_add(['user' => $u['name'], 'kind' => 'move', 'label' => "Sync: deleted $n " . ($side === 'drive' ? 'from Pi Cloud' : 'from the USB disk'), 'bytes' => 0, 'ok' => 1]);
         json_out(['ok' => true, 'done' => $n]);
+
+    // ---- computer backup (MacBook / PC) ----
+    case 'computers':
+        $u = require_admin();
+        if (!st_installed()) json_out(['installed' => false]);
+        try {
+            try { st_accept_folders(); } catch (Exception $e) {}
+            $st = st_api('GET', 'system/status');
+            $conns = st_api('GET', 'system/connections')['connections'] ?? [];
+            $seen = st_api('GET', 'stats/device');
+            $fstats = st_api('GET', 'stats/folder');
+            $devs = []; $names = [];
+            foreach (st_api('GET', 'config/devices') as $x) {
+                if ($x['deviceID'] === $st['myID']) continue;
+                $names[$x['deviceID']] = $x['name'];
+                $devs[$x['deviceID']] = ['id' => $x['deviceID'], 'name' => $x['name'] ?: substr($x['deviceID'], 0, 7), 'paused' => !empty($x['paused']),
+                    'connected' => !empty($conns[$x['deviceID']]['connected']), 'lastSeen' => strtotime($seen[$x['deviceID']]['lastSeen'] ?? '') ?: 0, 'folders' => []];
+            }
+            foreach (st_api('GET', 'config/folders') as $f) {
+                $db = []; try { $db = st_api('GET', 'db/status?folder=' . rawurlencode($f['id'])); } catch (Exception $e) {}
+                $rel = abs_to_rel($u, $f['path']);
+                $info = ['id' => $f['id'], 'label' => $f['label'], 'path' => $rel, 'state' => $db['state'] ?? '',
+                    'bytes' => $db['localBytes'] ?? 0, 'files' => $db['localFiles'] ?? 0, 'need' => $db['needBytes'] ?? 0,
+                    'lastFile' => $fstats[$f['id']]['lastFile']['filename'] ?? '', 'lastAt' => strtotime($fstats[$f['id']]['lastFile']['at'] ?? '') ?: 0];
+                foreach ($f['devices'] as $fd) if (isset($devs[$fd['deviceID']])) $devs[$fd['deviceID']]['folders'][] = $info;
+            }
+            $pending = [];
+            foreach (st_api('GET', 'cluster/pending/devices') as $id => $x) $pending[] = ['id' => $id, 'name' => $x['name'] ?? '', 'address' => $x['address'] ?? '', 'time' => strtotime($x['time'] ?? '') ?: 0];
+            $drv = st_drive();
+            json_out(['installed' => true, 'running' => true, 'myId' => $st['myID'], 'computers' => array_values($devs), 'pending' => $pending,
+                      'drive' => $drv ? $drv['name'] : '']);
+        } catch (Exception $e) {
+            json_out(['installed' => true, 'running' => false, 'error' => $e->getMessage()]);
+        }
+    case 'computer_accept':
+        // add a computer that asked to connect (its folders are then accepted automatically)
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $id = strtoupper(trim(param('id')));
+        if (!preg_match('/^[A-Z0-9]{7}(-[A-Z0-9]{7}){7}$/', $id)) fail('That does not look like a computer ID');
+        $name = trim(param('name')) ?: 'Computer';
+        try {
+            st_api('PUT', 'config/devices/' . $id, ['deviceID' => $id, 'name' => clean_name($name), 'addresses' => ['dynamic'], 'autoAcceptFolders' => false]);
+            sleep(1);
+            st_accept_folders();
+        } catch (Exception $e) { fail($e->getMessage(), 502); }
+        json_out(['ok' => true]);
+    case 'computer_remove':
+        // stop backing up this computer. Its backed-up files stay in Pi Cloud. (The app asks first.)
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $id = trim(param('id'));
+        try {
+            foreach (st_api('GET', 'config/folders') as $f) {
+                $left = array_values(array_filter($f['devices'], function ($d) use ($id) { return $d['deviceID'] !== $id; }));
+                if (count($left) !== count($f['devices'])) {
+                    if (count($left) <= 1) st_api('DELETE', 'config/folders/' . rawurlencode($f['id']));   // only this computer used it
+                    else st_api('PATCH', 'config/folders/' . rawurlencode($f['id']), ['devices' => $left]);
+                }
+            }
+            st_api('DELETE', 'config/devices/' . $id);
+        } catch (Exception $e) { fail($e->getMessage(), 502); }
+        json_out(['ok' => true]);
+    case 'computer_pause':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        try { st_api('POST', (param('pause') === '1' ? 'system/pause' : 'system/resume') . '?device=' . rawurlencode(param('id'))); } catch (Exception $e) { fail($e->getMessage(), 502); }
+        json_out(['ok' => true]);
 
     case 'disks':
         // Every disk except the system disk (for "keep as drive" / format)

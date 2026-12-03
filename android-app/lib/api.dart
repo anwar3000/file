@@ -269,6 +269,7 @@ class Api {
     String? name,
     String? id,
     bool skipDuplicate = false,
+    bool replace = false, // changed file: replace the server copy (old one kept 30 days in .picloud-versions)
     int? mtime,
     void Function(int sent, int total)? onProgress,
     bool Function()? cancelled,
@@ -298,7 +299,7 @@ class Api {
             'offset': '$offset',
             'size': '$size',
             'mkdirs': '1',
-            if (skipDuplicate) 'dup': 'skip',
+            if (replace) 'dup': 'replace' else if (skipDuplicate) 'dup': 'skip',
             if (mtime != null) 'mtime': '$mtime',
           })
           ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'chunk'));

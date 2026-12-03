@@ -13,7 +13,12 @@ $sd = sync_disks()[usb_key($id, $id['label'] !== '' ? $id['label'] : basename($d
 if ($sd && !empty($sd['auto']) && ($su = user_record($sd['user']))) {
     foreach (user_drives($su) as $name => $d) {
         if (!empty($d['usb']) && rtrim($d['path'], '/') === $dir) {
-            try { sync_start($su, $name, $sd['dest'], true, true); } catch (Throwable $e) {}
+            // photos first, then every folder pair (one after the other)
+            foreach (array_merge(['photos'], array_column($sd['pairs'] ?? [], 'id')) as $pid) {
+                if (!is_dir($dir)) break;                                  // unplugged meanwhile
+                $cmd = 'php ' . escapeshellarg(__DIR__ . '/autosync.php') . ' ' . escapeshellarg($su['name']) . ' ' . escapeshellarg($name) . ' ' . escapeshellarg($sd['dest']) . ' ' . escapeshellarg($pid);
+                passthru($cmd);
+            }
             exit;
         }
     }

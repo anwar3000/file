@@ -6,7 +6,7 @@
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require __DIR__ . '/lib.php';
 @set_time_limit(0);
-list(, $user, $usbName, $dest) = $argv + [null, '', '', ''];
+list(, $user, $usbName, $dest, $pairId) = $argv + [null, '', '', '', ''];
 $job = sync_job() + ['user' => $user, 'usb' => $usbName, 'dest' => $dest, 'started' => time(), 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0,
                      'toCloud' => 0, 'toDrive' => 0, 'moved' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0];
 $save = function () use (&$job) { $keep = sync_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; sync_job_save($job); };
@@ -31,9 +31,9 @@ register_shutdown_function(function () use (&$job, $save) {
 });
 $u = user_record($user);
 if (!$u) $end('User not found');
-try { $t = sync_target($u, $usbName, $dest); } catch (Throwable $e) { $end('Cannot start: ' . $e->getMessage()); }
+try { $t = sync_target($u, $usbName, $dest, $pairId); } catch (Throwable $e) { $end('Cannot start: ' . $e->getMessage()); }
 $D = $t['drive']; $C = $t['cloud'];
-if (!is_dir($C) && !@mkdir($C, 0775, true)) $end('Cannot create ' . $t['dest'] . '/Camera Backup');
+if (!is_dir($C) && !@mkdir($C, 0775, true)) $end('Cannot create ' . $t['cloudRel']);
 if (!is_dir($D) && !@mkdir($D, 0775, true)) $end('Cannot write to the USB disk (read-only?)');
 $stopFile = sync_dir() . '/stop';
 $st = sync_state($t['state']);
@@ -85,7 +85,7 @@ foreach ($goneDrive as $rel => $x) {
     $nrel = $fpNewDrive[$fp];
     if (isset($toCloud[$nrel]) && $move("$C/$rel", "$C/$nrel")) {
         fp_put("$C/$nrel");
-        albums_path_changed($u, $t['dest'] . '/Camera Backup/' . $rel, $t['dest'] . '/Camera Backup/' . $nrel);
+        albums_path_changed($u, $t['cloudRel'] . '/' . $rel, $t['cloudRel'] . '/' . $nrel);
         unset($goneDrive[$rel], $toCloud[$nrel], $fpNewDrive[$fp]); $movedRel($rel, $nrel); $M[$nrel] = $x[0]; $job['moved']++;
     }
 }

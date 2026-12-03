@@ -58,6 +58,7 @@ cat > /etc/cron.d/picloud <<'CRON'
 * * * * * www-data php /var/www/html/picloud/perf.php >/dev/null 2>&1
 */5 * * * * www-data nice -n 15 ionice -c3 php /var/www/html/picloud/thumbgen.php --queue >/dev/null 2>&1
 45 2 * * * www-data nice -n 15 ionice -c3 php /var/www/html/picloud/thumbgen.php --all >/dev/null 2>&1
+*/3 * * * * www-data php /var/www/html/picloud/computers.php >/dev/null 2>&1
 CRON
 chmod 644 /etc/cron.d/picloud
 

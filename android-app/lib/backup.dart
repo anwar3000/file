@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
 import 'bg.dart';
+import 'docs.dart';
 import 'usb.dart';
 import 'sortalbums.dart';
 import 'uploads.dart';
@@ -87,6 +88,9 @@ class BackupService extends ChangeNotifier {
     status = s;
     notifyListeners();
   }
+
+  /// Wi-Fi only setting respected (also used by the Documents backup)
+  Future<bool> networkOk() => _networkOk();
 
   Future<bool> _networkOk() async {
     if (!wifiOnly) return true;
@@ -421,6 +425,8 @@ class _BackupScreenState extends State<BackupScreen> {
             ),
             const SizedBox(height: 8),
             const UsbCard(),
+            const SizedBox(height: 8),
+            const DocsCard(),
             const SizedBox(height: 8),
             SwitchListTile(
               title: const Text('Wi-Fi only'),
