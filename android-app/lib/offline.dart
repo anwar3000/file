@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'drivebrowser.dart';
 
 /// Red banner on top while the phone has no internet or the server can't be reached.
 /// Checks again every 10 s and disappears by itself when the server answers.
@@ -85,6 +86,13 @@ class _OfflineFrameState extends State<OfflineFrame> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ]),
+            ),
+            // offline: the USB drive plugged into this phone still works
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 8)),
+              onPressed: () => openUsbDrive(context),
+              icon: const Icon(Icons.usb_rounded, size: 18),
+              label: const Text('USB drive'),
             ),
             if (!noNetwork)
               checking

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'drivebrowser.dart';
 import 'theme.dart';
 
 /// Top-bar chip: shows how the app talks to the server and switches Auto / Home / Cloud in one tap.
@@ -97,6 +98,16 @@ class _ConnSheetState extends State<_ConnSheet> {
               opt('auto', Icons.autorenew_rounded, 'Auto (recommended)', 'Home network when available, otherwise Cloudflare'),
               opt('local', Icons.home_rounded, 'Home network', 'Direct to the server: fastest, home Wi-Fi only'),
               opt('cloud', Icons.cloud_rounded, 'Cloud', 'Always through ${Api.I.server.replaceFirst(RegExp(r'^https?://'), '')}'),
+              // no internet? the drive plugged into this phone, same Photos / Albums / Files
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.usb_rounded, color: Color(0xFFF97316)),
+                  title: const Text('USB drive (offline)', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Photos, videos, albums & files on a drive plugged into this phone — no internet needed'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () { final nav = Navigator.of(context); nav.pop(); openUsbDrive(nav.context); },
+                ),
+              ),
               const SizedBox(height: 8),
               TextField(
                 controller: ctl,

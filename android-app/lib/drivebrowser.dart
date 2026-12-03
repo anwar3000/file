@@ -188,6 +188,38 @@ class _LocalThumbState extends State<LocalThumb> {
   }
 }
 
+/// Open the USB drive / SD card plugged into this phone (asks which one if there are several). Works without internet.
+Future<void> openUsbDrive(BuildContext context) async {
+  final vols = (await PhoneVol.list()).where((v) => !v.primary).toList();
+  if (!context.mounted) return;
+  if (vols.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No USB drive or SD card found — plug one into the phone')));
+    return;
+  }
+  var v = vols.first;
+  if (vols.length > 1) {
+    final pick = await showModalBottomSheet<PhoneVol>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final x in vols)
+            ListTile(
+              leading: const Icon(Icons.usb_rounded, color: Color(0xFFF97316)),
+              title: Text(x.name),
+              subtitle: Text('${fmtSize(x.free)} free of ${fmtSize(x.total)}'),
+              onTap: () => Navigator.pop(c, x),
+            ),
+        ]),
+      ),
+    );
+    if (pick == null) return;
+    v = pick;
+  }
+  if (!context.mounted) return;
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => DriveBrowser(name: v.name, root: v.path)));
+}
+
 // ======================= the drive screen: Photos · Videos · Albums · Files =======================
 class DriveBrowser extends StatefulWidget {
   final String name, root;
