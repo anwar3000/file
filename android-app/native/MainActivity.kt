@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -57,6 +59,21 @@ class MainActivity : FlutterActivity() {
                         io.execute { val ok = UsbCopy.ok(this, u); val n = if (ok) UsbCopy.name(this, u) else ""; main.post { result.success(mapOf("ok" to ok, "name" to n)) } }
                     }
                     "usbStart" -> { UsbCopy.reset(); result.success(true) }
+                    "volumes" -> {   // every storage on the phone: internal + plugged USB drives / SD cards (detected automatically)
+                        val sm = getSystemService(StorageManager::class.java)
+                        val out = ArrayList<Map<String, Any>>()
+                        for (v in sm.storageVolumes) {
+                            val st = v.state
+                            if (st != android.os.Environment.MEDIA_MOUNTED && st != android.os.Environment.MEDIA_MOUNTED_READ_ONLY) continue
+                            val dir = if (Build.VERSION.SDK_INT >= 30) v.directory else null
+                            val path = dir?.path ?: continue
+                            val fs = try { StatFs(path) } catch (_: Exception) { null }
+                            out.add(mapOf("name" to (v.getDescription(this) ?: "Storage"), "path" to path, "removable" to v.isRemovable,
+                                "primary" to v.isPrimary, "free" to (fs?.availableBytes ?: 0L), "total" to (fs?.totalBytes ?: 0L),
+                                "readOnly" to (st == android.os.Environment.MEDIA_MOUNTED_READ_ONLY)))
+                        }
+                        result.success(out)
+                    }
                     "usbScan" -> {   // every file in a picked folder / card
                         val u = Uri.parse(call.argument<String>("uri"))
                         io.execute {
