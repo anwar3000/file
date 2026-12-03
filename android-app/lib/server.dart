@@ -9,12 +9,13 @@ import 'gdrive.dart';
 import 'update.dart';
 import 'theme.dart';
 import 'uploads.dart';
+import 'sync.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.6';
+const kAppVersion = '1.9.7';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -431,6 +432,12 @@ class _ServerScreenState extends State<ServerScreen> {
                     onPressed: () => UsbActions.import(context, d, (st?['drives'] as List?) ?? []).then((_) => _load()),
                     icon: const Icon(Icons.download_for_offline_rounded),
                     label: const Text('Import photos & videos'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: kUsbColor),
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SyncScreen(usb: d['name']))).then((_) => _load()),
+                    icon: const Icon(Icons.sync_rounded),
+                    label: const Text('Sync with Pi Cloud'),
                   ),
                   if (admin)
                     OutlinedButton.icon(

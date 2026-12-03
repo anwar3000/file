@@ -365,6 +365,82 @@ try {
         @touch(imp_dir() . '/stop');
         json_out(['ok' => true]);
 
+    // ---- two-way sync with a plugged-in USB disk (see sync.php) ----
+    case 'sync_info':
+        $u = require_user();
+        $t = sync_target($u, param('name'), param('dest'));
+        $st = sync_state($t['state']);
+        $list = function ($gone, $base, $baseRel) use ($u) {
+            $items = [];
+            foreach (array_slice(array_keys($gone), 0, 300) as $rel) {
+                $abs = "$base/$rel";
+                if (!is_file($abs)) continue;
+                $r = "$baseRel/$rel";
+                $items[] = item_info($abs, basename($r), dirname($r)) + ['rel' => $rel];
+            }
+            return ['count' => count($gone), 'items' => add_urls($u, $items)];
+        };
+        $dests = [];
+        foreach (user_drives($u) as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) $dests[] = $n;
+        json_out(['usb' => $t['usb'], 'label' => $t['label'], 'dest' => $t['dest'], 'dests' => $dests, 'auto' => $t['auto'],
+                  'last' => $st['last'] ?? 0, 'result' => $st['result'] ?? null,
+                  'goneDrive' => $list($st['goneDrive'] ?? [], $t['cloud'], $t['dest'] . '/Camera Backup'),   // deleted on the USB disk, still in Pi Cloud
+                  'goneCloud' => $list($st['goneCloud'] ?? [], $t['drive'], $t['usb'] . '/Camera Backup'),    // deleted in Pi Cloud, still on the USB disk
+                  'job' => sync_status()]);
+    case 'sync_start':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        if (imp_status()['running'] ?? false) fail('An import is running — wait for it to finish');
+        sync_start($u, param('name'), param('dest'), param('auto') === '' ? null : param('auto') === '1');
+        json_out(['ok' => true]);
+    case 'sync_status':
+        require_user();
+        json_out(sync_status());
+    case 'sync_stop':
+        require_user();
+        @touch(sync_dir() . '/stop');
+        json_out(['ok' => true]);
+    case 'sync_auto':
+        // sync automatically whenever this disk is plugged in (deletions still wait for you)
+        $u = require_user();
+        $t = sync_target($u, param('name'), param('dest'));
+        $disks = sync_disks();
+        $disks[$t['key']] = ['user' => $u['name'], 'dest' => $t['dest'], 'label' => $t['label'], 'auto' => param('auto') === '1', 'last' => $disks[$t['key']]['last'] ?? 0];
+        save_json('sync/disks.json', $disks);
+        json_out(['ok' => true]);
+    case 'sync_resolve':
+        // Files deleted on one side since the last sync:
+        //   side=drive: deleted on the USB disk  -> do=delete: delete the Pi Cloud copy too | restore: copy back to the disk at the next sync
+        //   side=cloud: deleted in Pi Cloud      -> do=delete: delete the copy on the disk too | restore: copy back to Pi Cloud at the next sync
+        // The app always asks for confirmation before "delete".
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        if (sync_running()) fail('Wait for the sync to finish');
+        $t = sync_target($u, param('name'), param('dest'));
+        $st = sync_state($t['state']);
+        $side = param('side') === 'cloud' ? 'cloud' : 'drive';
+        $key = $side === 'drive' ? 'goneDrive' : 'goneCloud';
+        $del = param('do') === 'delete';   // ("action" is the API's own parameter)
+        $n = 0;
+        foreach (param_list('paths') as $rel) {
+            $rel = clean_rel($rel);
+            if ($rel === '' || !isset($st[$key][$rel])) continue;
+            if ($del) {
+                $abs = ($side === 'drive' ? $t['cloud'] : $t['drive']) . '/' . $rel;
+                if (is_file($abs)) {
+                    if ($side === 'drive') { delete_any($abs); albums_path_changed($u, $t['dest'] . '/Camera Backup/' . $rel, null); }
+                    else @unlink($abs);
+                    @rmdir(dirname($abs));
+                }
+            }
+            unset($st[$key][$rel], $st['manifest'][$rel]);   // restore: no longer "deleted" -> copied back at the next sync
+            if (!$del) $st['force'][$rel] = 1;                // ...even if Pi Cloud has the same photo in another folder
+            $n++;
+        }
+        sync_state_save($t['state'], $st);
+        if ($del && $n) hist_add(['user' => $u['name'], 'kind' => 'move', 'label' => "Sync: deleted $n " . ($side === 'drive' ? 'from Pi Cloud' : 'from the USB disk'), 'bytes' => 0, 'ok' => 1]);
+        json_out(['ok' => true, 'done' => $n]);
+
     case 'disks':
         // Every disk except the system disk (for "keep as drive" / format)
         require_admin();

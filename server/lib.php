@@ -1165,6 +1165,75 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
     $j = imp_job(); $j['pid'] = $pid; imp_save($j);
 }
 
+// ================= Two-way sync: <USB disk>/Camera Backup  <->  <drive>/Camera Backup =================
+// A record of what was on both sides after the last sync tells "new" apart from "deleted":
+//  - new on one side            -> copied to the other side (unless Pi Cloud already has the same content)
+//  - moved on one side          -> the same move is made on the other side (found by content)
+//  - deleted on one side        -> NOT copied back and NOT deleted automatically: listed for you to decide
+// Nothing is ever deleted without you confirming it in the app.
+function sync_dir() { $d = SYS_DIR . '/sync'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function sync_disks() { sync_dir(); return load_json('sync/disks.json'); }   // disk key -> {user, dest, auto, label}
+function sync_state_key($diskKey, $user, $dest) { return substr(sha1("$diskKey|$user|$dest"), 0, 16); }
+function sync_state($k) { sync_dir(); return load_json("sync/state-$k.json"); }
+function sync_state_save($k, $s) { sync_dir(); save_json("sync/state-$k.json", $s); }
+function sync_job() { sync_dir(); return load_json('sync/job.json'); }
+function sync_job_save($j) { sync_dir(); save_json('sync/job.json', $j); }
+function sync_running() { $j = sync_job(); return !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']); }
+// The USB drive + where it syncs to, for this user
+function sync_target($u, $usbName, $dest = '') {
+    $drives = user_drives($u);
+    if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
+    $abs = rtrim($drives[$usbName]['path'], '/');
+    $id = usb_ident($abs);
+    $label = $id['label'] !== '' ? $id['label'] : preg_replace('/^USB /', '', $usbName);
+    $key = usb_key($id, $label);
+    $rem = sync_disks()[$key] ?? null;
+    if ($dest === '' && $rem && ($rem['user'] ?? '') === $u['name']) $dest = $rem['dest'];
+    if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d) && !empty($d['backup'])) $dest = $n;
+    if ($dest === '') foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) { $dest = $n; break; }
+    if ($dest === '' || !isset($drives[$dest]) || !empty($drives[$dest]['usb'])) fail('Pick a Pi Cloud drive to sync with');
+    if (drive_unmounted($drives[$dest])) fail('Drive "' . $dest . '" is not mounted, pick another one');
+    $cloud = resolve($u, "$dest/Camera Backup");
+    if ($cloud === null) fail('Cannot use that drive');
+    return ['usb' => $usbName, 'usbAbs' => $abs, 'drive' => "$abs/Camera Backup", 'dest' => $dest, 'cloud' => $cloud,
+            'key' => $key, 'label' => $label, 'state' => sync_state_key($key, $u['name'], $dest), 'auto' => !empty($rem['auto']) && ($rem['dest'] ?? '') === $dest];
+}
+function sync_start($u, $usbName, $dest, $auto = null, $foreground = false) {
+    if (sync_running()) fail('A sync is already running');
+    $t = sync_target($u, $usbName, $dest);
+    $disks = sync_disks();
+    $disks[$t['key']] = ['user' => $u['name'], 'dest' => $t['dest'], 'label' => $t['label'], 'auto' => $auto === null ? $t['auto'] : (bool)$auto, 'last' => time()];
+    save_json('sync/disks.json', $disks);
+    @unlink(sync_dir() . '/stop');
+    sync_job_save(['user' => $u['name'], 'usb' => $usbName, 'dest' => $t['dest'], 'state' => $t['state'], 'started' => time(), 'phase' => 'Comparing…',
+                   'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'toCloud' => 0, 'toDrive' => 0, 'moved' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/sync.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg($usbName) . ' ' . escapeshellarg($t['dest']);
+    if ($foreground) { $j = sync_job(); $j['pid'] = getmypid(); sync_job_save($j); passthru($cmd . ' > ' . escapeshellarg(sync_dir() . '/sync.log') . ' 2>&1'); return; }
+    $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(sync_dir() . '/sync.log') . ' 2>&1 < /dev/null & echo $!'));
+    $j = sync_job(); $j['pid'] = $pid; sync_job_save($j);
+}
+function sync_status() {
+    $j = sync_job();
+    if (!$j) return ['running' => false];
+    $j['running'] = !empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished']);
+    unset($j['pid']);
+    $end = !empty($j['finished']) ? $j['finished'] : time();
+    $j['elapsed'] = max(0, $end - (int)($j['started'] ?? $end));
+    $j['speed'] = $j['elapsed'] > 0 ? (int)round(($j['doneBytes'] ?? 0) / $j['elapsed']) : 0;
+    return $j;
+}
+// files under a folder: rel => [size, mtime]   (skips hidden / unfinished copies / system folders)
+function sync_scan($root) {
+    $out = [];
+    if (!is_dir($root)) return $out;
+    $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        function ($f) { $n = $f->getFilename(); return $n[0] !== '.' && $n !== 'System Volume Information' && $n !== '$RECYCLE.BIN' && substr($n, -13) !== '.picloud-part'; }),
+        RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+    foreach ($it as $f) if ($f->isFile() && !$f->isLink()) $out[substr($f->getPathname(), strlen($root) + 1)] = [fsize($f->getPathname()), $f->getMTime()];
+    return $out;
+}
+
 // ================= Performance history (sampled every minute by perf.php from cron) =================
 // Counters since boot: network received / sent, disk read / written (bytes)
 function perf_counters() {
@@ -1269,6 +1338,9 @@ function act_list($u) {
         if (!$alive) { @unlink($f); continue; }
         $out[] = $a;
     }
+    $sj = sync_status();
+    if (!empty($sj['running'])) $out[] = ['id' => 'sync', 'user' => $sj['user'] ?? '', 'kind' => 'sync', 'label' => 'Syncing ' . ($sj['usb'] ?? '') . ' ⇄ ' . ($sj['dest'] ?? '') . ' · ' . ($sj['phase'] ?? ''),
+        'started' => $sj['started'] ?? time(), 'total' => $sj['bytes'] ?? 0, 'done' => $sj['doneBytes'] ?? 0, 'updated' => time()];
     $j = imp_status();
     if (!empty($j['running'])) $out[] = ['id' => 'import', 'user' => $j['user'] ?? '', 'kind' => 'import', 'label' => 'Importing ' . ($j['src'] ?? '') . ' → ' . ($j['dest'] ?? ''),
         'started' => $j['started'] ?? time(), 'total' => $j['bytes'] ?? 0, 'done' => $j['doneBytes'] ?? 0, 'updated' => time()];

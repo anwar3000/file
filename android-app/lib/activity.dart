@@ -34,7 +34,7 @@ class Activity extends ChangeNotifier {
     if (_users > 0) _t = Timer(Duration(seconds: items.isEmpty ? 8 : 2), _tick);
   }
 
-  List<Map<String, dynamic>> get heavy => items.where((a) => ['copy', 'move', 'import', 'gdrive'].contains(a['kind'])).toList();
+  List<Map<String, dynamic>> get heavy => items.where((a) => ['copy', 'move', 'import', 'gdrive', 'sync'].contains(a['kind'])).toList();
 
   /// Ask before starting another heavy job while one runs. Returns true to go ahead.
   static Future<bool> confirmIfBusy(BuildContext context) async {

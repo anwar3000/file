@@ -8,6 +8,16 @@ $dir = rtrim($argv[1] ?? '', '/');
 if ($dir === '') exit;
 sleep(3); // let the disk settle
 $id = usb_ident($dir);
+// set to "sync automatically"? (two-way sync with Pi Cloud; deletions still wait for the user)
+$sd = sync_disks()[usb_key($id, $id['label'] !== '' ? $id['label'] : basename($dir))] ?? null;
+if ($sd && !empty($sd['auto']) && ($su = user_record($sd['user']))) {
+    foreach (user_drives($su) as $name => $d) {
+        if (!empty($d['usb']) && rtrim($d['path'], '/') === $dir) {
+            try { sync_start($su, $name, $sd['dest'], true, true); } catch (Throwable $e) {}
+            exit;
+        }
+    }
+}
 $dev = imp_devices()[usb_key($id, $id['label'] !== '' ? $id['label'] : basename($dir))] ?? null;
 if (!$dev || empty($dev['auto'])) exit;
 $u = user_record($dev['user']);
