@@ -31,10 +31,11 @@ const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
 class LocalMedia {
   final String path;
   final int size;
-  final DateTime date;
+  final DateTime date; // when it was taken (file name / EXIF / folder month), not when it was copied
+  final int mtime; // file time, only for the preview cache
   final bool video;
   final String album;
-  LocalMedia(this.path, this.size, this.date, this.video, this.album);
+  LocalMedia(this.path, this.size, this.date, this.video, this.album, [int? mtime]) : mtime = mtime ?? date.millisecondsSinceEpoch;
   String get name => path.split('/').last;
 }
 
@@ -64,7 +65,7 @@ class DriveIndex {
   Map<String, (int, List<List>, List<String>)> dirs = {};
 
   static Future<File> _file(String root) async =>
-      File('${(await getApplicationSupportDirectory()).path}/drive_${sha1.convert(utf8.encode(root))}.json');
+      File('${(await getApplicationSupportDirectory()).path}/drive2_${sha1.convert(utf8.encode(root))}.json');
 
   static DriveIndex _fromDirs(String root, Map<String, (int, List<List>, List<String>)> dirs) {
     final out = <LocalMedia>[];
@@ -72,10 +73,12 @@ class DriveIndex {
       final rel = dir.length > root.length ? dir.substring(root.length + 1).split('/') : <String>[];
       final album = albumOf(rel);
       for (final f in e.$2) {
-        out.add(LocalMedia('$dir/${f[0]}', (f[1] as num).toInt(), DateTime.fromMillisecondsSinceEpoch((f[2] as num).toInt()), f[3] == 1, album));
+        final mt = (f[2] as num).toInt();
+        final tk = f.length > 4 ? (f[4] as num).toInt() : 0;
+        out.add(LocalMedia('$dir/${f[0]}', (f[1] as num).toInt(), DateTime.fromMillisecondsSinceEpoch(tk > 0 ? tk : mt), f[3] == 1, album, mt));
       }
     });
-    out.sort((a, b) => b.date.compareTo(a.date));
+    out.sort((a, b) { final c = b.date.compareTo(a.date); return c != 0 ? c : b.name.compareTo(a.name); });
     return DriveIndex(out)..dirs = dirs;
   }
 
@@ -102,6 +105,46 @@ class DriveIndex {
     if (d.isNotEmpty && RegExp(r'^\d{4}(-\d{2})?$').hasMatch(d.last)) d.removeLast();
     if (d.isNotEmpty && {'photos', 'videos', 'other files'}.contains(d.last.toLowerCase()) && d.length > 1) d.removeLast();
     return d.isEmpty ? 'Drive' : d.last;
+  }
+
+  /// Date in the file name: IMG_20240512_143015, PXL_20240512…, DJI_20240512…, Screenshot_2024-05-12-14-30-15,
+  /// IMG-20240512-WA0001, VID_20240512…, or a 13-digit time stamp.
+  static final _nameDate = RegExp(r'(?<!\d)((?:19[89]|20[0-3])\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[-_ T.]?([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?');
+  static int dateFromName(String name) {
+    final ms = RegExp(r'(?<!\d)(1[3-7]\d{11})(?!\d)').firstMatch(name);
+    if (ms != null) return int.parse(ms[1]!);
+    final m = _nameDate.firstMatch(name);
+    if (m == null) return 0;
+    int g(int i) => m[i] == null ? 0 : int.parse(m[i]!);
+    return DateTime(g(1), g(2), g(3), g(4), g(5), g(6)).millisecondsSinceEpoch;
+  }
+
+  static const _ch = MethodChannel('picloud/bg');
+
+  /// Taken dates for one folder: file name first, then the photo's EXIF / video's recorded date (read once,
+  /// saved), then the YYYY-MM folder it sits in, then the file time.
+  static Future<void> _taken(String dir, List<List> files) async {
+    final need = <int>[];
+    for (var i = 0; i < files.length; i++) {
+      final t = dateFromName(files[i][0] as String);
+      files[i].add(t);
+      if (t == 0) need.add(i);
+    }
+    if (need.isNotEmpty && Platform.isAndroid) {
+      try {
+        final r = ((await _ch.invokeMethod<List>('taken', {'paths': [for (final i in need) '$dir/${files[i][0]}']})) ?? []);
+        for (var k = 0; k < need.length && k < r.length; k++) { files[need[k]][4] = (r[k] as num).toInt(); }
+      } catch (_) {}
+    }
+    final fm = RegExp(r'/((?:19|20)\d{2})-(0[1-9]|1[0-2])$').firstMatch(dir);
+    if (fm != null) {
+      final y = int.parse(fm[1]!), mo = int.parse(fm[2]!);
+      for (final f in files) {
+        final t = f[4] as int;
+        final d = DateTime.fromMillisecondsSinceEpoch(t > 0 ? t : (f[2] as int));
+        if (d.year != y || d.month != mo) f[4] = DateTime(y, mo, 15).millisecondsSinceEpoch; // copied later: trust the folder
+      }
+    }
   }
 
   /// Read the drive. Folders whose date did not change since last time are taken from the saved list
@@ -134,6 +177,7 @@ class DriveIndex {
             }
           }
         } catch (_) {}
+        await _taken(path, files);
         e = (mt, files, subs);
       }
       dirs[path] = e;
@@ -179,11 +223,11 @@ class LocalThumbs {
   static Future<void> warm(List<LocalMedia> list, bool Function() alive) async {
     for (final m in list) {
       if (!alive()) return;
-      final f = await _f(m.path, m.date.millisecondsSinceEpoch);
+      final f = await _f(m.path, m.mtime);
       if (await f.exists()) continue;
       while (alive() && (_running > 0 || _waiting.isNotEmpty)) { await Future.delayed(const Duration(milliseconds: 250)); }
       if (!alive()) return;
-      try { await get(m.path, m.date.millisecondsSinceEpoch, background: true); } catch (_) {}
+      try { await get(m.path, m.mtime, background: true); } catch (_) {}
     }
   }
 
@@ -249,7 +293,7 @@ class _LocalThumbState extends State<LocalThumb> {
     return Stack(fit: StackFit.expand, children: [
       Image(
         key: ValueKey('${m.path}#$retry'),
-        image: _ThumbProvider(m.path, m.date.millisecondsSinceEpoch),
+        image: _ThumbProvider(m.path, m.mtime),
         fit: BoxFit.cover,
         gaplessPlayback: true,
         frameBuilder: (_, child, frame, sync) => sync

@@ -115,6 +115,35 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(out)
                     }
+                    "taken" -> {   // when each photo / video was taken (EXIF DateTimeOriginal / video date), 0 if unknown
+                        val paths = call.argument<List<String>>("paths") ?: emptyList()
+                        Thread {
+                            val out = paths.map { p ->
+                                try {
+                                    val ext = p.substringAfterLast('.', "").lowercase()
+                                    if (ext in setOf("mp4", "mov", "m4v", "3gp", "mkv", "insv", "mts", "m2ts", "avi", "webm")) {
+                                        val mr = android.media.MediaMetadataRetriever()
+                                        try {
+                                            mr.setDataSource(p)
+                                            val d = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DATE) ?: ""
+                                            val f = java.text.SimpleDateFormat("yyyyMMdd'T'HHmmss", java.util.Locale.US)
+                                            f.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                            val t = if (d.length >= 15) f.parse(d.substring(0, 15))?.time ?: 0L else 0L
+                                            if (t > 315532800000L) t else 0L   // cameras without a clock write 1904/1970
+                                        } finally { try { mr.release() } catch (_: Exception) {} }
+                                    } else {
+                                        val ex = android.media.ExifInterface(p)
+                                        val d = ex.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+                                            ?: ex.getAttribute(android.media.ExifInterface.TAG_DATETIME) ?: ""
+                                        val f = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+                                        val t = if (d.length >= 19) f.parse(d.substring(0, 19))?.time ?: 0L else 0L
+                                        if (t > 315532800000L) t else 0L
+                                    }
+                                } catch (_: Throwable) { 0L }
+                            }
+                            main.post { result.success(out) }
+                        }.start()
+                    }
                     "eject" -> {   // write everything out to the drives, then Android's storage page (apps can't unmount drives themselves)
                         Thread {
                             try { Runtime.getRuntime().exec(arrayOf("sync")).waitFor() } catch (_: Exception) {}
