@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -5,7 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'backup.dart';
+import 'drivebrowser.dart';
 import 'duplicates.dart';
+import 'localdrive.dart';
 import 'netimg.dart';
 import 'perf.dart';
 import 'photos.dart';
@@ -60,12 +63,84 @@ class HomeDashboard extends StatefulWidget {
 class _HomeDashboardState extends State<HomeDashboard> {
   Map<String, dynamic>? r;
   Map<String, dynamic>? load;
+  List<PhoneVol> usb = [];
+  Timer? _vt;
 
   @override
   void initState() {
     super.initState();
     Favorites.I.load();
     _refresh();
+    _vols();
+    _vt = Timer.periodic(const Duration(seconds: 6), (_) => _vols());
+  }
+
+  @override
+  void dispose() {
+    _vt?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _vols() async {
+    final v = (await PhoneVol.list()).where((x) => !x.primary).toList();
+    if (mounted && v.map((x) => x.path).join() != usb.map((x) => x.path).join()) setState(() => usb = v);
+  }
+
+  // ---------- USB drives plugged in (phone or server): always on top ----------
+  Widget _plugged() {
+    final srv = widget.drives.where((d) => d.isDrive && d.kind == 'usb').toList();
+    if (usb.isEmpty && srv.isEmpty) return const SizedBox.shrink();
+    Widget row(IconData ic, String name, String sub, VoidCallback open, {VoidCallback? eject}) => Material(
+          color: Colors.white.withOpacity(.14),
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+              child: Row(children: [
+                Icon(ic, color: Colors.white),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+                    Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ]),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white),
+                if (eject != null) IconButton(tooltip: 'Eject', onPressed: eject, icon: const Icon(Icons.eject_rounded, color: Colors.white)),
+              ]),
+            ),
+          ),
+        );
+    return _card(
+      pad: const EdgeInsets.all(12),
+      gradient: const LinearGradient(colors: [Color(0xFFF97316), Color(0xFF9A3412)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Padding(padding: EdgeInsets.only(left: 4), child: Text('PLUGGED IN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1.2, fontSize: 12))),
+          const Spacer(),
+          if (usb.length > 1)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DrivesScreen())),
+              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+              label: const Text('Camera → drive'),
+            ),
+        ]),
+        const SizedBox(height: 6),
+        for (final v in usb) ...[
+          row(Icons.usb_rounded, v.name, 'On this phone · ${fmtSize(v.free)} free of ${fmtSize(v.total)}',
+              () => Navigator.push(context, MaterialPageRoute(builder: (_) => DriveBrowser(name: v.name, root: v.path))),
+              eject: () => ejectDrive(context, v.name)),
+          const SizedBox(height: 6),
+        ],
+        for (final d in srv) ...[
+          row(Icons.settings_input_hdmi_rounded, d.name, 'On the server${d.ok ? ' · ${fmtSize(d.free)} free' : ' · not available'}', () => widget.open(d.path)),
+          const SizedBox(height: 6),
+        ],
+      ]),
+    );
   }
 
   Future<void> _refresh() async {
@@ -84,7 +159,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width > 760;
-    final left = [_hero(), _storage(), _actions()];
+    final left = [_plugged(), _hero(), _storage(), _actions()];
     final right = [_recap(), _favorites(), _recent()];
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),

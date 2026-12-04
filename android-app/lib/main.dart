@@ -27,11 +27,12 @@ import 'activity.dart';
 import 'photos.dart';
 import 'places.dart';
 import 'server.dart';
+import 'settings.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.21';
+const appVersion = '1.9.22';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -217,7 +218,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   static const _dest = [
     (Icons.folder_outlined, Icons.folder_rounded, 'Files'),
     (Icons.photo_library_outlined, Icons.photo_library_rounded, 'Photos'),
-    (Icons.dns_outlined, Icons.dns_rounded, 'Server'),
     (Icons.tv_outlined, Icons.tv_rounded, 'TV'),
   ];
 
@@ -247,7 +247,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final wide = Screen.wide(context);
-    final pages = [FilesPage(key: filesKey), const PhotosPage(), const ServerScreen(), const TvScreen()];
+    final pages = [FilesPage(key: filesKey), const PhotosPage(), const TvScreen()]; // Server is in Settings now
     final body = Column(children: [
       Expanded(child: IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])])),
       const ActivityBar(),
@@ -718,7 +718,7 @@ class FilesPageState extends State<FilesPage> {
                 : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'Home' : parts.last),
                     style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-          if (!searching) const ConnChip(),
+          if (!searching && (path.isEmpty || Screen.wide(context))) const ConnChip(),
           IconButton(
             icon: Icon(searching ? Icons.close_rounded : Icons.search_rounded, color: Colors.white),
             onPressed: () => setState(() { searching = !searching; if (!searching && query.isNotEmpty) { query = ''; _load(); } }),
@@ -749,19 +749,20 @@ class FilesPageState extends State<FilesPage> {
                 );
               },
             ),
-          if (path.isNotEmpty)
+          if (path.isNotEmpty && Screen.wide(context))
             IconButton(icon: Icon(grid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white), onPressed: () => setState(() => gridChoice = !grid)),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
             onSelected: (v) {
+              if (v == 'grid') setState(() => gridChoice = !grid);
               if (v == 'dup') Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: path))).then((_) => _load());
-              if (v == 'out') signOut(context);
             },
             itemBuilder: (_) => [
+              if (path.isNotEmpty && !Screen.wide(context)) PopupMenuItem(value: 'grid', child: Text(grid ? 'Show as list' : 'Show as grid')),
               PopupMenuItem(value: 'dup', child: Text(path.isEmpty ? 'Find duplicates (all drives)' : 'Find duplicates here')),
-              const PopupMenuItem(value: 'out', child: Text('Sign out')),
             ],
           ),
+          const TopActions(),
         ]),
         if (parts.isNotEmpty && query.isEmpty)
           SizedBox(

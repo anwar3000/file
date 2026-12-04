@@ -9,6 +9,7 @@ import 'home.dart' show Favorites;
 import 'liveload.dart';
 import 'localdrive.dart';
 import 'main.dart' show signOut;
+import 'settings.dart';
 import 'theme.dart';
 
 /// The one side menu: Browse · Pi Cloud drives · This phone · Manage.
@@ -207,15 +208,43 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
     final list = ListenableBuilder(
       listenable: Favorites.I,
       builder: (context, _) => ListView(padding: EdgeInsets.zero, children: [
+        // ---- anything plugged in comes first ----
+        if (usb.isNotEmpty || drives.any((d) => d.kind == 'usb')) ...[
+          _section('Plugged in'),
+          for (final v in usb)
+            _item(
+              icon: Icons.usb_rounded,
+              color: orange,
+              label: widget.compact ? _short(v.name) : v.name,
+              sub: 'On this phone · ${fmtSize(v.free)} free of ${fmtSize(v.total)}',
+              onTap: () => _openVol(v),
+              trailing: IconButton(tooltip: 'Eject', icon: const Icon(Icons.eject_rounded, color: orange), onPressed: () => ejectDrive(context, v.name)),
+            ),
+          for (final d in drives.where((d) => d.kind == 'usb'))
+            _item(
+              icon: Icons.settings_input_hdmi_rounded,
+              color: orange,
+              label: widget.compact ? _short(d.name) : d.name,
+              sub: 'On the server · ${d.ok ? '${fmtSize(d.free)} free' : 'not available'}',
+              on: under(d.path),
+              onTap: () => _do(() => widget.openCloud(d.path)),
+            ),
+          if (usb.length > 1)
+            _item(icon: Icons.swap_horiz_rounded, color: orange, label: widget.compact ? 'Transfer' : 'Drives & transfer',
+                sub: '${usb.length} plugged in · camera → drive', onTap: () => _push(() => const DrivesScreen())),
+          if (usb.isNotEmpty && widget.compact)
+            _item(icon: Icons.eject_rounded, color: orange, label: 'Eject', sub: 'Safely remove a USB drive',
+                onTap: () => ejectDrive(context, usb.length == 1 ? usb.first.name : 'the drive')),
+        ],
         _section('Browse'),
         _item(icon: Icons.home_rounded, color: Brand.gold, label: 'Home', on: t == 0 && cur.isEmpty, onTap: () => _do(() => widget.openCloud(''))),
         _item(icon: Icons.photo_library_rounded, color: const Color(0xFFEC4899), label: 'Photos', on: t == 1, onTap: () => _do(() => widget.onTab(1))),
-        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 3, onTap: () => _do(() => widget.onTab(3))),
+        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
         _section('Pi Cloud'),
-        for (final d in drives)
+        for (final d in drives.where((d) => d.kind != 'usb'))
           _item(
-            icon: d.kind == 'usb' ? Icons.usb_rounded : Icons.storage_rounded,
-            color: !d.ok ? Colors.red : d.kind == 'usb' ? orange : green,
+            icon: Icons.storage_rounded,
+            color: !d.ok ? Colors.red : green,
             label: widget.compact ? _short(d.name) : d.name,
             sub: d.ok ? '${fmtSize(d.free)} free' : 'not available',
             on: under(d.path),
@@ -225,31 +254,19 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
           _item(icon: Icons.star_rounded, color: Brand.gold, label: widget.compact ? _short(p.split('/').last) : p.split('/').last,
               sub: p.split('/').first, on: t == 0 && cur == p, onTap: () => _do(() => widget.openCloud(p))),
         _section('This phone'),
-        for (final v in vols)
-          _item(
-            icon: v.primary ? Icons.smartphone_rounded : Icons.usb_rounded,
-            color: v.primary ? Colors.blueGrey : orange,
-            label: v.primary ? (widget.compact ? 'Phone' : 'Phone storage') : (widget.compact ? _short(v.name) : v.name),
-            sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}',
-            onTap: () => _openVol(v),
-            // safe removal of a plugged-in drive
-            trailing: v.primary ? null : IconButton(tooltip: 'Eject', icon: const Icon(Icons.eject_rounded, color: orange), onPressed: () => ejectDrive(context, v.name)),
-          ),
-        if (usb.length > 1)
-          _item(icon: Icons.swap_horiz_rounded, color: orange, label: widget.compact ? 'Drives' : 'Drives & transfer',
-              sub: '${usb.length} plugged in · camera → drive', onTap: () => _push(() => const DrivesScreen())),
-        if (usb.isNotEmpty && widget.compact)
-          _item(icon: Icons.eject_rounded, color: orange, label: 'Eject', sub: 'Safely remove a USB drive',
-              onTap: () => ejectDrive(context, usb.length == 1 ? usb.first.name : 'the drive')),
+        for (final v in vols.where((v) => v.primary))
+          _item(icon: Icons.smartphone_rounded, color: Colors.blueGrey, label: widget.compact ? 'Phone' : 'Phone storage',
+              sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}', onTap: () => _openVol(v)),
+        _item(icon: Icons.cloud_upload_rounded, color: const Color(0xFF3B82F6), label: 'Backup', sub: 'Phone → Pi Cloud / USB',
+            onTap: () => _push(() => const BackupScreen())),
         if (usb.isEmpty && !widget.compact)
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 2, 16, 0),
-            child: Text('Plug in a USB drive, SD card or camera — it appears here.', style: TextStyle(fontSize: 11, color: Colors.grey)),
+            child: Text('Plug in a USB drive, SD card or camera — it appears at the top.', style: TextStyle(fontSize: 11, color: Colors.grey)),
           ),
-        _section('Manage'),
-        _item(icon: Icons.cloud_upload_rounded, color: const Color(0xFF3B82F6), label: 'Backup', sub: 'Phone → Pi Cloud / USB',
-            onTap: () => _push(() => const BackupScreen())),
-        _item(icon: Icons.dns_rounded, color: Colors.teal, label: 'Server', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
+        _section('App'),
+        _item(icon: Icons.settings_rounded, color: Colors.teal, label: 'Settings', sub: 'Server, connection, update, disks…',
+            onTap: () => _push(() => const SettingsScreen())),
         const SizedBox(height: 8),
       ]),
     );

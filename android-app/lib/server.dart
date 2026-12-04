@@ -16,7 +16,7 @@ import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.21';
+const kAppVersion = '1.9.22';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -190,7 +190,7 @@ class _ServerScreenState extends State<ServerScreen> {
     final s = st;
     final admin = s?['admin'] == true;
     return Scaffold(
-      appBar: AppBar(title: Text(s == null ? 'Server' : 'Server · ${s['host']}'), actions: [
+      appBar: AppBar(title: Text(s == null ? 'Server status' : 'Server · ${s['host']}'), actions: [
         TextButton.icon(
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PerfScreen())),
           icon: const Icon(Icons.show_chart_rounded),
@@ -220,7 +220,9 @@ class _ServerScreenState extends State<ServerScreen> {
                 _storageSummary(s['drives'] as List),
                 if (_showImport(s['import'])) ImportCard(Map<String, dynamic>.from(s['import']), onChanged: _load),
                 const _Header('Drives'),
-                for (final d in (s['drives'] as List)) _driveTile(d as Map<String, dynamic>, admin),
+                // plugged-in USB disks first
+                for (final d in [...(s['drives'] as List).where((d) => d['usb'] == true), ...(s['drives'] as List).where((d) => d['usb'] != true)])
+                  _driveTile(d as Map<String, dynamic>, admin),
                 if (((s['missing'] as List?) ?? []).isNotEmpty)
                   Card(
                     color: const Color(0xFFFFF7ED),
@@ -237,65 +239,6 @@ class _ServerScreenState extends State<ServerScreen> {
                     padding: EdgeInsets.all(4),
                     child: Text('⚠ The Pi is being throttled (power supply or heat).', style: TextStyle(color: Colors.orange)),
                   ),
-                _connectionCard(),
-                _appCard(),
-                const _Header('Tools'),
-                if (admin) const JellyfinCard(),
-                if (admin) const ComputersCard(),
-                Card(
-                  child: ListTile(
-                    leading: Container(width: 40, height: 40,
-                        decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF6366F1), Color(0xFF06B6D4)]), borderRadius: BorderRadius.circular(11)),
-                        child: const Icon(Icons.show_chart_rounded, color: Colors.white)),
-                    title: const Text('Performance graphs'),
-                    subtitle: const Text('CPU, RAM, network, disk, temperature: live and last 7 days'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PerfScreen())),
-                  ),
-                ),
-                if (admin)
-                  Card(
-                    child: ListTile(
-                      leading: Container(width: 40, height: 40,
-                          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF4285F4), Color(0xFF34A853)]), borderRadius: BorderRadius.circular(11)),
-                          child: const Icon(Icons.add_to_drive_rounded, color: Colors.white)),
-                      title: const Text('Google Drive & Photos import'),
-                      subtitle: const Text('Copy Google Drive, and Google Photos via Takeout'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GDriveScreen())),
-                    ),
-                  ),
-                if (admin)
-                  Card(
-                    child: ListTile(
-                      leading: Container(width: 40, height: 40,
-                          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF0EA5E9), Color(0xFF2563EB)]), borderRadius: BorderRadius.circular(11)),
-                          child: const Icon(Icons.lan_rounded, color: Colors.white)),
-                      title: const Text('Network (fixed IP)'),
-                      subtitle: const Text('Cable and Wi-Fi addresses of the server'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NetScreen())),
-                    ),
-                  ),
-                if (admin)
-                  Card(
-                    child: ListTile(
-                      leading: const FileTypeIcon(name: 'disks', type: 'drive', kind: 'usb', size: 40),
-                      title: const Text('Disks & format'),
-                      subtitle: const Text('See every disk plugged into the server, format new ones'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisksScreen())).then((_) => _load()),
-                    ),
-                  ),
-                Card(
-                  child: ListTile(
-                    leading: const FileTypeIcon(name: 'dup', type: 'drive', size: 40),
-                    title: const Text('Find duplicate files'),
-                    subtitle: const Text('Free space by deleting extra copies'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DuplicatesScreen())).then((_) => _load()),
-                  ),
-                ),
                 if (admin) ...[
                   _Header('Users', action: TextButton.icon(onPressed: () => _userDialog(null), icon: const Icon(Icons.person_add), label: const Text('Add'))),
                   for (final u in users) _userTile(u),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'settings.dart';
 
 /// Videos picked for the TV (Firestick). The TV page only shows these.
 class TvScreen extends StatefulWidget {
@@ -89,7 +90,7 @@ class _TvScreenState extends State<TvScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('📺 TV videos')),
+      appBar: AppBar(title: const Text('📺 TV videos'), actions: const [TopActions(color: null)]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(padding: const EdgeInsets.all(12), children: [

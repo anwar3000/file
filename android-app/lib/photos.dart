@@ -11,6 +11,7 @@ import 'netimg.dart';
 import 'sharefiles.dart';
 import 'videoplayer.dart';
 import 'sortalbums.dart';
+import 'settings.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -273,6 +274,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 icon: const Icon(Icons.tune_rounded, color: Colors.white),
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload()),
               ),
+              const TopActions(),
             ]),
             const SizedBox(height: 12),
             Container(
