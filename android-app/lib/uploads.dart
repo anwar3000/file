@@ -530,7 +530,9 @@ class _MediaPickerState extends State<MediaPicker> {
   }
 
   Future<void> _init() async {
-    final p = await PhotoManager.requestPermissionExtend();
+    final p = await PhotoManager.requestPermissionExtend(
+        // keep the GPS place in the photos (Android removes it otherwise)
+        requestOption: const PermissionRequestOption(androidPermission: AndroidPermission(type: RequestType.common, mediaLocation: true)));
     if (!p.hasAccess) {
       setState(() { error = 'Allow access to photos & videos'; loading = false; });
       return;

@@ -60,10 +60,22 @@ cat > /etc/cron.d/picloud <<'CRON'
 */5 * * * * www-data nice -n 15 ionice -c3 php /var/www/html/picloud/thumbgen.php --queue >/dev/null 2>&1
 45 2 * * * www-data nice -n 15 ionice -c3 php /var/www/html/picloud/thumbgen.php --all >/dev/null 2>&1
 */3 * * * * www-data php /var/www/html/picloud/computers.php >/dev/null 2>&1
+15 4 * * * www-data nice -n 15 ionice -c3 php /var/www/html/picloud/places.php --all >/dev/null 2>&1
 CRON
 chmod 644 /etc/cron.d/picloud
 
 mkdir -p "$WEB" "$DATA/files" "$DATA/system"
+# offline place names for "search by place" (GeoNames towns over 5,000 people, ~3 MB, downloaded once)
+if [ ! -s "$DATA/system/geo/cities.txt" ]; then
+  apt-get install -y unzip >/dev/null 2>&1 || true
+  mkdir -p "$DATA/system/geo"
+  ( cd /tmp && curl -fsSL -o cities5000.zip https://download.geonames.org/export/dump/cities5000.zip && unzip -o -q cities5000.zip \
+      && mv cities5000.txt "$DATA/system/geo/cities.txt" \
+      && curl -fsSL -o "$DATA/system/geo/admin1CodesASCII.txt" https://download.geonames.org/export/dump/admin1CodesASCII.txt \
+      && curl -fsSL -o "$DATA/system/geo/countryInfo.txt" https://download.geonames.org/export/dump/countryInfo.txt; rm -f /tmp/cities5000.zip ) \
+    || echo "Place names could not be downloaded now — search by place starts working after the next install with internet."
+  chown -R www-data:www-data "$DATA/system/geo" 2>/dev/null || true
+fi
 cp -r "$HERE/../server/"* "$WEB/"
 # Keep existing local settings on re-install
 if [ "$DATA" != "/srv/picloud" ] && [ ! -f "$WEB/config.local.php" ]; then

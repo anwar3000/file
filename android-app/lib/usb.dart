@@ -205,7 +205,9 @@ class UsbBackup extends ChangeNotifier {
     final targets = plugged;
     if (targets.isEmpty) return _set(drives.isEmpty ? 'Add a USB drive first.' : 'No drive plugged in — plug one in and tap again.');
     final b = BackupService.I;
-    if ((what['photos'] == true || what['videos'] == true) && !(await PhotoManager.requestPermissionExtend()).hasAccess) {
+    if ((what['photos'] == true || what['videos'] == true) && !(await PhotoManager.requestPermissionExtend(
+        // keep the GPS place in the photos (Android removes it otherwise)
+        requestOption: const PermissionRequestOption(androidPermission: AndroidPermission(type: RequestType.common, mediaLocation: true)))).hasAccess) {
       return _set('Allow access to Photos & Videos first.');
     }
     await DocsBackup.I.checkAccess();

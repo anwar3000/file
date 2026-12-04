@@ -73,6 +73,17 @@ try {
                 $out[] = item_info($f->getPathname(), $name, $parent);
             }
         }
+        // + photos / videos taken at a place with that name (GPS)
+        $have = [];
+        foreach ($out as $o) $have[$o['path']] = 1;
+        foreach (places_match($u, $q) as $pr => $_) {
+            if (count($out) >= 400) break;
+            if ($rel !== '' && strpos($pr, $rel . '/') !== 0) continue;
+            $pp = dirname($pr); $pn = basename($pr);
+            if (isset($have[$pr])) continue;
+            $pa = resolve($u, $pr);
+            if ($pa !== null && is_file($pa)) $out[] = item_info($pa, $pn, $pp);
+        }
         usort($out, 'sort_items');
         json_out(['path' => $rel, 'q' => $q, 'items' => add_urls($u, $out)]);
 
@@ -422,6 +433,24 @@ try {
         if (!preg_match('/^[a-f0-9]{20}\.(mp4|jpg)$/', $f) || !is_file(v360_dir() . "/$f")) fail('Not found', 404);
         header('Cache-Control: private, max-age=86400');
         send_file(v360_dir() . "/$f", true);
+    case 'place':
+        // where one photo / video was taken (from the index, or read now)
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $x = places_load($u)[$rel] ?? null;
+        @ini_set('memory_limit', '256M');
+        if ($x === null) { $abs = resolve($u, $rel); $g = $abs ? gps_of($abs) : null; $x = $g ? array_merge(['', $g[0], $g[1]], geo_name($g[0], $g[1]) ?? ['', '', '']) : ['']; }
+        json_out(count($x) > 1 ? ['lat' => $x[1], 'lon' => $x[2], 'town' => $x[3], 'state' => $x[4], 'country' => $x[5]] : ['none' => true]);
+    case 'places':
+        // the places your photos were taken (for the search chips) + how far the reading is
+        $u = require_user();
+        json_out(['top' => places_top($u), 'status' => places_status($u)]);
+    case 'places_scan':
+        $u = require_user();
+        if (places_status($u)['running']) json_out(['ok' => true]);
+        $cmd = 'nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/places.php') . ' ' . escapeshellarg($u['name']);
+        shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null &');
+        json_out(['ok' => true]);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);

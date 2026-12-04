@@ -32,6 +32,14 @@ class _PhotosPageState extends State<PhotosPage> {
   // search: words in any order — folder / album / camera names, dates (aug 2026, 2026-08, last month), photos / videos
   bool searching = false;
   String query = '';
+  List places = []; // [[name, count], …] where photos were taken
+  Map<String, dynamic>? placeStatus;
+  Future<void> _loadPlaces() async {
+    try {
+      final j = await Api.I.get('places');
+      if (mounted) setState(() { places = j['top'] as List; placeStatus = (j['status'] as Map).cast<String, dynamic>(); });
+    } catch (_) {}
+  }
   final qCtl = TextEditingController();
   Timer? _deb;
   final sel = <String>{};   // long-press selection in the timeline
@@ -299,6 +307,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 icon: Icon(searching ? Icons.search_off_rounded : Icons.search_rounded, color: Colors.white),
                 onPressed: () {
                   setState(() => searching = !searching);
+                  if (searching) _loadPlaces();
                   if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; _reload(); }
                 },
               ),
@@ -328,7 +337,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 style: const TextStyle(color: Colors.white),
                 cursorColor: Brand.gold,
                 decoration: InputDecoration(
-                  hintText: 'drone, fold7, screenshots, aug 2026, last month, videos…',
+                  hintText: 'dubai, kerala, drone, fold7, aug 2026, videos…',
                   hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
                   prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
                   suffixIcon: qCtl.text.isEmpty
@@ -346,6 +355,44 @@ class _PhotosPageState extends State<PhotosPage> {
                 },
                 onSubmitted: (v) { _deb?.cancel(); query = v.trim(); _reload(); },
               ),
+              // places the photos were taken — tap one
+              if (places.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 32,
+                  child: ListView(scrollDirection: Axis.horizontal, children: [
+                    for (final p in places)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: Colors.white.withOpacity(.12),
+                          side: BorderSide.none,
+                          avatar: const Icon(Icons.place_rounded, size: 16, color: Colors.redAccent),
+                          label: Text('${p[0]} · ${p[1]}', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                          onPressed: () { qCtl.text = '${p[0]}'; query = '${p[0]}'; _reload(); },
+                        ),
+                      ),
+                  ]),
+                ),
+              ],
+              if (placeStatus != null && (placeStatus!['files'] == null || placeStatus!['running'] == true))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(children: [
+                    const Icon(Icons.place_outlined, size: 16, color: Colors.white70),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(placeStatus!['running'] == true ? 'Reading where your photos were taken… ${placeStatus!['done'] ?? 0} looked at' : 'Search by place: Pi Cloud reads the GPS in your photos once.',
+                          style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ),
+                    if (placeStatus!['running'] != true)
+                      TextButton(
+                        onPressed: () async { try { await Api.I.post('places_scan', {}); } catch (_) {} await Future.delayed(const Duration(seconds: 2)); _loadPlaces(); },
+                        child: const Text('Start', style: TextStyle(color: Brand.gold)),
+                      ),
+                  ]),
+                ),
             ],
             const SizedBox(height: 8),
             Container(
@@ -419,8 +466,17 @@ class _MediaViewerState extends State<MediaViewer> {
   late final PageController pc = PageController(initialPage: widget.index);
   late int i = widget.index;
   final urls = <String, String>{};
+  final places = <String, Map<String, dynamic>?>{}; // where each photo was taken (GPS), once asked
 
   Future<String> _url(CloudItem it) async => urls[it.path] ??= '${await Api.I.downloadUrl(it.path)}&inline=1';
+
+  void _place(CloudItem it) {
+    if (places.containsKey(it.path)) return;
+    places[it.path] = null;
+    Api.I.get('place', {'path': it.path}).then((j) {
+      if (mounted && j['none'] != true) setState(() => places[it.path] = j);
+    }).catchError((_) => <String, dynamic>{});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -454,7 +510,31 @@ class _MediaViewerState extends State<MediaViewer> {
           }),
         ],
       ),
-      bottomNavigationBar: const LoadStrip(),
+      bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        Builder(builder: (_) {
+          _place(it);
+          final p = places[it.path];
+          if (p == null) return const SizedBox.shrink();
+          final name = [p['town'], p['state'], p['country']].where((x) => x != null && '$x'.isNotEmpty).toSet().join(', ');
+          return Material(
+            color: Colors.black,
+            child: InkWell(
+              onTap: () => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${p['lat']},${p['lon']}'), mode: LaunchMode.externalApplication),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                child: Row(children: [
+                  const Icon(Icons.place_rounded, color: Colors.redAccent, size: 20),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(name.isEmpty ? '${p['lat']}, ${p['lon']}' : name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white))),
+                  const Text('Map', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                ]),
+              ),
+            ),
+          );
+        }),
+        const LoadStrip(),
+      ]),
       // One photo at a time: no swiping to the next one, so pinch / pan / double-tap zoom have full control
       body: PageView.builder(
         controller: pc,

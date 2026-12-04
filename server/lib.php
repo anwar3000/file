@@ -974,6 +974,116 @@ function is_360($rel) {
     if (preg_match('/\.(insv|insp)$/i', $rel)) return true;
     return (bool)preg_match('#(^|/)[^/]*(360|insta360)[^/]*/#i', $rel);
 }
+// ================= Places: GPS in photos / videos → town, state, country (offline, GeoNames) =================
+function places_dir() { $d = SYS_DIR . '/places'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function places_key($u) { return preg_replace('/[^A-Za-z0-9_.-]/', '_', $u['name']); }
+function places_load($u) { static $c = []; $k = $u['name']; if (!isset($c[$k])) { $j = json_decode((string)@file_get_contents(places_dir() . '/' . places_key($u) . '.json'), true); $c[$k] = is_array($j) ? $j : []; } return $c[$k]; }
+function places_status($u) {
+    $j = json_decode((string)@file_get_contents(places_dir() . '/' . places_key($u) . '.status.json'), true) ?: [];
+    $j['running'] = !empty($j['pid']) && empty($j['finished']) && pid_alive($j['pid']);
+    unset($j['pid']);
+    $j['geo'] = is_file(SYS_DIR . '/geo/cities.txt');
+    return $j;
+}
+/** GPS from a photo (EXIF) or a video (location tag): [lat, lon] or null */
+function gps_of($abs) {
+    $e = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
+    if (in_array($e, ['jpg', 'jpeg', 'insp', 'tif', 'tiff', 'dng'], true) && function_exists('exif_read_data')) {
+        $x = @exif_read_data($abs, 'GPS');
+        if (!$x || empty($x['GPSLatitude']) || empty($x['GPSLongitude'])) return null;
+        $f = function ($v) { if (is_string($v) && strpos($v, '/') !== false) { list($a, $b) = explode('/', $v, 2); return (float)$b ? (float)$a / (float)$b : 0; } return (float)$v; };
+        $dms = function ($a) use ($f) { return $f($a[0] ?? 0) + $f($a[1] ?? 0) / 60 + $f($a[2] ?? 0) / 3600; };
+        $lat = $dms($x['GPSLatitude']) * (strtoupper($x['GPSLatitudeRef'] ?? 'N') === 'S' ? -1 : 1);
+        $lon = $dms($x['GPSLongitude']) * (strtoupper($x['GPSLongitudeRef'] ?? 'E') === 'W' ? -1 : 1);
+        return (abs($lat) < 0.0001 && abs($lon) < 0.0001) || abs($lat) > 90 || abs($lon) > 180 ? null : [round($lat, 5), round($lon, 5)];
+    }
+    if (in_array($e, ['mp4', 'mov', 'm4v', '3gp', 'insv'], true)) {
+        $o = (string)@shell_exec('ffprobe -v error -show_entries format_tags=location,com.apple.quicktime.location.ISO6709 -of default=nw=1 ' . escapeshellarg($abs) . ' 2>/dev/null');
+        if (preg_match('/([+-]\d+\.\d+)([+-]\d+\.\d+)/', $o, $m)) {
+            $lat = (float)$m[1]; $lon = (float)$m[2];
+            return abs($lat) < 0.0001 && abs($lon) < 0.0001 ? null : [round($lat, 5), round($lon, 5)];
+        }
+    }
+    return null;
+}
+/** nearest town (GeoNames, population ≥ 1000) within ~40 km: [town, state, country] */
+function geo_name($lat, $lon) {
+    static $grid = null, $adm = [], $cty = [];
+    if ($grid === null) {
+        $grid = [];
+        $dir = SYS_DIR . '/geo';
+        foreach (@file("$dir/countryInfo.txt") ?: [] as $l) { if ($l[0] === "#") continue; $x = explode("\t", rtrim($l)); if (isset($x[4])) $cty[$x[0]] = trim($x[4]); }
+        foreach (@file("$dir/admin1CodesASCII.txt") ?: [] as $l) { $x = explode("\t", rtrim($l)); if (isset($x[1])) $adm[$x[0]] = $x[1]; }
+        $h = @fopen("$dir/cities.txt", 'r');
+        while ($h && ($l = fgets($h)) !== false) {
+            $x = explode("\t", $l);
+            if (count($x) < 11) continue;
+            $grid[(int)floor((float)$x[4]) . '|' . (int)floor((float)$x[5])][] = [(float)$x[4], (float)$x[5], $x[1], $x[8], $x[10], (int)$x[14]];
+        }
+        if ($h) fclose($h);
+    }
+    if (!$grid) return null;
+    $best = null; $bd = 1e9;
+    $cl = cos(deg2rad($lat));
+    for ($a = -1; $a <= 1; $a++) for ($b = -1; $b <= 1; $b++) {
+        foreach ($grid[((int)floor($lat) + $a) . '|' . ((int)floor($lon) + $b)] ?? [] as $c) {
+            $d = ($c[0] - $lat) ** 2 + (($c[1] - $lon) * $cl) ** 2;
+            if ($d < $bd) { $bd = $d; $best = $c; }
+        }
+    }
+    if ($best === null || sqrt($bd) * 111 > 40) return null;
+    return [$best[2], $adm[$best[3] . '.' . $best[4]] ?? '', $cty[$best[3]] ?? $best[3]];
+}
+/** read GPS of every photo / video once (new or changed files only) */
+function places_scan($u) {
+    $key = places_key($u);
+    $file = places_dir() . "/$key.json";
+    $idx = json_decode((string)@file_get_contents($file), true) ?: [];
+    $stat = ['pid' => getmypid(), 'started' => time(), 'finished' => 0, 'done' => 0, 'found' => 0];
+    $sv = function () use (&$stat, $key) { @file_put_contents(places_dir() . "/$key.status.json", json_encode($stat)); };
+    $sv();
+    $seen = [];
+    foreach (user_drives($u) as $dn => $d) {
+        if (drive_unmounted($d)) continue;
+        $base = drive_root($u, $d);
+        if (!is_dir($base)) continue;
+        $it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
+            function ($f) { $n = $f->getFilename(); return $n[0] !== '.' && $n !== '$RECYCLE.BIN'; }), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+        foreach ($it as $f) {
+            if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+            $rel = $dn . substr($f->getPathname(), strlen($base));
+            $seen[$rel] = 1;
+            $sig = $f->getSize() . ':' . $f->getMTime();
+            if (isset($idx[$rel]) && ($idx[$rel][0] ?? '') === $sig) continue;
+            $g = gps_of($f->getPathname());
+            $idx[$rel] = $g ? array_merge([$sig, $g[0], $g[1]], geo_name($g[0], $g[1]) ?? ['', '', '']) : [$sig];
+            if ($g) $stat['found']++;
+            if (++$stat['done'] % 200 === 0) { $sv(); @file_put_contents($file, json_encode($idx)); }
+        }
+    }
+    foreach (array_keys($idx) as $r) if (!isset($seen[$r])) unset($idx[$r]);
+    @file_put_contents("$file.tmp", json_encode($idx)); @rename("$file.tmp", $file);
+    $stat['finished'] = time(); $stat['withGps'] = count(array_filter($idx, function ($x) { return count($x) > 1; })); $stat['files'] = count($idx);
+    $sv();
+}
+/** files whose place (town / state / country) matches a word */
+function places_match($u, $w) {
+    $out = [];
+    foreach (places_load($u) as $rel => $x) {
+        if (count($x) < 6) continue;
+        foreach ([$x[3], $x[4], $x[5]] as $n) if ($n !== '' && mb_stripos($n, $w) === 0 || ($n !== '' && mb_strlen($w) >= 4 && mb_stripos($n, $w) !== false)) { $out[$rel] = 1; break; }
+    }
+    return $out;
+}
+/** the places photos were taken, most photos first: [[name, count], …] */
+function places_top($u, $n = 30) {
+    $c = [];
+    foreach (places_load($u) as $x) if (count($x) >= 6) { if ($x[3] !== '') $c[$x[3]] = ($c[$x[3]] ?? 0) + 1; if ($x[5] !== '') $c[$x[5]] = ($c[$x[5]] ?? 0) + 1; }
+    arsort($c);
+    $out = []; foreach (array_slice($c, 0, $n, true) as $k => $v) $out[] = [$k, $v];
+    return $out;
+}
+
 // ================= Photo search =================
 // Words in any order; every word must fit. A word fits when it is in the folder / file name (album, phone, camera,
 // "Screenshots", "DJI"…), names an album the photo is in, is a video tag from Reels (drone, car, sunset…),
@@ -983,7 +1093,7 @@ function media_search_parse($u, $q) {
     $q = mb_strtolower(trim((string)$q));
     if ($q === '') return null;
     $months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-    $s = ['words' => [], 'ranges' => [], 'kind' => '', 'albums' => [], 'tags' => []];
+    $s = ['words' => [], 'ranges' => [], 'kind' => '', 'albums' => [], 'tags' => [], 'places' => []];
     // phrases first
     $now = time();
     foreach (['last week' => [$now - 7 * 86400, $now + 86400], 'last month' => [strtotime('first day of last month 00:00'), strtotime('first day of this month 00:00')],
@@ -1020,6 +1130,8 @@ function media_search_parse($u, $q) {
     foreach ($s['words'] as $w) {
         foreach (albums_of($u) as $a) if (mb_strpos(mb_strtolower($a['name']), $w) !== false) foreach ($a['items'] ?? [] as $r) $s['albums'][$w][$r] = 1;
     }
+    // places (GPS → town / state / country)
+    foreach ($s['words'] as $w) { $m = places_match($u, $w); if ($m) $s['places'][$w] = $m; }
     // video tags learned by Reels (drone, car, sunset…)
     $dir = SYS_DIR . '/reels/' . preg_replace('/[^A-Za-z0-9_.-]/', '_', $u['name']) . '/index.json';
     if ($s['words'] && is_file($dir)) {
@@ -1052,7 +1164,7 @@ function media_search_match(array $s, $rel, $kind, $mtime) {
         $hay = mb_strtolower($rel);
         foreach ($s['words'] as $w) {
             if (mb_strpos($hay, $w) !== false) continue;
-            if (isset($s['albums'][$w][$rel]) || isset($s['tags'][$w][$rel])) continue;
+            if (isset($s['albums'][$w][$rel]) || isset($s['tags'][$w][$rel]) || isset($s['places'][$w][$rel])) continue;
             return false;
         }
     }

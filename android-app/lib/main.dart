@@ -35,7 +35,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.38';
+const appVersion = '1.9.39';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -734,7 +734,7 @@ class FilesPageState extends State<FilesPage> {
                     autofocus: true,
                     style: const TextStyle(color: Colors.white),
                     cursorColor: Brand.gold,
-                    decoration: const InputDecoration(hintText: 'Search…', hintStyle: TextStyle(color: Colors.white54), border: InputBorder.none),
+                    decoration: const InputDecoration(hintText: 'Search names or places (dubai, kerala)…', hintStyle: TextStyle(color: Colors.white54), border: InputBorder.none),
                     onSubmitted: (v) { query = v.trim(); _load(); },
                   )
                 : Text(query.isNotEmpty ? '“$query”' : (path.isEmpty ? 'Home' : parts.last),
