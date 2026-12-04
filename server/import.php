@@ -8,6 +8,10 @@ list(, $user, $srcName, $target, $all) = $argv + [null, '', '', '', '0'];
 $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
 $job = imp_job();
+$log = function ($file, $size, $res) use (&$job) {
+    $job['recent'][] = [time(), 'up', $file, $size, $res];
+    if (count($job['recent']) > 40) $job['recent'] = array_slice($job['recent'], -40);
+};
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
 $end = function ($msg) use (&$job, $save) {
     $job['phase'] = $msg; $job['finished'] = time(); $save();
@@ -57,7 +61,7 @@ foreach ($list as $li => $p) {
     $job['from'] = basename($src) . '/' . $job['current'];
     $fp = file_fp($p);
     $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
-    if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; continue; }
+    if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log(substr($p, strlen($src) + 1), $size, 'already on Pi Cloud'); continue; }
     $k = imp_kind($p);
     $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
     $mt = (int)@filemtime($p);
@@ -89,10 +93,11 @@ foreach ($list as $li => $p) {
         if ($mt) @touch($dst, $mt);
         fp_put($dst, $fp);
         $job['copied']++;
+        $log($job['current'], $size, 'ok');
     } elseif ($skippedNow) {
-        @unlink($tmp);
+        @unlink($tmp); $log($job['current'], $size, 'skipped by you');
     } else {
-        @unlink($tmp); $job['errors']++;
+        @unlink($tmp); $job['errors']++; $log($job['current'], $size, 'failed');
     }
     $job['done']++;
     if (time() - $last >= 2) { $last = time(); $save(); }

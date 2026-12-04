@@ -42,13 +42,16 @@ class LocalMedia {
 
 class DriveIndex {
   final List<LocalMedia> all;
-  late List<LocalMedia> photos, videos;
+  late List<LocalMedia> photos, videos, v360; // 360: Insta360 .insv / .insp or a folder named 360 — not in Photos / Videos
   late Map<String, List<LocalMedia>> albums;
   DriveIndex(this.all) { _split(); }
 
   void _split() {
-    photos = all.where((m) => !m.video).toList();
-    videos = all.where((m) => m.video).toList();
+    final r360 = RegExp(r'\.(insv|insp)$|/[^/]*(360|insta360)[^/]*/', caseSensitive: false);
+    v360 = all.where((m) => r360.hasMatch(m.path)).toList();
+    final is360 = v360.map((m) => m.path).toSet();
+    photos = all.where((m) => !m.video && !is360.contains(m.path)).toList();
+    videos = all.where((m) => m.video && !is360.contains(m.path)).toList();
     final m = SplayTreeMap<String, List<LocalMedia>>((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     for (final x in all) { (m[x.album] ??= []).add(x); }
     albums = m;
@@ -571,7 +574,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
@@ -603,6 +606,9 @@ class _DriveBrowserState extends State<DriveBrowser> {
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(.6), borderRadius: BorderRadius.circular(22)),
                   child: TabBar(
+                    // five tabs: scroll sideways on the narrow screen
+                    isScrollable: MediaQuery.sizeOf(context).width < 520,
+                    tabAlignment: MediaQuery.sizeOf(context).width < 520 ? TabAlignment.start : TabAlignment.fill,
                     dividerColor: Colors.transparent,
                     indicatorSize: TabBarIndicatorSize.tab,
                     indicator: BoxDecoration(color: const Color(0xFFF97316), borderRadius: BorderRadius.circular(18)),
@@ -612,6 +618,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
                     tabs: [
                       _pill(Icons.photo_rounded, 'Photos'),
                       _pill(Icons.videocam_rounded, 'Videos'),
+                      _pill(Icons.threesixty_rounded, idx == null || idx!.v360.isEmpty ? '360' : '360 · ${idx!.v360.length}'),
                       _pill(Icons.photo_album_rounded, idx == null ? 'Albums' : 'Albums ${idx!.albums.length}'),
                       _pill(Icons.folder_rounded, 'Files'),
                     ],
@@ -620,6 +627,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
                 Expanded(child: TabBarView(children: [
                 _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
                 _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
+                _wait((i) => MediaGrid(items: i.v360, empty: 'No 360° photos or videos on this drive\n(Insta360 .insv / .insp, or a folder named 360)', onDelete: _delete)),
                 _wait((i) => _Albums(i, root: widget.root, onDelete: _delete)),
                 LocalDriveScreen(name: widget.name, root: widget.root, embedded: true),
               ])),

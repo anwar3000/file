@@ -1175,7 +1175,22 @@ try {
     case 'activity':
         // Everything running on the server right now (copies, moves, uploads, imports)
         $u = require_user();
-        json_out(['items' => act_list($u)]);
+        // + the file being copied right now (sync / import), so the app can show it big and let you pause / skip / stop
+        $now = [];
+        $sj = sync_status();
+        if (!empty($sj['running'])) {
+            $q = mirror_status();
+            $now[] = ['kind' => 'sync', 'what' => 'Sync ' . ($sj['usb'] ?? '') . ' ⇄ Pi Cloud', 'phase' => $sj['phase'] ?? '',
+                'folder' => !empty($q['running']) ? ($q['current'] ?? '') : ($sj['what'] ?? ''),
+                'folderIndex' => !empty($q['running']) ? ($q['index'] ?? 0) + 1 : 0, 'folders' => !empty($q['running']) ? count($q['items'] ?? []) : 0]
+                + array_intersect_key($sj, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'paused', 'skippedByYou', 'recent', 'started', 'toCloud', 'toDrive']));
+        }
+        $ij = imp_status();
+        if (!empty($ij['running'])) {
+            $now[] = ['kind' => 'import', 'what' => 'Import ' . ($ij['src'] ?? '') . ' → ' . ($ij['dest'] ?? ''), 'phase' => $ij['phase'] ?? '', 'folder' => '']
+                + array_intersect_key($ij, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'eta', 'paused', 'skippedByYou', 'recent', 'started', 'copied', 'skipped', 'errors']));
+        }
+        json_out(['items' => act_list($u), 'now' => $now]);
 
     case 'disk_speedtest':
         // Write / read speed of one drive: a 256 MB test file is written and read back, then deleted
@@ -1218,6 +1233,17 @@ try {
         $j = json_decode(trim($out), true) ?: ['installed' => false];
         json_out($j);
 
+    case 'copy_history':
+        // finished copies / syncs / imports / uploads of the last 30 days, newest first
+        $u = require_user();
+        $out = [];
+        foreach (array_reverse(hist_read(time() - 30 * 86400)) as $e) {
+            if (($e['user'] ?? '') !== $u['name'] && empty($u['admin'])) continue;
+            if (!in_array($e['kind'] ?? '', ['import', 'copy', 'move', 'upload', 'backup', 'usb', 'sync', 'gdrive', 'takeout'], true)) continue;
+            $out[] = $e;
+            if (count($out) >= 150) break;
+        }
+        json_out(['items' => $out]);
     case 'recap':
         // Home screen summary: last 7 days of backups, uploads, imports, copies, speed, errors, recently added
         $u = require_user();

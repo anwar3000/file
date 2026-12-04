@@ -16,6 +16,8 @@ class Activity extends ChangeNotifier {
   static final Activity I = Activity._();
   Activity._();
   List<Map<String, dynamic>> items = [];
+  /// the file a sync / import is copying right now (with from / to / progress), for the big banner
+  List<Map<String, dynamic>> now = [];
   Timer? _t;
   int _users = 0;
 
@@ -29,9 +31,10 @@ class Activity extends ChangeNotifier {
     try {
       final j = await Api.I.get('activity', null, const Duration(seconds: 8));
       items = (j['items'] as List).cast<Map<String, dynamic>>();
+      now = (j['now'] is List ? j['now'] as List : const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       notifyListeners();
     } catch (_) {}
-    if (_users > 0) _t = Timer(Duration(seconds: items.isEmpty ? 8 : 2), _tick);
+    if (_users > 0) _t = Timer(Duration(seconds: items.isEmpty && now.isEmpty ? 8 : 2), _tick);
   }
 
   List<Map<String, dynamic>> get heavy => items.where((a) => ['copy', 'move', 'import', 'gdrive', 'sync'].contains(a['kind'])).toList();
@@ -93,7 +96,7 @@ class _ActivityBarState extends State<ActivityBar> {
             borderRadius: BorderRadius.circular(14),
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: () => showModalBottomSheet(context: context, showDragHandle: true, builder: (_) => const ActivitySheet()),
+              onTap: () => CopyActivityScreen.open(context),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -142,6 +145,300 @@ class ActivitySheet extends StatelessWidget {
           ),
         ],
       ]),
+    );
+  }
+}
+
+
+/// Big banner on top of every page while a sync / import copies: WHICH file, from where to where, how far —
+/// with Pause / Resume, Skip this file, Skip this folder and Stop, so you can wait or step in.
+class CopyBanner extends StatefulWidget {
+  final bool inScreen; // on the activity page: always open, no "tap for details"
+  const CopyBanner({super.key, this.inScreen = false});
+  @override
+  State<CopyBanner> createState() => _CopyBannerState();
+}
+
+class _CopyBannerState extends State<CopyBanner> {
+  bool small = false; // tap the header to fold it to one line
+
+  @override
+  void initState() {
+    super.initState();
+    Activity.I.attach();
+  }
+
+  @override
+  void dispose() {
+    Activity.I.detach();
+    super.dispose();
+  }
+
+  Future<void> _ctl(String kind, String what) async {
+    if (what == 'stop') {
+      final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+        title: const Text('Stop copying?'),
+        content: const Text('What is already copied stays. Start again any time — it carries on with what is missing.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep going')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Stop')),
+        ],
+      ));
+      if (ok != true) return;
+    }
+    try {
+      await Api.I.post('job_ctl', {'kind': kind, 'do': what});
+      await Activity.I.refresh();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Activity.I,
+      builder: (context, _) {
+        final list = Activity.I.now;
+        if (list.isEmpty) return const SizedBox.shrink();
+        return Column(mainAxisSize: MainAxisSize.min, children: [for (final n in list) _one(n)]);
+      },
+    );
+  }
+
+  Widget _one(Map<String, dynamic> n) {
+    final kind = '${n['kind']}';
+    final paused = n['paused'] == 1 || n['paused'] == true;
+    final file = '${n['file'] ?? ''}';
+    final up = n['dir'] == 'up';
+    final c = up ? const Color(0xFF60A5FA) : const Color(0xFFFBBF24);
+    num g(String k) => (n[k] ?? 0) as num;
+    final size = g('curSize').toInt();
+    final fileDone = (g('doneBytes') - g('curStart')).toInt().clamp(0, size > 0 ? size : 0);
+    final bytes = g('bytes').toInt(), doneB = g('doneBytes').toInt(), speed = g('speed').toInt();
+    final left = speed > 0 && bytes > doneB ? (bytes - doneB) ~/ speed : 0;
+    final name = file.split('/').last;
+    final folder = file.contains('/') ? file.substring(0, file.lastIndexOf('/')) : '';
+    const w70 = TextStyle(color: Colors.white70, fontSize: 12.5);
+    Widget btn(IconData ic, String t, VoidCallback f, {bool danger = false}) => OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+              foregroundColor: danger ? const Color(0xFFFCA5A5) : Colors.white,
+              side: BorderSide(color: danger ? const Color(0x88FCA5A5) : Colors.white38),
+              visualDensity: VisualDensity.compact),
+          onPressed: f,
+          icon: Icon(ic, size: 18),
+          label: Text(t),
+        );
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(colors: paused ? const [Color(0xFF3F3F46), Color(0xFF52525B)] : const [Color(0xFF0F172A), Color(0xFF1E3A8A)]),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 2))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          onTap: widget.inScreen ? null : () => CopyActivityScreen.open(context),
+          child: Row(children: [
+            Icon(paused ? Icons.pause_circle_rounded : (up ? Icons.cloud_upload_rounded : Icons.download_rounded), color: paused ? Colors.amber : c, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(paused ? 'PAUSED · ${n['what']}' : '${n['what']}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+            ),
+            if (bytes > 0) Text('${(doneB * 100 / bytes).floor()}%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
+            if (!widget.inScreen)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: small ? 'Show more' : 'Make small',
+                onPressed: () => setState(() => small = !small),
+                icon: Icon(small ? Icons.expand_more_rounded : Icons.expand_less_rounded, color: Colors.white70),
+              ),
+          ]),
+        ),
+        if (!small || widget.inScreen) ...[
+          const SizedBox(height: 6),
+          if (file.isEmpty)
+            Text(n['phase'] == 'Comparing…' ? 'Comparing both sides — listing the files…' : '${n['phase'] ?? 'Working…'}',
+                style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700))
+          else ...[
+            // the file — big
+            Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800, height: 1.15)),
+            if (folder.isNotEmpty || (n['folder'] ?? '') != '')
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                    '📁 ${(n['folder'] ?? '') != '' ? '${n['folder']}${(n['folders'] ?? 0) > 1 ? ' (folder ${n['folderIndex']} of ${n['folders']})' : ''}' : ''}${folder.isNotEmpty ? ' / $folder' : ''}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            if (size > 0) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: fileDone / size, minHeight: 6, color: c, backgroundColor: Colors.white12, borderRadius: BorderRadius.circular(3)),
+              const SizedBox(height: 2),
+              Text('this file: ${fmtSize(fileDone)} of ${fmtSize(size)}', style: w70),
+            ],
+            const SizedBox(height: 4),
+            Text('From  ${n['from'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: w70),
+            Text('To      ${n['to'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: w70),
+          ],
+          const SizedBox(height: 8),
+          if (bytes > 0) LinearProgressIndicator(value: doneB / bytes, minHeight: 6, color: const Color(0xFF10B981), backgroundColor: Colors.white12, borderRadius: BorderRadius.circular(3)),
+          const SizedBox(height: 3),
+          Text([
+            '${n['done'] ?? 0} of ${n['files'] ?? 0} files',
+            if (bytes > 0) '${fmtSize(doneB)} of ${fmtSize(bytes)}',
+            if (speed > 0 && !paused) '${fmtSize(speed)}/s',
+            if (left > 0 && !paused) '~${_dur(left)} left',
+            if (g('skippedByYou') > 0) '${n['skippedByYou']} skipped by you',
+          ].join(' · '), style: w70),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            if (!widget.inScreen) btn(Icons.history_rounded, 'Details', () => CopyActivityScreen.open(context)),
+            btn(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, paused ? 'Resume' : 'Pause', () => _ctl(kind, paused ? 'resume' : 'pause')),
+            if (file.isNotEmpty) btn(Icons.skip_next_rounded, 'Skip file', () => _ctl(kind, 'skipfile')),
+            if (kind == 'sync') btn(Icons.fast_forward_rounded, 'Skip folder', () => _ctl(kind, 'skipfolder')),
+            btn(Icons.stop_rounded, 'Stop', () => _ctl(kind, 'stop'), danger: true),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+
+/// Tap a copy: the live copy (big, with controls), the files it just did, everything else running, and the history.
+class CopyActivityScreen extends StatefulWidget {
+  const CopyActivityScreen({super.key});
+  static void open(BuildContext context) => Navigator.push(context, MaterialPageRoute(builder: (_) => const CopyActivityScreen()));
+  @override
+  State<CopyActivityScreen> createState() => _CopyActivityScreenState();
+}
+
+class _CopyActivityScreenState extends State<CopyActivityScreen> {
+  List<Map<String, dynamic>>? hist;
+
+  @override
+  void initState() {
+    super.initState();
+    Activity.I.attach();
+    _hist();
+  }
+
+  @override
+  void dispose() {
+    Activity.I.detach();
+    super.dispose();
+  }
+
+  Future<void> _hist() async {
+    try {
+      final j = await Api.I.get('copy_history');
+      if (mounted) setState(() => hist = (j['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList());
+    } catch (_) {
+      if (mounted) setState(() => hist = []);
+    }
+  }
+
+  String _ago(int t) {
+    final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(t * 1000));
+    if (d.inSeconds < 60) return '${d.inSeconds}s ago';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    if (d.inHours < 24) return '${d.inHours} h ago';
+    final x = DateTime.fromMillisecondsSinceEpoch(t * 1000);
+    return '${x.day}/${x.month} ${x.hour.toString().padLeft(2, '0')}:${x.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _section(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+        child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1, color: Colors.grey)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Copy activity'), actions: [
+        IconButton(tooltip: 'Refresh', onPressed: () { Activity.I.refresh(); _hist(); }, icon: const Icon(Icons.refresh_rounded)),
+      ]),
+      body: RefreshIndicator(
+        onRefresh: () async { await Activity.I.refresh(); await _hist(); },
+        child: ListenableBuilder(
+          listenable: Listenable.merge([Activity.I, Transfer.I]),
+          builder: (context, _) {
+            final now = Activity.I.now;
+            final others = Activity.I.items;
+            return ListView(padding: const EdgeInsets.only(bottom: 30), children: [
+              _section('Live'),
+              if (now.isEmpty && others.isEmpty && !Transfer.I.active)
+                const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Nothing is being copied right now.')),
+              const CopyBanner(inScreen: true),
+              // the files it just handled
+              for (final n in now)
+                if ((n['recent'] as List? ?? []).isNotEmpty) ...[
+                  _section('Just done · ${n['what']}'),
+                  for (final x in (n['recent'] as List).reversed.take(40))
+                    ListTile(
+                      dense: true,
+                      leading: Icon(
+                        x[4] == 'ok' ? Icons.check_circle_rounded : x[4] == 'failed' || x[4] == 'disk full' ? Icons.error_rounded : Icons.skip_next_rounded,
+                        color: x[4] == 'ok' ? Colors.green : x[4] == 'failed' || x[4] == 'disk full' ? Colors.red : Colors.orange,
+                      ),
+                      title: Text('${x[2]}'.split('/').last, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text('${x[1] == 'up' ? '→ Pi Cloud' : '→ the drive'} · ${'${x[2]}'.contains('/') ? '${x[2]}'.substring(0, '${x[2]}'.lastIndexOf('/')) : ''}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        Text(fmtSize((x[3] as num).toInt()), style: const TextStyle(fontSize: 12)),
+                        Text(x[4] == 'ok' ? _ago((x[0] as num).toInt()) : '${x[4]}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ]),
+                    ),
+                ],
+              // anything else running on the server (copies, uploads, Reels…)
+              if (others.isNotEmpty) ...[
+                _section('Also running on the server'),
+                for (final a in others)
+                  ListTile(
+                    dense: true,
+                    leading: const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                    title: Text('${a['label']}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: (a['total'] ?? 0) > 0
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: LinearProgressIndicator(value: ((a['done'] as num) / (a['total'] as num)).clamp(0.0, 1.0).toDouble(), minHeight: 4),
+                          )
+                        : null,
+                    trailing: Text('${fmtSize((a['speed'] as num? ?? 0).toInt())}/s', style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
+              if (Transfer.I.active) ...[
+                _section('On this phone'),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.smartphone_rounded),
+                  title: Text(Transfer.I.label, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  subtitle: const Text('See the Import page or the upload strip for details'),
+                ),
+              ],
+              _section('History (30 days)'),
+              if (hist == null) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
+              if (hist != null && hist!.isEmpty) const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('No copies yet.')),
+              for (final e in hist ?? const <Map<String, dynamic>>[])
+                ListTile(
+                  dense: true,
+                  leading: Icon(e['ok'] == 1 || e['ok'] == true ? Icons.task_alt_rounded : Icons.warning_amber_rounded,
+                      color: e['ok'] == 1 || e['ok'] == true ? Colors.green : Colors.orange),
+                  title: Text('${e['label'] ?? e['kind']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text([
+                    if ((e['files'] ?? 0) != 0) '${e['files']} files',
+                    if ((e['bytes'] ?? 0) != 0) fmtSize((e['bytes'] as num).toInt()),
+                    if ((e['secs'] ?? 0) != 0) 'took ${_dur((e['secs'] as num).toInt())}',
+                    if ((e['error'] ?? '') != '') '${e['error']}',
+                  ].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  trailing: Text(_ago((e['t'] as num? ?? 0).toInt()), style: const TextStyle(fontSize: 11.5, color: Colors.grey)),
+                ),
+            ]);
+          },
+        ),
+      ),
     );
   }
 }

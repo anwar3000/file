@@ -34,7 +34,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.35';
+const appVersion = '1.9.36';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -252,8 +252,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final wide = Screen.wide(context);
     final pages = [FilesPage(key: filesKey), const PhotosPage(), const ReelsPage(), const TvScreen(), const ImportScreen()]; // Server is in Settings now
+    final stack = IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])]);
     final body = Column(children: [
-      Expanded(child: IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])])),
+      // what is being copied right now — big, on every page (tap for history + live)
+      // same widgets every time (only sizes change), so the pages keep their place when the banner comes and goes
+      ListenableBuilder(
+        listenable: Activity.I,
+        builder: (context, _) => Padding(
+          padding: EdgeInsets.only(top: Activity.I.now.isEmpty ? 0 : MediaQuery.paddingOf(context).top),
+          child: const CopyBanner(),
+        ),
+      ),
+      Expanded(
+        child: ListenableBuilder(
+          listenable: Activity.I,
+          builder: (context, child) => MediaQuery.removePadding(context: context, removeTop: Activity.I.now.isNotEmpty, child: child!),
+          child: stack,
+        ),
+      ),
       const ActivityBar(),
       const LoadStrip(),
       const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 6), child: UploadBar()),
