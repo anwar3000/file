@@ -11,6 +11,7 @@ import 'localdrive.dart';
 import 'main.dart' show signOut;
 import 'settings.dart';
 import 'theme.dart';
+import 'usbdisks.dart' show UsbActions;
 
 /// The one side menu: Browse · Pi Cloud drives · This phone · Manage.
 /// [compact] = slim rail of icons (big screen); otherwise the full menu with names (drawer / extra-wide screen).
@@ -228,6 +229,11 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
               sub: 'On the server · ${d.ok ? '${fmtSize(d.free)} free' : 'not available'}',
               on: under(d.path),
               onTap: () => _do(() => widget.openCloud(d.path)),
+              trailing: IconButton(
+                tooltip: 'Eject (safely remove from the server)',
+                icon: const Icon(Icons.eject_rounded, color: orange),
+                onPressed: () async { if (await UsbActions.eject(context, {'name': d.name})) _load(); },
+              ),
             ),
           if (usb.length > 1)
             _item(icon: Icons.swap_horiz_rounded, color: orange, label: widget.compact ? 'Transfer' : 'Drives & transfer',

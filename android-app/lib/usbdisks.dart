@@ -87,6 +87,30 @@ class UsbActions {
     }
   }
 
+  /// eject several disks of one device (e.g. a camera's memory + its SD card) with one question
+  static Future<bool> ejectAll(BuildContext context, String title, List<String> names) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Eject $title?'),
+        content: Text('${names.length > 1 ? 'All ${names.length} parts (${names.join(', ')}) are' : 'It is'} unmounted safely so you can unplug it. Nothing is deleted. Stop any copy from it first.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Eject')),
+        ],
+      ),
+    );
+    if (ok != true) return false;
+    try {
+      for (final n in names) { await Api.I.post('drive_eject', {'name': n}); }
+      if (context.mounted) _toast(context, 'Ejected — you can unplug it now');
+      return true;
+    } catch (e) {
+      if (context.mounted) _toast(context, '$e');
+      return false;
+    }
+  }
+
   static Future<bool> eject(BuildContext context, Map d) async {
     final ok = await showDialog<bool>(
       context: context,

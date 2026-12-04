@@ -9,6 +9,7 @@ import 'backup.dart';
 import 'drivebrowser.dart';
 import 'duplicates.dart';
 import 'import.dart';
+import 'usbdisks.dart' show UsbActions;
 import 'localdrive.dart';
 import 'netimg.dart';
 import 'perf.dart';
@@ -146,7 +147,8 @@ class _HomeDashboardState extends State<HomeDashboard> {
           const SizedBox(height: 6),
         ],
         for (final d in srv) ...[
-          row(Icons.settings_input_hdmi_rounded, d.name, 'On the server${d.ok ? ' · ${fmtSize(d.free)} free' : ' · not available'}', () => widget.open(d.path)),
+          row(Icons.settings_input_hdmi_rounded, d.name, 'On the server${d.ok ? ' · ${fmtSize(d.free)} free' : ' · not available'}', () => widget.open(d.path),
+              eject: () async { if (await UsbActions.eject(context, {'name': d.name})) _refresh(); }),
           const SizedBox(height: 6),
         ],
       ]),

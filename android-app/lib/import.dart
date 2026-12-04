@@ -10,6 +10,7 @@ import 'localdrive.dart';
 import 'theme.dart';
 import 'uploads.dart';
 import 'sync.dart';
+import 'usbdisks.dart' show UsbActions;
 import 'usb.dart' show UsbBackup;
 
 const _orange = Color(0xFFF97316);
@@ -1047,6 +1048,20 @@ class _ImportScreenState extends State<ImportScreen> {
           subtitle: Text('On the Pi Cloud server · ${parts.length > 1 ? '${parts.length} parts · ' : ''}${fmtSize(used)} used', style: const TextStyle(fontSize: 12)),
           trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),
           onTap: busy ? null : () { setState(() { _selectGroup(key); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; }); _pickDefaults(); },
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 8, bottom: 4),
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: _orange, visualDensity: VisualDensity.compact),
+              onPressed: busy ? null : () async {
+                if (await UsbActions.ejectAll(context, _groupName(key), parts.map((p) => p.name).toList())) _refresh();
+              },
+              icon: const Icon(Icons.eject_rounded, size: 18),
+              label: Text(parts.length > 1 ? 'Eject all ${parts.length} parts' : 'Eject'),
+            ),
+          ),
         ),
         if (on && parts.length > 1)
           for (final d in parts)
