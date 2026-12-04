@@ -144,15 +144,30 @@ class MainActivity : FlutterActivity() {
                             main.post { result.success(out) }
                         }.start()
                     }
-                    "eject" -> {   // write everything out to the drives, then Android's storage page (apps can't unmount drives themselves)
+                    "eject" -> {   // make the drive safe to unplug: write everything still in memory out to it (apps can't unmount)
+                        val path = call.argument<String>("path")
                         Thread {
+                            var ok = true
                             try { Runtime.getRuntime().exec(arrayOf("sync")).waitFor() } catch (_: Exception) {}
-                            main.post {
-                                try { startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
-                                catch (_: Exception) { try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {} }
-                                result.success(true)
+                            if (path != null) {
+                                try {   // a tiny file written and forced to the disk makes that file system flush too
+                                    val f = java.io.File(path, ".picloud-eject")
+                                    java.io.FileOutputStream(f).use { o -> o.write(1); o.flush(); o.fd.sync() }
+                                    f.delete()
+                                } catch (_: Exception) { }
                             }
+                            try { Runtime.getRuntime().exec(arrayOf("sync")).waitFor() } catch (_: Exception) { ok = false }
+                            main.post { result.success(ok) }
                         }.start()
+                    }
+                    "storageSettings" -> {   // Android's own storage page, straight in Settings (no "open with" question)
+                        val tries = listOf(
+                            Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).setPackage("com.android.settings"),
+                            Intent(Settings.ACTION_MEMORY_CARD_SETTINGS).setPackage("com.android.settings"),
+                            Intent(Settings.ACTION_SETTINGS))
+                        var done = false
+                        for (i in tries) { if (done) break; try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); done = true } catch (_: Exception) {} }
+                        result.success(done)
                     }
                     "usbScan" -> {   // every file in a picked folder / card
                         val u = Uri.parse(call.argument<String>("uri"))

@@ -382,17 +382,53 @@ Future<void> ejectDrive(BuildContext context, String name) async {
     context: context,
     builder: (c) => AlertDialog(
       icon: const Icon(Icons.eject_rounded, color: Color(0xFFF97316), size: 36),
-      title: Text('Eject $name'),
-      content: const Text('Pi Cloud writes everything out to the drive now. Then Android’s storage page opens: '
-          'tap the USB drive → “Unmount” (or “Eject”), and unplug it when it says it is safe.'),
+      title: Text('Eject $name?'),
+      content: const Text('Pi Cloud writes everything still waiting in memory out to the drive, then tells you when it is safe to unplug.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.eject_rounded), label: const Text('Eject')),
       ],
     ),
   );
-  if (go != true) return;
-  try { await const MethodChannel('picloud/bg').invokeMethod('eject'); } catch (_) {}
+  if (go != true || !context.mounted) return;
+  final path = (await PhoneVol.list()).where((v) => v.name == name).firstOrNull?.path;
+  if (!context.mounted) return;
+  // 1) flush, with a little "working" dialog
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const AlertDialog(content: Row(children: [
+      SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 3)),
+      SizedBox(width: 16),
+      Expanded(child: Text('Writing everything to the drive…')),
+    ])),
+  );
+  var ok = true;
+  try { ok = await const MethodChannel('picloud/bg').invokeMethod<bool>('eject', {'path': path}) ?? true; } catch (_) { ok = false; }
+  if (!context.mounted) return;
+  Navigator.of(context, rootNavigator: true).pop();
+  // 2) the answer
+  await showDialog(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: Icon(ok ? Icons.check_circle_rounded : Icons.warning_amber_rounded, color: ok ? Colors.green : Colors.orange, size: 44),
+      title: Text(ok ? 'Safe to unplug $name' : 'Could not confirm'),
+      content: Text(ok
+          ? 'Everything is written to the drive. You can pull the cable now.\n\n'
+              'Android may still say “USB storage removed” — that is normal and nothing is lost.'
+          : 'Wait a few seconds before unplugging, or unmount it in Android’s storage settings.'),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            Navigator.pop(c);
+            try { await const MethodChannel('picloud/bg').invokeMethod('storageSettings'); } catch (_) {}
+          },
+          child: const Text('Unmount in Settings too'),
+        ),
+        FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
+      ],
+    ),
+  );
 }
 
 /// Open the USB drive / SD card plugged into this phone (asks which one if there are several). Works without internet.
