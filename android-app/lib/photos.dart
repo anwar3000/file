@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -26,7 +27,12 @@ class _PhotosPageState extends State<PhotosPage> {
   final List<CloudItem> items = [];
   int total = 0;
   bool loading = false, allDrives = false;
-  String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos, 'albums' = Albums
+  String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos, '360' = 360° photos & videos, 'albums' = Albums
+  // search: words in any order — folder / album / camera names, dates (aug 2026, 2026-08, last month), photos / videos
+  bool searching = false;
+  String query = '';
+  final qCtl = TextEditingController();
+  Timer? _deb;
   final sel = <String>{};   // long-press selection in the timeline
   String? scope; // e.g. "HDD/Camera Backup"
   String? error;
@@ -53,27 +59,38 @@ class _PhotosPageState extends State<PhotosPage> {
 
   Future<void> _reload() async {
     sel.clear();
-    if (kind == 'albums') { setState(() {}); return; }
+    if (kind == 'albums' && query.isEmpty) { setState(() {}); return; }
     final d = await BackupService.I.targetDrive();
-    scope = allDrives ? '' : (d == null ? '' : '$d/Camera Backup');
+    // a search looks through every drive
+    scope = allDrives || query.isNotEmpty ? '' : (d == null ? '' : '$d/Camera Backup');
     items.clear();
     total = 0;
-    await _more();
+    await _more(fresh: true);
   }
 
-  Future<void> _more() async {
-    if (loading) return;
+  int _gen = 0; // a newer search wins over a slower older one
+  Future<void> _more({bool fresh = false}) async {
+    if (loading && !fresh) return;
+    if (fresh) _gen++;
+    final g = _gen;
     setState(() { loading = true; error = null; });
     try {
-      final j = await Api.I.get('media', {'path': scope ?? '', 'kind': kind, 'offset': '${items.length}', 'limit': '150'}, const Duration(seconds: 60));
+      final j = await Api.I.get('media', {
+        'path': scope ?? '',
+        'kind': kind == 'albums' ? '' : kind,
+        if (query.isNotEmpty) 'q': query,
+        'offset': '${items.length}',
+        'limit': '150',
+      }, const Duration(seconds: 90));
+      if (g != _gen) return;
       total = (j['total'] as num).toInt();
       items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
     } on ApiError catch (e) {
       error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
     } catch (e) {
-      error = '$e';
+      if (g == _gen) error = '$e';
     }
-    if (mounted) setState(() => loading = false);
+    if (mounted && g == _gen) setState(() => loading = false);
   }
 
   Future<void> _uploadFromGallery() async {
@@ -186,6 +203,7 @@ class _PhotosPageState extends State<PhotosPage> {
                   segments: const [
                     ButtonSegment(value: 'image', icon: Icon(Icons.photo_rounded), label: Text('Photos')),
                     ButtonSegment(value: 'video', icon: Icon(Icons.videocam_rounded), label: Text('Videos')),
+                    ButtonSegment(value: '360', icon: Icon(Icons.threesixty_rounded), label: Text('360')),
                     ButtonSegment(value: 'albums', icon: Icon(Icons.photo_album_rounded), label: Text('Albums')),
                   ],
                   selected: {kind},
@@ -193,12 +211,23 @@ class _PhotosPageState extends State<PhotosPage> {
                 ),
               ),
             ),
-            if (kind == 'albums') const SliverToBoxAdapter(child: AlbumsGrid()),
-            if (kind != 'albums' && !loading && error == null && items.isEmpty)
+            if (query.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: Text(loading && items.isEmpty ? 'Searching all drives for “$query”…' : '$total found for “$query” on all drives',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            if (kind == 'albums' && query.isEmpty) const SliverToBoxAdapter(child: AlbumsGrid()),
+            if ((kind != 'albums' || query.isNotEmpty) && !loading && error == null && items.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(32),
-                  child: Text(kind == 'video' ? 'No videos here yet' : 'No photos here yet', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                  child: Text(query.isNotEmpty
+                          ? 'Nothing found for “$query”.\nTry a folder, album or camera name (fold7, dji, screenshots), a month (aug 2026) or “videos”.'
+                          : kind == 'video' ? 'No videos here yet' : kind == '360' ? 'No 360° photos or videos yet (Insta360 .insv / .insp, or a folder named 360)' : 'No photos here yet',
+                      textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
                 ),
               ),
             if (error != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!, textAlign: TextAlign.center))),
@@ -263,6 +292,15 @@ class _PhotosPageState extends State<PhotosPage> {
                 child: Text('Photos', maxLines: 1, softWrap: false, overflow: TextOverflow.fade,
                     style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
               ),
+              IconButton(
+                tooltip: 'Search photos',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(searching ? Icons.search_off_rounded : Icons.search_rounded, color: Colors.white),
+                onPressed: () {
+                  setState(() => searching = !searching);
+                  if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; _reload(); }
+                },
+              ),
               const ConnChip(),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
@@ -280,6 +318,34 @@ class _PhotosPageState extends State<PhotosPage> {
               ),
               const TopActions(),
             ]),
+            if (searching) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: qCtl,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                style: const TextStyle(color: Colors.white),
+                cursorColor: Brand.gold,
+                decoration: InputDecoration(
+                  hintText: 'drone, fold7, screenshots, aug 2026, last month, videos…',
+                  hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
+                  prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
+                  suffixIcon: qCtl.text.isEmpty
+                      ? null
+                      : IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white70), onPressed: () { qCtl.clear(); query = ''; _reload(); }),
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white.withOpacity(.12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                ),
+                onChanged: (v) {
+                  _deb?.cancel();
+                  _deb = Timer(const Duration(milliseconds: 600), () { if (query != v.trim()) { query = v.trim(); _reload(); } });
+                  setState(() {});
+                },
+                onSubmitted: (v) { _deb?.cancel(); query = v.trim(); _reload(); },
+              ),
+            ],
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),

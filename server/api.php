@@ -1056,6 +1056,7 @@ try {
         $rel = clean_rel(param('path'));
         $offset = max(0, (int)param('offset')); $limit = min(300, max(1, (int)param('limit') ?: 120));
         $want = param('kind'); // '' = all, 'image' = photos only, 'video' = videos only
+        $search = media_search_parse($u, param('q')); // null = no search
         $roots = [];
         if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
@@ -1067,7 +1068,11 @@ try {
             foreach ($it as $f) {
                 if (!$f->isFile()) continue;
                 $mk = media_kind($f->getFilename());
-                if ($mk === '' || ($want !== '' && $mk !== $want)) continue;
+                if ($mk === '') continue;
+                // 360 tab: Insta360 files (.insv / .insp) and anything in a folder named like "360"; kept out of Photos / Videos
+                $is360 = is_360($baseRel . substr($f->getPathname(), strlen($base)));
+                if ($want === '360' ? !$is360 : (($want !== '' && $mk !== $want) || ($want !== '' && $is360))) continue;
+                if ($search !== null && !media_search_match($search, $baseRel . substr($f->getPathname(), strlen($base)), $mk, $f->getMTime())) continue;
                 $all[] = [$f->getMTime(), $f->getPathname(), $baseRel, $base];
                 if (count($all) >= 200000) break 2;
             }

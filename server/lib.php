@@ -932,6 +932,96 @@ function gd_note_removed($abs, $isDir) {
 }
 
 // ================= Albums (collections that point at files, nothing is copied) =================
+/** a 360° photo / video: Insta360 .insv / .insp, or kept in a folder named 360 / Insta360 */
+function is_360($rel) {
+    if (preg_match('/\.(insv|insp)$/i', $rel)) return true;
+    return (bool)preg_match('#(^|/)[^/]*(360|insta360)[^/]*/#i', $rel);
+}
+// ================= Photo search =================
+// Words in any order; every word must fit. A word fits when it is in the folder / file name (album, phone, camera,
+// "Screenshots", "DJI"…), names an album the photo is in, is a video tag from Reels (drone, car, sunset…),
+// or is a date: a month ("aug", "august"), a year ("2026"), "2026-08", "today", "yesterday", "last week", "last month".
+// "photos" / "videos" pick the kind.
+function media_search_parse($u, $q) {
+    $q = mb_strtolower(trim((string)$q));
+    if ($q === '') return null;
+    $months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    $s = ['words' => [], 'ranges' => [], 'kind' => '', 'albums' => [], 'tags' => []];
+    // phrases first
+    $now = time();
+    foreach (['last week' => [$now - 7 * 86400, $now + 86400], 'last month' => [strtotime('first day of last month 00:00'), strtotime('first day of this month 00:00')],
+              'this month' => [strtotime('first day of this month 00:00'), $now + 86400], 'this year' => [mktime(0, 0, 0, 1, 1, (int)date('Y')), $now + 86400],
+              'today' => [strtotime('today'), $now + 86400], 'yesterday' => [strtotime('yesterday'), strtotime('today')]] as $ph => $rg) {
+        if (strpos($q, $ph) !== false) { $s['ranges'][] = [$rg]; $q = str_replace($ph, ' ', $q); }
+    }
+    $year = 0;
+    if (preg_match('/\b(19|20)\d{2}\b/', $q, $m) && !preg_match('/\b(19|20)\d{2}-\d{1,2}\b/', $q)) $year = (int)$m[0];
+    foreach (preg_split('/[\s,]+/u', $q) as $w) {
+        if ($w === '') continue;
+        if (preg_match('/^((?:19|20)\d{2})-(\d{1,2})$/', $w, $m)) { $y = (int)$m[1]; $mo = (int)$m[2]; $s['ranges'][] = [[mktime(0, 0, 0, $mo, 1, $y), mktime(0, 0, 0, $mo + 1, 1, $y)]]; continue; }
+        if (preg_match('/^(19|20)\d{2}$/', $w)) {
+            $hasMonth = false; foreach ($months as $mn) if (preg_match('/\b' . substr($mn, 0, 3) . '/', $q)) $hasMonth = true;
+            if (!$hasMonth) $s['ranges'][] = [[mktime(0, 0, 0, 1, 1, (int)$w), mktime(0, 0, 0, 1, 1, (int)$w + 1)]];
+            continue;
+        }
+        $mi = -1;
+        foreach ($months as $i => $mn) if (mb_strlen($w) >= 3 && strpos($mn, $w) === 0) $mi = $i;
+        if ($mi >= 0) {
+            // that month in the given year, or in every year
+            $opts = [];
+            $years = $year ? [$year] : range((int)date('Y'), 2000, -1);
+            foreach ($years as $y) $opts[] = [mktime(0, 0, 0, $mi + 1, 1, $y), mktime(0, 0, 0, $mi + 2, 1, $y)];
+            $s['ranges'][] = $opts;
+            continue;
+        }
+        if (in_array($w, ['photo', 'photos', 'picture', 'pictures', 'image', 'images', 'pic', 'pics'], true)) { $s['kind'] = 'image'; continue; }
+        if (in_array($w, ['video', 'videos', 'movie', 'movies', 'clip', 'clips'], true)) { $s['kind'] = 'video'; continue; }
+        if (in_array($w, ['in', 'of', 'from', 'the', 'and', 'my', 'on', 'at'], true)) continue;
+        $s['words'][] = $w;
+    }
+    // albums whose name has a word → their files fit that word
+    foreach ($s['words'] as $w) {
+        foreach (albums_of($u) as $a) if (mb_strpos(mb_strtolower($a['name']), $w) !== false) foreach ($a['items'] ?? [] as $r) $s['albums'][$w][$r] = 1;
+    }
+    // video tags learned by Reels (drone, car, sunset…)
+    $dir = SYS_DIR . '/reels/' . preg_replace('/[^A-Za-z0-9_.-]/', '_', $u['name']) . '/index.json';
+    if ($s['words'] && is_file($dir)) {
+        $idx = json_decode((string)@file_get_contents($dir), true) ?: [];
+        foreach ($idx as $r => $v) foreach ($s['words'] as $w) foreach ($v['tags'] ?? [] as $t) if (strpos($t, $w) === 0) { $s['tags'][$w][$r] = 1; break; }
+    }
+    return $s;
+}
+/** when it was taken: date in the file name (IMG_20240512_143015, PXL_…, DJI_…, Screenshot_2024-05-12…), else the
+ *  YYYY-MM folder it sits in, else the file time */
+function media_date($rel, $mtime) {
+    $n = basename($rel);
+    if (preg_match('/(?<!\d)((?:19[89]|20[0-3])\d)[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[-_ T.]?([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?([0-5]\d))?/', $n, $m))
+        return mktime((int)($m[4] ?? 0), (int)($m[5] ?? 0), (int)($m[6] ?? 0), (int)$m[2], (int)$m[3], (int)$m[1]);
+    if (preg_match('#/((?:19|20)\d{2})-(0[1-9]|1[0-2])/[^/]+$#', $rel, $m)) {
+        $y = (int)$m[1]; $mo = (int)$m[2];
+        return ((int)date('Y', $mtime) === $y && (int)date('n', $mtime) === $mo) ? $mtime : mktime(12, 0, 0, $mo, 15, $y);
+    }
+    return $mtime;
+}
+function media_search_match(array $s, $rel, $kind, $mtime) {
+    if ($s['kind'] !== '' && $kind !== $s['kind']) return false;
+    if ($s['ranges']) $mtime = media_date($rel, $mtime);
+    foreach ($s['ranges'] as $opts) {
+        $ok = false;
+        foreach ($opts as $rg) if ($mtime >= $rg[0] && $mtime < $rg[1]) { $ok = true; break; }
+        if (!$ok) return false;
+    }
+    if ($s['words']) {
+        $hay = mb_strtolower($rel);
+        foreach ($s['words'] as $w) {
+            if (mb_strpos($hay, $w) !== false) continue;
+            if (isset($s['albums'][$w][$rel]) || isset($s['tags'][$w][$rel])) continue;
+            return false;
+        }
+    }
+    return true;
+}
+
 function albums_all() { return load_json('albums.json'); }
 function albums_save($a) { save_json('albums.json', $a); }
 function albums_of($u) {
