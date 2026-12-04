@@ -105,8 +105,8 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
         waitDuration: const Duration(milliseconds: 400),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          onLongPress: widget.onExpand,
+          // slim bar: the first tap opens the full menu, you pick there
+          onTap: widget.onExpand ?? onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -273,7 +273,7 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
       ]),
     );
 
-    return Column(children: [
+    final col = Column(children: [
       head,
       Expanded(child: list),
       // server load + sign out
@@ -282,12 +282,16 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
       else
         const Padding(padding: EdgeInsets.fromLTRB(16, 6, 16, 0), child: StripLoad()),
       if (widget.compact)
-        IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded, size: 20), onPressed: () => signOut(context))
+        IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded, size: 20), onPressed: widget.onExpand ?? () => signOut(context))
       else
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
           child: ListTile(dense: true, leading: const Icon(Icons.logout_rounded), title: const Text('Sign out'), onTap: () => signOut(context)),
         ),
     ]);
+    // slim bar: a tap anywhere on it (gaps, gauges) opens the full menu
+    return widget.compact && widget.onExpand != null
+        ? GestureDetector(behavior: HitTestBehavior.translucent, onTap: widget.onExpand, child: col)
+        : col;
   }
 }
