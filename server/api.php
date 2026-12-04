@@ -366,7 +366,8 @@ try {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         // target = "Drive/folder" (new apps); dest = drive name only (older apps -> Drive/Camera Import/<device>)
         $target = param('target') !== '' ? param('target') : param('dest');
-        imp_start($u, param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1');
+        $names = param_list('names');   // several parts of one device at once
+        imp_start($u, $names ? implode("\n", $names) : param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1');
         json_out(['ok' => true]);
     case 'usb_info':
         $u = require_user();

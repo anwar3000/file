@@ -293,7 +293,7 @@ function drive_items($u) {
             'mtime' => (int)@filemtime($root), 'free' => dspace($root), 'total' => dspace($root, true),
             'backup' => !empty($d['backup']), 'ok' => $ok, 'mount' => mount_of(realpath($root) ?: $root),
             'kind' => !empty($d['usb']) ? 'usb' : null, 'usb' => !empty($d['usb']), 'unmounted' => $um,
-            'sd' => on_system_disk($root)];
+            'sd' => on_system_disk($root)] + (!empty($d['usb']) && !$um ? ['device' => usb_device($root)] : []);
     }
     return $out;
 }
@@ -1111,6 +1111,23 @@ function usb_detect($abs, $label = '') {
     if (strpos($all, 'dcim') !== false) return $label !== '' ? $label : 'Camera';
     return $label !== '' ? $label : 'USB disk';
 }
+/** The physical USB device a mounted disk belongs to: a camera that shows its own memory and its SD card as two
+ *  disks gives both the same id. ['id' => USB port path, 'name' => product name] or null */
+function usb_device($abs) {
+    static $memo = [];
+    if (isset($memo[$abs])) return $memo[$abs];
+    $src = trim((string)@shell_exec('findmnt -nro SOURCE -T ' . escapeshellarg($abs) . ' 2>/dev/null'));
+    if (!preg_match('#^/dev/([a-z]+)\d*$#', $src, $m) && !preg_match('#^/dev/(mmcblk\d+)#', $src, $m)) return $memo[$abs] = null;
+    $sys = @realpath('/sys/block/' . $m[1]);
+    if (!$sys) return $memo[$abs] = null;
+    // .../usb2/2-1/2-1:1.0/host3/target3:0:0/3:0:0:1/block/sdd  → the USB device is .../usb2/2-1
+    $id = preg_replace('#/[^/]*:[^/]*/host\d+/.*$#', '', $sys);
+    if ($id === $sys) $id = preg_replace('#/host\d+/.*$#', '', $sys);
+    $name = trim((string)@file_get_contents("$id/product"));
+    if ($name === '') $name = trim((string)@file_get_contents('/sys/block/' . $m[1] . '/device/model'));
+    $vendor = trim((string)@file_get_contents("$id/manufacturer"));
+    return $memo[$abs] = ['id' => substr(sha1($id), 0, 12), 'name' => $name, 'vendor' => $vendor];
+}
 function usb_ident($abs) {
     $o = trim((string)shell_exec('findmnt -nro UUID,LABEL -T ' . escapeshellarg($abs) . ' 2>/dev/null'));
     $p = preg_split('/\s+/', $o, 2);
@@ -1145,8 +1162,11 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
-    if (empty($drives[$usbName]['usb'])) fail('USB disk not found (unplugged?)', 404);
-    $target = clean_rel($target);
+    $names = array_values(array_filter(explode("\n", $usbName), 'strlen'));
+    foreach ($names as $n) if (empty($drives[$n]['usb'])) fail('USB disk not found (unplugged?): ' . $n, 404);
+    if (!$names) fail('Pick what to copy from');
+    $usbName = $names[0];
+    $allNames = implode("\n", $names);
     list($dn) = split_rel($target);
     if ($dn === '' || !isset($drives[$dn]) || !empty($drives[$dn]['usb'])) fail('Pick a folder on a Pi Cloud drive to copy into');
     if (drive_unmounted($drives[$dn])) fail('Drive "' . $dn . '" is not mounted, pick another one');
@@ -1163,10 +1183,10 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
         }
     }
     @unlink(imp_dir() . '/stop');
-    imp_save(['user' => $u['name'], 'src' => $usbName, 'dest' => $target, 'all' => (bool)$all, 'started' => time(),
+    imp_save(['user' => $u['name'], 'src' => implode(' + ', $names), 'dest' => $target, 'all' => (bool)$all, 'started' => time(),
               'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
-         . escapeshellarg($usbName) . ' ' . escapeshellarg($target) . ' ' . ($all ? '1' : '0');
+         . escapeshellarg($allNames) . ' ' . escapeshellarg($target) . ' ' . ($all ? '1' : '0');
     if ($foreground) { // auto-import from the plug-in service: run here, this process is the job
         $j = imp_job(); $j['pid'] = getmypid(); $j['autoStarted'] = true; imp_save($j);
         passthru($cmd . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1');

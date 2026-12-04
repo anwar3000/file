@@ -17,9 +17,11 @@ $end = function ($msg) use (&$job, $save) {
     exit;
 };
 $destRoot = $u ? resolve($u, $target) : null;
-if (!$u || empty($drives[$srcName]['usb']) || $destRoot === null) $end('USB disk or folder not found');
+// several parts of one device (e.g. a camera's own memory + its SD card) come as one list: "name1\nname2"
+$srcNames = array_values(array_filter(explode("\n", $srcName), 'strlen'));
+if (!$u || !$srcNames || $destRoot === null) $end('USB disk or folder not found');
+foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
 if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);
-$src = rtrim($drives[$srcName]['path'], '/');
 $stopFile = imp_dir() . '/stop';
 
 // 1) list the files to copy
@@ -33,14 +35,21 @@ $walk = function ($d) use (&$walk, &$list, $all) {
         if ($all === '1' || imp_kind($f) !== '') $list[] = $p;
     }
 };
-$walk($src);
+$roots = [];
+foreach ($srcNames as $n) {
+    $src = rtrim($drives[$n]['path'], '/');
+    $from = count($list);
+    $walk($src);
+    for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
+}
 $job['files'] = count($list);
 foreach ($list as $p) $job['bytes'] += fsize($p);
 $job['phase'] = 'Copying'; $save();
 
 // 2) copy, skipping anything Pi Cloud already has (same content anywhere, not counting the USB disk itself)
 $last = 0;
-foreach ($list as $p) {
+foreach ($list as $li => $p) {
+    $src = $roots[$li];
     if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
     $size = fsize($p);
     $job['current'] = substr($p, strlen($src) + 1);

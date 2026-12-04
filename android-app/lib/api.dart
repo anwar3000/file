@@ -23,8 +23,11 @@ class CloudItem {
   final int free, total;
   final bool backup, ok, sd;
   final String? mount;
+  final String? deviceId, deviceName; // USB disks on the server: parts of the same physical device share deviceId
   CloudItem.fromJson(Map<String, dynamic> j)
-      : free = ((j['free'] ?? 0) as num).toInt(),
+      : deviceId = j['device'] is Map ? '${j['device']['id']}' : null,
+        deviceName = j['device'] is Map ? '${j['device']['name'] ?? ''}' : null,
+        free = ((j['free'] ?? 0) as num).toInt(),
         total = ((j['total'] ?? 0) as num).toInt(),
         backup = j['backup'] == true,
         ok = j['ok'] != false,

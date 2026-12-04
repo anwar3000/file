@@ -19,7 +19,7 @@ const _orange = Color(0xFFF97316);
 /// Files go to  <where>/Camera Import/<camera>/<Photos|Videos|Other files>/<YYYY-MM>/  — anything already there is skipped,
 /// and nothing is ever deleted from the card.
 class ImportScreen extends StatefulWidget {
-  final String? from; // 'p:<phone path>' or 's:<server usb drive name>'
+  final String? from; // 'p:<phone path>' or 'g:<server device id>'
   final String? to; // phone drive path to preselect as a destination
   const ImportScreen({super.key, this.from, this.to});
 
@@ -40,7 +40,8 @@ class _ImportScreenState extends State<ImportScreen> {
   List<PhoneVol> vols = [];
   List<CloudItem> srvUsb = [], cloud = [];
   bool cloudOk = true;
-  String? src;
+  String? src; // 'p:<phone path>' or 'g:<server device>'
+  final srvParts = <String>{}; // server: which disks (parts) of the device to copy
   final dests = <String>{}; // 'p:<path>' and/or 'cloud'
   String cloudDrive = '';
   final dev = TextEditingController();
@@ -83,11 +84,15 @@ class _ImportScreenState extends State<ImportScreen> {
         cloudDrive = (cloud.where((d) => d.backup).firstOrNull ?? cloud.firstOrNull)?.name ?? '';
       }
       // pick a source: a card on the phone (the smaller one = the card, the bigger = the drive), else a server disk
-      final have = [...v.map((x) => 'p:${x.path}'), ...srvUsb.map((d) => 's:${d.name}')];
+      final have = [...v.map((x) => 'p:${x.path}'), ...groups.keys.map((k) => 'g:$k')];
       if (src == null || !have.contains(src)) {
         final cards = [...v]..sort((a, b) => a.total.compareTo(b.total));
-        src = cards.isNotEmpty ? 'p:${cards.first.path}' : (srvUsb.isNotEmpty ? 's:${srvUsb.first.name}' : null);
+        src = null;
+        if (cards.isNotEmpty) { src = 'p:${cards.first.path}'; } else if (groups.isNotEmpty) { _selectGroup(groups.keys.first); }
         dev.clear();
+      } else if (src!.startsWith('g:')) {
+        srvParts.retainAll(srvUsb.map((d) => d.name));
+        if (srvParts.isEmpty) _selectGroup(src!.substring(2));
       }
       dests.removeWhere((d) => d.startsWith('p:') && (!v.any((x) => 'p:${x.path}' == d) || d == src));
     });
@@ -122,8 +127,9 @@ class _ImportScreenState extends State<ImportScreen> {
       }
     } else {
       // card / disk on the server: what the server suggests (it remembers each card)
+      if (srvParts.isEmpty) return;
       try {
-        final i = await Api.I.get('usb_info', {'name': s.substring(2)});
+        final i = await Api.I.get('usb_info', {'name': srvParts.first});
         if (dev.text.isEmpty) dev.text = '${i['device'] ?? ''}';
         srvTarget = '${i['target'] ?? ''}';
       } catch (_) {}
@@ -134,7 +140,7 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _tick() async {
     if (!mounted) return;
     if (!TickerMode.of(context) && !running && srvJob?['running'] != true) return; // tab not shown
-    if (src != null && src!.startsWith('s:') || (srvJob?['running'] == true)) {
+    if (src != null && src!.startsWith('g:') || (srvJob?['running'] == true)) {
       try { final j = await Api.I.get('usb_import_status'); if (mounted) setState(() => srvJob = j); } catch (_) {}
     }
     if (!running && srvJob?['running'] != true) {
@@ -143,6 +149,25 @@ class _ImportScreenState extends State<ImportScreen> {
       if (mounted && v.length + srvUsb.length != before) _refresh();
     }
     if (running && mounted) setState(() {});
+  }
+
+  /// server USB disks grouped by the physical device they belong to (a camera's memory + its SD card = one device)
+  Map<String, List<CloudItem>> get groups {
+    final g = <String, List<CloudItem>>{};
+    for (final d in srvUsb) { g.putIfAbsent(d.deviceId ?? d.name, () => []).add(d); }
+    return g;
+  }
+
+  String _groupName(String key) {
+    final parts = groups[key] ?? const [];
+    final n = parts.map((p) => p.deviceName ?? '').firstWhere((x) => x.trim().isNotEmpty, orElse: () => '');
+    if (n.isNotEmpty) return n;
+    return parts.length == 1 ? parts.first.name : parts.map((p) => p.name.replaceFirst('USB ', '')).join(' + ');
+  }
+
+  void _selectGroup(String key) {
+    src = 'g:$key';
+    srvParts..clear()..addAll((groups[key] ?? const []).map((d) => d.name));
   }
 
   String get _device => (dev.text.trim().isEmpty ? 'Camera' : dev.text.trim()).replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
@@ -224,10 +249,10 @@ class _ImportScreenState extends State<ImportScreen> {
 
   // ---------------- card / disk on the server ----------------
   Future<void> _runServer() async {
-    final name = src!.substring(2);
+    if (srvParts.isEmpty) { _snack('Tick at least one part of the device'); return; }
     final target = srvTarget.isNotEmpty ? srvTarget : '$cloudDrive/Camera Import/$_device';
     try {
-      await Api.I.post('usb_import', {'name': name, 'target': target, 'all': mediaOnly ? '0' : '1'});
+      await Api.I.post('usb_import', {'names': srvParts.toList(), 'target': target, 'all': mediaOnly ? '0' : '1'});
       _snack('Copying on the server — you can close the app');
       _tick();
     } on ApiError catch (e) {
@@ -252,7 +277,7 @@ class _ImportScreenState extends State<ImportScreen> {
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
           if (s != null) _flow(s, job),
           _step(1, 'Copy from'),
-          if (vols.isEmpty && srvUsb.isEmpty)
+          if (vols.isEmpty && groups.isEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -265,7 +290,7 @@ class _ImportScreenState extends State<ImportScreen> {
               ),
             ),
           for (final v in vols) _source('p:${v.path}', Icons.sd_card_rounded, v.name, 'On this phone · ${fmtSize(v.total - v.free)} used of ${fmtSize(v.total)}'),
-          for (final d in srvUsb) _source('s:${d.name}', Icons.settings_input_hdmi_rounded, d.name, 'On the Pi Cloud server${d.total > 0 ? ' · ${fmtSize(d.total - d.free)} used' : ''}'),
+          for (final e in groups.entries) _serverDevice(e.key, e.value),
           if (s != null) ...[
             _step(2, 'Copy to'),
             if (onPhone) ...[
@@ -314,7 +339,7 @@ class _ImportScreenState extends State<ImportScreen> {
   // ---------- the picture on top: device → arrow → where it goes, with progress ----------
   String _srcName(String s) => s.startsWith('p:')
       ? (vols.where((x) => 'p:${x.path}' == s).firstOrNull?.name ?? 'Card')
-      : s.substring(2);
+      : _groupName(s.substring(2));
 
   IconData _devIcon(String name) {
     final d = '${dev.text} $name'.toLowerCase();
@@ -427,6 +452,37 @@ class _ImportScreenState extends State<ImportScreen> {
         trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),
         onTap: running ? null : () { setState(() { src = id; dests.clear(); dev.clear(); srvTarget = ''; }); _pickDefaults(); },
       ),
+    );
+  }
+
+  /// one card per physical device on the server; its parts (own memory, SD card…) as ticks, all ticked
+  Widget _serverDevice(String key, List<CloudItem> parts) {
+    final id = 'g:$key';
+    final on = src == id;
+    final busy = running || srvJob?['running'] == true;
+    final used = parts.fold<int>(0, (a, d) => a + (d.total - d.free));
+    return Card(
+      margin: const EdgeInsets.only(bottom: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? _orange : Colors.transparent, width: 2)),
+      child: Column(children: [
+        ListTile(
+          leading: Icon(_devIcon(_groupName(key)), color: _orange),
+          title: Text(_groupName(key), style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('On the Pi Cloud server · ${parts.length > 1 ? '${parts.length} parts · ' : ''}${fmtSize(used)} used', style: const TextStyle(fontSize: 12)),
+          trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),
+          onTap: busy ? null : () { setState(() { _selectGroup(key); dests.clear(); dev.clear(); srvTarget = ''; }); _pickDefaults(); },
+        ),
+        if (on && parts.length > 1)
+          for (final d in parts)
+            CheckboxListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.only(left: 56, right: 12),
+              value: srvParts.contains(d.name),
+              onChanged: busy ? null : (v) => setState(() => v == true ? srvParts.add(d.name) : srvParts.remove(d.name)),
+              title: Text(d.name.replaceFirst('USB ', ''), style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('${fmtSize(d.total - d.free)} used of ${fmtSize(d.total)}', style: const TextStyle(fontSize: 12)),
+            ),
+      ]),
     );
   }
 
