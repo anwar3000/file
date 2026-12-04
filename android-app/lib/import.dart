@@ -70,7 +70,12 @@ class _ImportScreenState extends State<ImportScreen> {
   final hddSel = <String>{};
   bool goUp = true, goDown = true, phoneToHdd = true, hasPhoneImports = false;
   int downTotal = 0, downDone = 0, downCopied = 0;
+  // what the phone is copying right now: direction ('up' to Pi Cloud / 'down' to a drive), from, to, size
+  ({String dir, String from, String to, int size})? now;
+  DateTime? started;
+  int phoneBytes = 0;
   Timer? _t;
+  int _n = 0;
 
   @override
   void initState() {
@@ -78,7 +83,7 @@ class _ImportScreenState extends State<ImportScreen> {
     src = widget.from;
     if (widget.to != null) dests.add('p:${widget.to}');
     _refresh();
-    _t = Timer.periodic(const Duration(seconds: 3), (_) => _tick());
+    _t = Timer.periodic(const Duration(seconds: 1), (_) { _n++; if (running && mounted) setState(() {}); if (_n % 2 == 0) _tick(); });
   }
 
   @override
@@ -169,7 +174,6 @@ class _ImportScreenState extends State<ImportScreen> {
       final v = (await PhoneVol.list()).where((x) => !x.primary).toList();
       if (mounted && v.length + srvUsb.length != before) _refresh();
     }
-    if (running && mounted) setState(() {});
   }
 
   String _roleKey(String s) => s.startsWith('p:') ? 'role_p_${s.substring(2)}' : 'role_g_${_groupName(s.substring(2))}';
@@ -280,7 +284,7 @@ class _ImportScreenState extends State<ImportScreen> {
     final hdd = src!.substring(2);
     final sel = hddSel.toList();
     await (await SharedPreferences.getInstance()).setStringList('mirror_p_$hdd', sel);
-    setState(() { running = true; stop = false; ups = []; downTotal = downDone = downCopied = 0; copied = skipped = failed = 0; status = 'Looking at both sides…'; });
+    setState(() { running = true; stop = false; ups = []; downTotal = downDone = downCopied = 0; copied = skipped = failed = 0; status = 'Looking at both sides…'; started = DateTime.now(); phoneBytes = 0; now = null; });
     // ↑ HDD → Pi Cloud (the upload queue skips what Pi Cloud already has)
     if (goUp && cloudDrive.isNotEmpty) {
       final items = <UpItem>[];
@@ -319,13 +323,14 @@ class _ImportScreenState extends State<ImportScreen> {
         for (final (rel, size, mt) in todo) {
           if (stop) break;
           status = '↓ $rel';
+          now = (dir: 'down', from: '$cloudDrive/$rel', to: '${_srcName(src!)}/$rel', size: size);
           final dst = File('$hdd/$rel');
           final part = File('${dst.parent.path}/.${rel.split('/').last}.picloud-part');
           try {
             await dst.parent.create(recursive: true);
             if (await dst.exists()) { downDone++; failed++; continue; } // a different file with that name: leave it
             int last = 0;
-            await Api.I.download('$cloudDrive/$rel', part, onProgress: (g, t) { Transfer.I.addBytes(g - last); last = g; });
+            await Api.I.download('$cloudDrive/$rel', part, onProgress: (g, t) { Transfer.I.addBytes(g - last); phoneBytes += g - last; last = g; });
             await part.rename(dst.path);
             try { await dst.setLastModified(DateTime.fromMillisecondsSinceEpoch(mt * 1000)); } catch (_) {}
             downCopied++;
@@ -346,6 +351,7 @@ class _ImportScreenState extends State<ImportScreen> {
           final dst = File('$hdd/Camera Import/$rel');
           try {
             final size = await e.length();
+            now = (dir: 'down', from: 'This phone/Camera Import/$rel', to: '${_srcName(src!)}/Camera Import/$rel', size: size);
             if (await dst.exists() && await dst.length() == size) { skipped++; continue; }
             if (await dst.exists()) { failed++; continue; }
             await dst.parent.create(recursive: true);
@@ -362,6 +368,7 @@ class _ImportScreenState extends State<ImportScreen> {
         }
       }
     }, onStop: () async { stop = true; });
+    now = null;
     if (!mounted) return;
     setState(() {
       running = false;
@@ -401,7 +408,7 @@ class _ImportScreenState extends State<ImportScreen> {
     final p = await SharedPreferences.getInstance();
     await p.setString('cam_$from', device);
     await p.setStringList('imp_dest_$from', dests.toList());
-    setState(() { running = true; stop = false; total = done = copied = skipped = failed = 0; ups = []; status = 'Finding files on the card…'; });
+    setState(() { running = true; stop = false; total = done = copied = skipped = failed = 0; ups = []; status = 'Finding files on the card…'; started = DateTime.now(); phoneBytes = 0; now = null; });
     final files = <(File, int, DateTime)>[];
     await for (final e in Directory(from).list(recursive: true, followLinks: false).handleError((_) {})) {
       if (e is! File) continue;
@@ -440,6 +447,7 @@ class _ImportScreenState extends State<ImportScreen> {
           final name = srcF.path.split('/').last;
           final dir = Directory('${t.path}/Camera Import/$device/${kindOf(name)}/${month(date)}');
           status = '${t.name}: $name';
+          now = (dir: 'down', from: '${_srcName(src!)}/${srcF.path.substring(from.length + 1)}', to: '${t.name}/Camera Import/$device/${kindOf(name)}/${month(date)}/$name', size: size);
           try {
             await dir.create(recursive: true);
             var dst = File('${dir.path}/$name');
@@ -454,6 +462,7 @@ class _ImportScreenState extends State<ImportScreen> {
             await part.rename(dst.path);
             try { await dst.setLastModified(date); } catch (_) {}
             Transfer.I.addBytes(size);
+            phoneBytes += size;
             copied++;
           } catch (_) {
             failed++;
@@ -462,6 +471,7 @@ class _ImportScreenState extends State<ImportScreen> {
         }
       }, onStop: () async { stop = true; });
     }
+    now = null;
     if (!mounted) return;
     setState(() {
       running = false;
@@ -667,9 +677,104 @@ class _ImportScreenState extends State<ImportScreen> {
             ],
           ]),
         ]),
-        if (status.isNotEmpty && onPhone) ...[
+        _nowPanel(onPhone, job),
+        if (status.isNotEmpty && onPhone && !running) ...[
           const SizedBox(height: 10),
-          Text(status, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text(status, maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      ]),
+    );
+  }
+
+  String _eta(num secs) => secs <= 0 ? '' : secs < 90 ? '~${secs.round()} s left' : secs < 5400 ? '~${(secs / 60).round()} min left' : '~${(secs / 3600).toStringAsFixed(1)} h left';
+
+  /// "what exactly is happening": direction, the file, from → to, this file's and the whole job's progress
+  Widget _nowPanel(bool onPhone, Map<String, dynamic>? impJob) {
+    String? dir, from, to, head, phase;
+    int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0;
+    if (onPhone) {
+      final n = now;
+      if (!running) return const SizedBox.shrink();
+      if (n != null) { dir = n.dir; from = n.from; to = n.to; size = n.size; }
+      phase = n == null ? status : null;
+      if (role == 'backup') {
+        files = downTotal; doneN = downDone;
+        head = ups.isNotEmpty ? '↑ ${ups.where((u) => u.done || u.failed).length} of ${ups.length} going to Pi Cloud (in the background)' : null;
+      } else {
+        files = total; doneN = done;
+      }
+      final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
+      speed = secs > 0 ? phoneBytes ~/ secs : 0;
+      doneB = phoneBytes;
+    } else {
+      Map<String, dynamic>? j;
+      if (role == 'backup') {
+        final q = mq;
+        if (q?['running'] != true) return const SizedBox.shrink();
+        j = (q?['job'] as Map?)?.cast<String, dynamic>();
+        head = 'Folder ${(q?['index'] ?? 0) + 1} of ${(q?['items'] as List?)?.length ?? 0}: ${q?['current'] ?? ''}';
+      } else {
+        if (impJob?['running'] != true) return const SizedBox.shrink();
+        j = impJob;
+      }
+      if (j == null) return const SizedBox.shrink();
+      final ph = '${j['phase'] ?? ''}';
+      if ((j['file'] ?? '') != '' && ph == 'Copying' || (role != 'backup' && (j['file'] ?? '') != '')) {
+        dir = '${j['dir'] ?? 'up'}'; from = '${j['from'] ?? ''}'; to = '${j['to'] ?? ''}';
+        size = ((j['curSize'] ?? 0) as num).toInt();
+        fileDone = (((j['doneBytes'] ?? 0) as num) - ((j['curStart'] ?? 0) as num)).toInt().clamp(0, size);
+      } else {
+        phase = ph == 'Comparing…' ? 'Comparing the HDD and Pi Cloud: listing the files on both sides…' : ph;
+      }
+      files = ((j['files'] ?? 0) as num).toInt(); doneN = ((j['done'] ?? 0) as num).toInt();
+      bytes = ((j['bytes'] ?? 0) as num).toInt(); doneB = ((j['doneBytes'] ?? 0) as num).toInt();
+      speed = ((j['speed'] ?? 0) as num).toInt();
+    }
+    final up = dir == 'up';
+    final c = up ? const Color(0xFF60A5FA) : const Color(0xFFFBBF24);
+    final name = (from ?? '').split('/').last;
+    const w70 = TextStyle(color: Colors.white70, fontSize: 12);
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.black.withOpacity(.28), borderRadius: BorderRadius.circular(16)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (head != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(head, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13))),
+        if (dir == null)
+          Row(children: [
+            const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(phase == null || phase.isEmpty ? 'Working…' : phase, style: const TextStyle(color: Colors.white, fontSize: 13))),
+          ])
+        else ...[
+          Row(children: [
+            Icon(up ? Icons.cloud_upload_rounded : Icons.download_rounded, color: c, size: 18),
+            const SizedBox(width: 6),
+            Text(up ? 'Copying to Pi Cloud' : (to ?? '').startsWith('This phone') ? 'Copying to the phone' : 'Copying to ${(to ?? '').split('/').first}',
+                style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 13)),
+            const Spacer(),
+            if (size > 0) Text(fileDone >= 0 ? '${fmtSize(fileDone)} / ${fmtSize(size)}' : fmtSize(size), style: w70),
+          ]),
+          const SizedBox(height: 4),
+          Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+          if (fileDone >= 0 && size > 0) ...[
+            const SizedBox(height: 4),
+            LinearProgressIndicator(value: fileDone / size, minHeight: 4, color: c, backgroundColor: Colors.white12, borderRadius: BorderRadius.circular(3)),
+          ],
+          const SizedBox(height: 6),
+          Text('From  ${from ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: w70),
+          Text('To      ${to ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: w70),
+        ],
+        if (files > 0) ...[
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: bytes > 0 ? doneB / bytes : doneN / files, minHeight: 6, color: _green, backgroundColor: Colors.white12, borderRadius: BorderRadius.circular(3)),
+          const SizedBox(height: 4),
+          Text([
+            '$doneN of $files files',
+            if (bytes > 0) '${fmtSize(doneB)} of ${fmtSize(bytes)}',
+            if (speed > 0) '${fmtSize(speed)}/s',
+            if (speed > 0 && bytes > doneB) _eta((bytes - doneB) / speed),
+          ].join(' · '), style: w70),
         ],
       ]),
     );
@@ -869,7 +974,7 @@ class _ImportScreenState extends State<ImportScreen> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? _orange : Colors.transparent, width: 2)),
       child: Column(children: [
         ListTile(
-          leading: Icon(_devIcon(_groupName(key)), color: _orange),
+          leading: Icon(on && role == 'backup' ? Icons.save_rounded : _devIcon(_groupName(key)), color: on && role == 'backup' ? _green : _orange),
           title: Text(_groupName(key), style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Text('On the Pi Cloud server · ${parts.length > 1 ? '${parts.length} parts · ' : ''}${fmtSize(used)} used', style: const TextStyle(fontSize: 12)),
           trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),

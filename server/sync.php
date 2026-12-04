@@ -129,6 +129,8 @@ $copy = function ($src, $dst, $mt) use (&$job, &$last, $save, $act, $stopFile, $
 foreach ($toCloud as $rel => $x) {
     if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
     $job['current'] = 'to Pi Cloud: ' . $rel;
+    $job['dir'] = 'up'; $job['file'] = $rel; $job['curSize'] = $x[0]; $job['curStart'] = $job['doneBytes'];
+    $job['from'] = rtrim($t['usb'] . '/' . $t['usbRel'], '/') . '/' . $rel; $job['to'] = $t['cloudRel'] . '/' . $rel;
     $dst = "$C/$rel";
     if (file_exists($dst)) { $job['errors']++; continue; }
     if ($copy("$D/$rel", $dst, $x[1])) {
@@ -142,6 +144,8 @@ $fullCloud = !empty($job['full']); unset($job['full']);
 foreach ($toDrive as $rel => $x) {
     if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
     $job['current'] = 'to USB: ' . $rel;
+    $job['dir'] = 'down'; $job['file'] = $rel; $job['curSize'] = $x[0]; $job['curStart'] = $job['doneBytes'];
+    $job['from'] = $t['cloudRel'] . '/' . $rel; $job['to'] = rtrim($t['usb'] . '/' . $t['usbRel'], '/') . '/' . $rel;
     $dst = "$D/$rel";
     if (file_exists($dst)) { $job['errors']++; continue; }
     if ($copy("$C/$rel", $dst, $x[1])) { $M[$rel] = $x[0]; $job['toDrive']++; }
@@ -158,7 +162,7 @@ $st = ['manifest' => $M, 'force' => $force, 'goneDrive' => $goneDrive, 'goneClou
        'result' => ['toCloud' => $job['toCloud'], 'toDrive' => $job['toDrive'], 'moved' => $job['moved'], 'skipped' => $job['skipped'],
                     'errors' => $job['errors'], 'conflicts' => $conflicts, 'first' => $first]];
 sync_state_save($t['state'], $st);
-$job['goneDrive'] = count($goneDrive); $job['goneCloud'] = count($goneCloud); $job['current'] = '';
+$job['goneDrive'] = count($goneDrive); $job['goneCloud'] = count($goneCloud); $job['current'] = ''; $job['dir'] = ''; $job['file'] = '';
 $job['conflicts'] = $conflicts;
 if ($fullCloud) $end('Pi Cloud drive is full — copied what fitted');
 if ($fullDrive) $end('USB disk is full — copied what fitted');

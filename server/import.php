@@ -53,6 +53,8 @@ foreach ($list as $li => $p) {
     if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
     $size = fsize($p);
     $job['current'] = substr($p, strlen($src) + 1);
+    $job['dir'] = 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
+    $job['from'] = basename($src) . '/' . $job['current'];
     $fp = file_fp($p);
     $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
     if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; continue; }
@@ -62,6 +64,7 @@ foreach ($list as $li => $p) {
     $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $dst = "$dir/" . basename($p);
+    $job['to'] = $target . '/' . substr($dir, strlen($destRoot) + 1) . '/' . basename($p);
     if (file_exists($dst)) $dst = unique_path($dst);
     $tmp = "$dst.picloud-part";
     $in = @fopen($p, 'rb'); $out = $in ? @fopen($tmp, 'wb') : false;
