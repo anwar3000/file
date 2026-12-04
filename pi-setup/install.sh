@@ -17,6 +17,7 @@ apt-get install -y cron curl >/dev/null 2>&1 || true
 # Thumbnails (gd, exif), folder zip download (zip), video thumbnails (ffmpeg)
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true
+apt-get install -y fonts-dejavu-core >/dev/null 2>&1 || true   # reel titles
 # Report anything still missing (photo previews need php-gd or ffmpeg)
 php -m | grep -qi '^gd$' || echo "WARNING: php-gd not installed: run  sudo apt install -y php${PHPV}-gd"
 command -v ffmpeg >/dev/null || echo "WARNING: ffmpeg not installed: run  sudo apt install -y ffmpeg"

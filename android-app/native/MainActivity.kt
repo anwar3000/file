@@ -204,6 +204,10 @@ class MainActivity : FlutterActivity() {
                         if (!t.isNullOrEmpty()) TransferService.done(this, t, call.argument<String>("text") ?: "")
                         result.success(true)
                     }
+                    "notify" -> {   // a plain alert (e.g. "Reel ready")
+                        TransferService.done(this, call.argument<String>("title") ?: "Pi Cloud", call.argument<String>("text") ?: "")
+                        result.success(true)
+                    }
                     "askNotify" -> {
                         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)

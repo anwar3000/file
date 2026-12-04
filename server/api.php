@@ -1,6 +1,7 @@
 <?php
 // Pi Cloud API — PHP 7.3 compatible
 require __DIR__ . '/lib.php';
+require __DIR__ . '/reelslib.php';
 
 $action = isset($_GET['action']) ? $_GET['action'] : '';
 
@@ -551,6 +552,145 @@ try {
         require_admin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         try { st_api('POST', (param('pause') === '1' ? 'system/pause' : 'system/resume') . '?device=' . rawurlencode(param('id'))); } catch (Exception $e) { fail($e->getMessage(), 502); }
+        json_out(['ok' => true]);
+
+    // ---- Reel Studio ----
+    case 'reel_status':
+        // study state, what was learned (top tags), my reels (newest first)
+        $u = require_user();
+        $j = reel_job($u);
+        $j['running'] = !empty($j['pid']) && empty($j['finished']) && pid_alive($j['pid']);
+        unset($j['pid']);
+        $idx = reel_load($u, 'index.json');
+        $tags = []; $secs = 0;
+        foreach ($idx as $v) { $secs += $v['dur'] ?? 0; foreach ($v['tags'] ?? [] as $t) $tags[$t] = ($tags[$t] ?? 0) + 1; }
+        foreach (reel_load($u, 'tags.json') as $tt) foreach ($tt as $t) $tags[$t] = ($tags[$t] ?? 0) + 1;
+        arsort($tags);
+        $reels = [];
+        foreach (glob(reel_dir($u) . '/projects/*.json') ?: [] as $f) {
+            $p = json_decode((string)@file_get_contents($f), true);
+            if (!$p) continue;
+            if (!empty($p['rendering']) && (empty($p['pid']) || !pid_alive($p['pid']))) { $p['rendering'] = 0; $p['phase'] = 'Stopped'; }
+            unset($p['pid']);
+            $p['clipCount'] = count($p['clips'] ?? []);
+            unset($p['clips']);
+            $reels[] = reel_with_urls($u, $p + ['clips' => []]);
+        }
+        usort($reels, function ($a, $b) { return ($b['updated'] ?? 0) <=> ($a['updated'] ?? 0); });
+        json_out(['study' => $j, 'videos' => count($idx), 'hours' => round($secs / 3600, 1), 'music' => count(reel_load($u, 'music.json')),
+                  'tags' => array_slice($tags, 0, 40, true), 'reels' => array_slice($reels, 0, 60), 'ffmpeg' => ffmpeg_bin() !== '']);
+    case 'reel_study':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        reel_study_start($u, array_values(array_filter(array_map('clean_rel', param_list('paths')))));
+        json_out(['ok' => true]);
+    case 'reel_study_stop':
+        $u = require_user();
+        @touch(reel_dir($u) . '/stop');
+        json_out(['ok' => true]);
+    case 'reel_plan':
+        // a description → a reel draft (not saved yet)
+        $u = require_user();
+        $desc = trim(param('desc'));
+        if ($desc === '') fail('Describe the reel');
+        $p = reel_plan($u, $desc, ['len' => param('len'), 'mood' => param('mood'), 'format' => param('format')]);
+        json_out(['reel' => reel_with_urls($u, $p)]);
+    case 'reel_save':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $in = json_decode(param('reel'), true);
+        if (!is_array($in)) fail('Bad reel');
+        $id = preg_replace('/[^A-Za-z0-9_-]/', '', (string)($in['id'] ?? ''));
+        $old = $id !== '' ? reel_load($u, "projects/$id.json") : [];
+        if ($id === '' || !$old) { $id = b64url(random_bytes(6)); $old = ['created' => time()]; }
+        if (!empty($old['rendering']) && !empty($old['pid']) && pid_alive($old['pid'])) fail('This reel is being made right now');
+        $clips = [];
+        foreach ((array)($in['clips'] ?? []) as $c) {
+            $r = clean_rel((string)($c['rel'] ?? ''));
+            if ($r === '' || resolve($u, $r) === null) continue;
+            $clips[] = ['rel' => $r, 'start' => max(0, round((float)($c['start'] ?? 0), 2)), 'len' => max(0.5, min(60, round((float)($c['len'] ?? 3), 2))),
+                        'speed' => max(0.25, min(4, (float)($c['speed'] ?? 1))), 'th' => preg_replace('/[^a-f0-9]/', '', (string)($c['th'] ?? '')),
+                        'dur' => (float)($c['dur'] ?? 0), 'when' => (int)($c['when'] ?? 0)];
+        }
+        $p = array_merge($old, [
+            'id' => $id, 'title' => mb_substr(trim((string)($in['title'] ?? '')) ?: 'Reel', 0, 60), 'desc' => mb_substr((string)($in['desc'] ?? ''), 0, 400),
+            'format' => in_array($in['format'] ?? '', ['9:16', '16:9', '1:1'], true) ? $in['format'] : '9:16',
+            'fit' => ($in['fit'] ?? '') === 'crop' ? 'crop' : 'blur', 'fade' => !empty($in['fade']), 'mood' => (string)($in['mood'] ?? 'normal'),
+            'clips' => $clips, 'music' => clean_rel((string)($in['music'] ?? '')), 'musicStart' => max(0, (float)($in['musicStart'] ?? 0)),
+            'origVol' => max(0, min(2, (float)($in['origVol'] ?? 1))), 'musicVol' => max(0, min(2, (float)($in['musicVol'] ?? 0.9))),
+            'titleText' => mb_substr(trim((string)($in['titleText'] ?? '')), 0, 40), 'updated' => time()]);
+        reel_put_project($u, $p);
+        if (param('render') === '1') reel_render_start($u, $id);
+        json_out(['ok' => true, 'reel' => reel_with_urls($u, reel_project($u, $id))]);
+    case 'reel_get':
+        $u = require_user();
+        $p = reel_project($u, param('id'));
+        if (!empty($p['rendering']) && (empty($p['pid']) || !pid_alive($p['pid']))) { $p['rendering'] = 0; $p['phase'] = 'Stopped'; }
+        unset($p['pid']);
+        json_out(['reel' => reel_with_urls($u, $p)]);
+    case 'reel_render':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        reel_render_start($u, param('id'));
+        json_out(['ok' => true]);
+    case 'reel_stop':
+        $u = require_user();
+        @touch(reel_dir($u) . '/stop-' . preg_replace('/[^A-Za-z0-9_-]/', '', param('id')));
+        json_out(['ok' => true]);
+    case 'reel_seen':
+        $u = require_user();
+        $p = reel_project($u, param('id')); $p['seen'] = 1; reel_put_project($u, $p);
+        json_out(['ok' => true]);
+    case 'reel_delete':
+        // removes the reel from the list; with file=1 also deletes the MP4 (the app asks first)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $p = reel_project($u, param('id'));
+        if (param('file') === '1' && !empty($p['out'])) { $a = resolve($u, $p['out']); if ($a !== null && is_file($a)) @unlink($a); }
+        @unlink(reel_dir($u) . '/projects/' . $p['id'] . '.json');
+        json_out(['ok' => true]);
+    case 'reel_thumb':
+        $u = user_from_sig_or_token();
+        $id = preg_replace('/[^a-f0-9]/', '', basename(param('path')));
+        $f = reel_dir($u) . "/thumbs/$id.jpg";
+        if ($id === '' || !is_file($f)) fail('Not found', 404);
+        header('Cache-Control: private, max-age=604800');
+        send_file($f, true);
+    case 'reel_videos':
+        // studied videos for "add a clip" (search by words / tags), newest first
+        $u = require_user();
+        $q = reel_words(param('q'));
+        $mine = reel_load($u, 'tags.json');
+        $out = [];
+        $idx = reel_load($u, 'index.json');
+        uasort($idx, function ($a, $b) { return ($b['created'] ?: $b['mtime']) <=> ($a['created'] ?: $a['mtime']); });
+        foreach ($idx as $rel => $v) {
+            $words = array_merge($v['tags'] ?? [], $mine[$rel] ?? [], reel_words(basename($rel)));
+            $ok = true;
+            foreach ($q as $w) { $hit = false; foreach ($words as $t) if (strpos($t, $w) === 0) { $hit = true; break; } if (!$hit) { $ok = false; break; } }
+            if (!$ok) continue;
+            $segs = [];
+            foreach ($v['segs'] ?? [] as $s) if (!empty($s['th'])) $segs[] = ['s' => $s['s'], 'e' => $s['e'], 'th' => $s['th'], 'thumb' => signed_url($u, 'reelthumb/' . $s['th'], 'reel_thumb', 24)];
+            $out[] = ['rel' => $rel, 'name' => basename($rel), 'dur' => $v['dur'], 'when' => $v['created'] ?: $v['mtime'], 'tags' => array_values(array_unique(array_merge($v['tags'] ?? [], $mine[$rel] ?? []))),
+                      'w' => $v['w'], 'h' => $v['h'], 'segs' => $segs, 'thumb' => $segs ? $segs[0]['thumb'] : signed_url($u, $rel, 'thumb')];
+            if (count($out) >= 80) break;
+        }
+        json_out(['videos' => $out]);
+    case 'reel_music':
+        $u = require_user();
+        $out = [];
+        foreach (reel_load($u, 'music.json') as $rel => $m) $out[] = ['rel' => $rel, 'name' => $m['name'], 'size' => $m['size'], 'url' => signed_url($u, $rel, 'download')];
+        usort($out, function ($a, $b) { return strcasecmp($a['name'], $b['name']); });
+        json_out(['music' => $out]);
+    case 'reel_tag':
+        // your own words for a video (or a whole folder: path ending in "/"), used when you describe a reel
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $rel = clean_rel(param('path')) . (substr(param('path'), -1) === '/' ? '/' : '');
+        $tags = array_values(array_unique(array_filter(array_map(function ($t) { return mb_strtolower(trim($t)); }, param_list('tags')), function ($t) { return $t !== '' && mb_strlen($t) <= 30; })));
+        $all = reel_load($u, 'tags.json');
+        if ($tags) $all[$rel] = $tags; else unset($all[$rel]);
+        reel_save($u, 'tags.json', $all);
         json_out(['ok' => true]);
 
     // ---- Google Takeout (Google Photos export) import ----

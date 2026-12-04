@@ -239,7 +239,8 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
         _section('Browse'),
         _item(icon: Icons.home_rounded, color: Brand.gold, label: 'Home', on: t == 0 && cur.isEmpty, onTap: () => _do(() => widget.openCloud(''))),
         _item(icon: Icons.photo_library_rounded, color: const Color(0xFFEC4899), label: 'Photos', on: t == 1, onTap: () => _do(() => widget.onTab(1))),
-        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
+        _item(icon: Icons.movie_filter_rounded, color: const Color(0xFFE11D48), label: 'Reels', sub: 'Describe it, it makes it', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
+        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 3, onTap: () => _do(() => widget.onTab(3))),
         _section('Pi Cloud'),
         for (final d in drives.where((d) => d.kind != 'usb'))
           _item(

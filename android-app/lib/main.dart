@@ -28,11 +28,12 @@ import 'photos.dart';
 import 'places.dart';
 import 'server.dart';
 import 'settings.dart';
+import 'reels.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.23';
+const appVersion = '1.9.24';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -218,6 +219,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   static const _dest = [
     (Icons.folder_outlined, Icons.folder_rounded, 'Files'),
     (Icons.photo_library_outlined, Icons.photo_library_rounded, 'Photos'),
+    (Icons.movie_filter_outlined, Icons.movie_filter_rounded, 'Reels'),
     (Icons.tv_outlined, Icons.tv_rounded, 'TV'),
   ];
 
@@ -247,7 +249,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final wide = Screen.wide(context);
-    final pages = [FilesPage(key: filesKey), const PhotosPage(), const TvScreen()]; // Server is in Settings now
+    final pages = [FilesPage(key: filesKey), const PhotosPage(), const ReelsPage(), const TvScreen()]; // Server is in Settings now
     final body = Column(children: [
       Expanded(child: IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])])),
       const ActivityBar(),
