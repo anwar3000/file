@@ -381,6 +381,37 @@ try {
         json_out(['ok' => true]);
 
     // ---- two-way sync with a plugged-in USB disk (see sync.php) ----
+    case 'list_all':
+        // every file under a folder (for keeping a drive on the phone the same): [[rel, size, mtime], …]
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $abs = $rel === '' ? null : resolve($u, $rel);
+        if ($abs === null || !is_dir($abs)) json_out(['files' => []]);
+        $out = [];
+        foreach (sync_scan($abs) as $r => $x) { $out[] = [$r, $x[0], $x[1]]; if (count($out) >= 300000) break; }
+        json_out(['files' => $out]);
+    case 'mirror_info':
+        $u = require_user();
+        json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);
+    case 'mirror_set':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        json_out(mirror_set($u, param('name'), param('dest'), param_list('folders')));
+    case 'mirror_preview':
+        $u = require_user();
+        json_out(mirror_preview($u, param('name'), param('dest')));
+    case 'mirror_start':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        mirror_start($u, param('name'), param('dest'));
+        json_out(['ok' => true]);
+    case 'mirror_status':
+        require_user();
+        json_out(mirror_status());
+    case 'mirror_stop':
+        require_user();
+        @touch(sync_dir() . '/stop');
+        json_out(['ok' => true]);
     case 'sync_info':
         $u = require_user();
         $t = sync_target($u, param('name'), param('dest'), param('pair'));

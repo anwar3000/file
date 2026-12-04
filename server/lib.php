@@ -1251,9 +1251,116 @@ function sync_remember($u, $t, $auto = null, $dest = null) {
     $old = $disks[$t['key']] ?? [];
     if (($old['user'] ?? $u['name']) !== $u['name']) $old = [];
     $disks[$t['key']] = ['user' => $u['name'], 'dest' => $dest ?? ($old['dest'] ?? $t['dest']), 'label' => $t['label'],
-        'auto' => $auto === null ? !empty($old['auto']) : (bool)$auto, 'last' => time(), 'pairs' => $old['pairs'] ?? []];
+        'auto' => $auto === null ? !empty($old['auto']) : (bool)$auto, 'last' => time(), 'pairs' => $old['pairs'] ?? []]
+        + (isset($old['mirror']) ? ['mirror' => $old['mirror']] : []);
     save_json('sync/disks.json', $disks);
 }
+// ================= Backup drive mirror: the same top folders on the USB disk and on one Pi Cloud drive =================
+// Each mirrored folder is a folder pair  <USB>/<Folder>  <->  <dest>/<Folder>  ("Camera Backup" is the built-in photos pair),
+// synced one after another by syncall.php; deletions wait in each pair's review list (Sync screen).
+const MIRROR_SKIP = ['system volume information', '$recycle.bin', 'lost+found', 'found.000', 'android', '.trashes', '.spotlight-v100', '.fseventsd'];
+function mirror_top($abs) {
+    $out = [];
+    foreach (@scandir($abs) ?: [] as $f) {
+        if ($f === '.' || $f === '..' || $f[0] === '.' || in_array(strtolower($f), MIRROR_SKIP, true) || !is_dir("$abs/$f") || is_link("$abs/$f")) continue;
+        $out[] = $f;
+    }
+    return $out;
+}
+function mirror_info($u, $usbName, $dest) {
+    $t = sync_target($u, $usbName, $dest);              // photos pair: also picks the default Pi Cloud drive
+    $dest = $t['dest'];
+    $cloudAbs = resolve($u, $dest);
+    $onUsb = mirror_top($t['usbAbs']); $onCloud = $cloudAbs ? mirror_top($cloudAbs) : [];
+    $pairs = [];
+    foreach ($t['pairs'] as $p) if ($p['usb'] !== '' && $p['cloud'] === "$dest/" . $p['usb']) $pairs[$p['usb']] = $p['id'];
+    $rem = sync_disks()[$t['key']] ?? [];
+    $mirrored = $rem['mirror'] ?? null;               // chosen folders (null = never set up)
+    $all = array_values(array_unique(array_merge($onUsb, $onCloud, ['Camera Backup'])));
+    natcasesort($all);
+    $folders = [];
+    foreach ($all as $f) {
+        $pid = $f === 'Camera Backup' ? 'photos' : ($pairs[$f] ?? null);
+        $gone = 0;
+        if ($pid !== null) {
+            $tt = $pid === 'photos' ? $t : null;
+            if ($tt === null) foreach ($t['pairs'] as $p) if ($p['id'] === $pid) $tt = ['state' => sync_state_key($t['key'], $u['name'], "pair:$pid|{$p['cloud']}|{$p['usb']}")];
+            $st = sync_state($tt['state']);
+            $gone = count($st['goneDrive'] ?? []) + count($st['goneCloud'] ?? []);
+        }
+        $folders[] = ['name' => $f, 'onUsb' => in_array($f, $onUsb, true), 'onCloud' => in_array($f, $onCloud, true),
+            'on' => $mirrored === null ? (in_array($f, $onUsb, true) || in_array($f, ['Camera Backup', 'Camera Import'], true)) : in_array($f, $mirrored, true),
+            'pair' => $pid, 'review' => $gone];
+    }
+    return ['usb' => $usbName, 'label' => $t['label'], 'dest' => $dest, 'folders' => $folders, 'setUp' => $mirrored !== null, 'last' => $rem['last'] ?? 0];
+}
+/** remember which folders to mirror; makes the folder pairs (no files are touched) */
+function mirror_set($u, $usbName, $dest, array $folders) {
+    $t = sync_target($u, $usbName, $dest);
+    $dest = $t['dest'];
+    sync_remember($u, $t, null, $dest);
+    $disks = sync_disks();
+    $d = &$disks[$t['key']];
+    $folders = array_values(array_filter(array_map(function ($f) { return trim(str_replace(['/', '\\'], '', $f)); }, $folders), 'strlen'));
+    $d['mirror'] = $folders;
+    $have = [];
+    foreach ($d['pairs'] as $p) $have[$p['usb'] . '|' . $p['cloud']] = 1;
+    foreach ($folders as $f) {
+        if ($f === 'Camera Backup' || isset($have["$f|$dest/$f"])) continue;
+        $ua = $t['usbAbs'] . "/$f"; $ca = resolve($u, "$dest/$f");
+        if ($ca === null) continue;
+        if (!is_dir($ua)) @mkdir($ua, 0775, true);
+        if (!is_dir($ca)) @mkdir($ca, 0775, true);
+        $d['pairs'][] = ['id' => 'p' . bin2hex(random_bytes(3)), 'usb' => $f, 'cloud' => "$dest/$f", 'mirror' => 1];
+    }
+    // folders taken out of the mirror: forget their pairs (files stay as they are)
+    $d['pairs'] = array_values(array_filter($d['pairs'], function ($p) use ($folders, $dest) {
+        return empty($p['mirror']) || (in_array($p['usb'], $folders, true) && $p['cloud'] === "$dest/" . $p['usb']);
+    }));
+    unset($d);
+    save_json('sync/disks.json', $disks);
+    return mirror_info($u, $usbName, $dest);
+}
+/** quick look before syncing: files only on one side, per folder (by name + size, from the file lists) */
+function mirror_preview($u, $usbName, $dest) {
+    @set_time_limit(600);
+    $i = mirror_info($u, $usbName, $dest);
+    $t = sync_target($u, $usbName, $i['dest']);
+    $out = []; $up = 0; $down = 0;
+    foreach ($i['folders'] as $f) {
+        if (!$f['on']) continue;
+        $a = sync_scan($t['usbAbs'] . '/' . $f['name']);
+        $ca = resolve($u, $i['dest'] . '/' . $f['name']);
+        $b = $ca ? sync_scan($ca) : [];
+        $n1 = 0; $s1 = 0; $n2 = 0; $s2 = 0;
+        foreach ($a as $r => $x) if (!isset($b[$r])) { $n1++; $s1 += $x[0]; }
+        foreach ($b as $r => $x) if (!isset($a[$r])) { $n2++; $s2 += $x[0]; }
+        $out[] = ['name' => $f['name'], 'toCloud' => $n1, 'toCloudBytes' => $s1, 'toDrive' => $n2, 'toDriveBytes' => $s2];
+        $up += $s1; $down += $s2;
+    }
+    return ['folders' => $out, 'toCloudBytes' => $up, 'toDriveBytes' => $down];
+}
+function mirror_start($u, $usbName, $dest) {
+    if (sync_running() || mirror_running()) fail('A sync is already running');
+    if (imp_status()['running'] ?? false) fail('An import is running — wait for it to finish');
+    $i = mirror_info($u, $usbName, $dest);
+    $ids = [];
+    foreach ($i['folders'] as $f) if ($f['on'] && $f['pair'] !== null) $ids[] = [$f['pair'], $f['name']];
+    if (!$ids) fail('Pick the folders to keep the same first');
+    save_json('sync/queue.json', ['user' => $u['name'], 'usb' => $usbName, 'dest' => $i['dest'], 'items' => $ids, 'index' => 0, 'started' => time(), 'finished' => 0]);
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/syncall.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg($usbName) . ' ' . escapeshellarg($i['dest']);
+    $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(sync_dir() . '/syncall.log') . ' 2>&1 < /dev/null & echo $!'));
+    $q = load_json('sync/queue.json'); $q['pid'] = $pid; save_json('sync/queue.json', $q);
+}
+function mirror_running() { $q = load_json('sync/queue.json'); return !empty($q['pid']) && pid_alive($q['pid']) && empty($q['finished']); }
+function mirror_status() {
+    $q = load_json('sync/queue.json');
+    $q['running'] = !empty($q['pid']) && pid_alive($q['pid']) && empty($q['finished']);
+    unset($q['pid']);
+    $q['job'] = sync_status();
+    return $q;
+}
+
 function sync_start($u, $usbName, $dest, $auto = null, $foreground = false, $pairId = '') {
     if (sync_running()) fail('A sync is already running');
     $t = sync_target($u, $usbName, $dest, $pairId);
