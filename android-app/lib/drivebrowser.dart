@@ -51,6 +51,43 @@ class DriveIndex {
   /// files deleted from the drive: take them out of every list
   void remove(Set<String> paths) { all.removeWhere((m) => paths.contains(m.path)); _split(); }
 
+  int get photoBytes => photos.fold(0, (n, m) => n + m.size);
+  int get videoBytes => videos.fold(0, (n, m) => n + m.size);
+  static int bytesOf(Iterable<LocalMedia> l) => l.fold(0, (n, m) => n + m.size);
+
+  /// folder -> (folder date, media files [name, size, date ms, video 0/1], sub-folders)
+  /// Saved on the phone, so the drive opens at once next time; a re-check only reads folders that changed.
+  Map<String, (int, List<List>, List<String>)> dirs = {};
+
+  static Future<File> _file(String root) async =>
+      File('${(await getApplicationSupportDirectory()).path}/drive_${sha1.convert(utf8.encode(root))}.json');
+
+  static DriveIndex _fromDirs(String root, Map<String, (int, List<List>, List<String>)> dirs) {
+    final out = <LocalMedia>[];
+    dirs.forEach((dir, e) {
+      final rel = dir.length > root.length ? dir.substring(root.length + 1).split('/') : <String>[];
+      final album = albumOf(rel);
+      for (final f in e.$2) {
+        out.add(LocalMedia('$dir/${f[0]}', (f[1] as num).toInt(), DateTime.fromMillisecondsSinceEpoch((f[2] as num).toInt()), f[3] == 1, album));
+      }
+    });
+    out.sort((a, b) => b.date.compareTo(a.date));
+    return DriveIndex(out)..dirs = dirs;
+  }
+
+  /// What we saw last time (instant), or null
+  static Future<DriveIndex?> saved(String root) async {
+    if (_cache[root] != null) return _cache[root];
+    try {
+      final j = jsonDecode(await (await _file(root)).readAsString()) as Map;
+      final dirs = <String, (int, List<List>, List<String>)>{};
+      (j['dirs'] as Map).forEach((k, v) => dirs[k as String] = ((v[0] as num).toInt(), (v[1] as List).cast<List>(), (v[2] as List).cast<String>()));
+      return _cache[root] = _fromDirs(root, dirs);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static final Map<String, DriveIndex> _cache = {}; // per drive, until "refresh"
 
   /// Album of a file from its folders — the same layout Pi Cloud uses:
@@ -63,33 +100,50 @@ class DriveIndex {
     return d.isEmpty ? 'Drive' : d.last;
   }
 
-  static Future<DriveIndex> load(String root, {bool refresh = false, void Function(int)? progress}) async {
-    if (!refresh && _cache[root] != null) return _cache[root]!;
-    final out = <LocalMedia>[];
+  /// Read the drive. Folders whose date did not change since last time are taken from the saved list
+  /// (no reading at all); [full] reads everything again.
+  static Future<DriveIndex> load(String root, {bool full = false, void Function(int)? progress}) async {
+    final old = full ? const <String, (int, List<List>, List<String>)>{} : ((await saved(root))?.dirs ?? const {});
+    final dirs = <String, (int, List<List>, List<String>)>{};
     var n = 0;
-    Future<void> walk(Directory dir, List<String> rel) async {
-      List<FileSystemEntity> list;
-      try { list = await dir.list(followLinks: false).toList(); } catch (_) { return; }
-      for (final e in list) {
-        final name = e.path.split('/').last;
-        if (name.startsWith('.')) continue;
-        if (e is Directory) {
-          if (!_skip.contains(name.toLowerCase())) await walk(e, [...rel, name]);
-        } else if (e is File) {
-          final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-          final video = _videoExt.contains(ext);
-          if (!video && !_photoExt.contains(ext)) continue;
-          try {
-            final st = await e.stat();
-            out.add(LocalMedia(e.path, st.size, st.modified, video, albumOf(rel)));
-          } catch (_) {}
-          if (++n % 200 == 0) progress?.call(n);
-        }
+    Future<void> walk(String path) async {
+      int mt;
+      try { mt = (await Directory(path).stat()).modified.millisecondsSinceEpoch; } catch (_) { return; }
+      var e = old[path];
+      if (e == null || e.$1 != mt) {
+        final files = <List>[];
+        final subs = <String>[];
+        try {
+          await for (final x in Directory(path).list(followLinks: false)) {
+            final name = x.path.split('/').last;
+            if (name.startsWith('.')) continue;
+            if (x is Directory) {
+              if (!_skip.contains(name.toLowerCase())) subs.add(name);
+            } else if (x is File) {
+              final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+              final video = _videoExt.contains(ext);
+              if (!video && !_photoExt.contains(ext)) continue;
+              try {
+                final st = await x.stat();
+                files.add([name, st.size, st.modified.millisecondsSinceEpoch, video ? 1 : 0]);
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        e = (mt, files, subs);
       }
+      dirs[path] = e;
+      n += e.$2.length;
+      progress?.call(n);
+      for (final d in e.$3) { await walk('$path/$d'); }
     }
-    await walk(Directory(root), []);
-    out.sort((a, b) => b.date.compareTo(a.date));
-    return _cache[root] = DriveIndex(out);
+    await walk(root);
+    final idx = _fromDirs(root, dirs);
+    _cache[root] = idx;
+    try {
+      await (await _file(root)).writeAsString(jsonEncode({'dirs': dirs.map((k, v) => MapEntry(k, [v.$1, v.$2, v.$3]))}));
+    } catch (_) {}
+    return idx;
   }
 }
 
@@ -98,7 +152,7 @@ class LocalThumbs {
   static const _ch = MethodChannel('picloud/bg');
   static Future<Directory>? _dir;
   static Future<Directory> dir() => _dir ??= () async {
-        final d = Directory('${(await getTemporaryDirectory()).path}/lthumbs');
+        final d = Directory('${(await getApplicationSupportDirectory()).path}/lthumbs'); // not cleared by Android
         await d.create(recursive: true);
         return d;
       }();
@@ -114,13 +168,27 @@ class LocalThumbs {
   }
   static void _free() { if (_waiting.isNotEmpty) { _waiting.removeLast().complete(); } else { _running--; } }
 
-  static Future<Uint8List> get(String path, int mtime) async {
-    final key = sha1.convert(utf8.encode('$path|$mtime')).toString();
-    final f = File('${(await dir()).path}/$key.jpg');
+  static Future<File> _f(String path, int mtime) async => File('${(await dir()).path}/${sha1.convert(utf8.encode('$path|$mtime'))}.jpg');
+
+  /// Make previews in the background (one at a time, only while nothing on screen is waiting),
+  /// newest first, so the next visit shows every thumbnail at once.
+  static Future<void> warm(List<LocalMedia> list, bool Function() alive) async {
+    for (final m in list) {
+      if (!alive()) return;
+      final f = await _f(m.path, m.date.millisecondsSinceEpoch);
+      if (await f.exists()) continue;
+      while (alive() && (_running > 0 || _waiting.isNotEmpty)) { await Future.delayed(const Duration(milliseconds: 250)); }
+      if (!alive()) return;
+      try { await get(m.path, m.date.millisecondsSinceEpoch, background: true); } catch (_) {}
+    }
+  }
+
+  static Future<Uint8List> get(String path, int mtime, {bool background = false}) async {
+    final f = await _f(path, mtime);
     if (await f.exists()) return f.readAsBytes();
     await _slot();
     try {
-      if (!wanted.containsKey(path)) throw const _Skip();
+      if (!background && !wanted.containsKey(path)) throw const _Skip();
       final b = await _ch.invokeMethod<Uint8List>('thumb', {'path': path, 'size': 320});
       if (b == null || b.isEmpty) throw const _NoThumb();
       await f.writeAsBytes(b);
@@ -239,6 +307,9 @@ class _DriveBrowserState extends State<DriveBrowser> {
   DriveIndex? idx;
   int found = 0;
   bool access = true;
+  bool checking = false; // quietly re-checking the drive for changes
+  PhoneVol? vol;
+  bool _alive = true;
 
   @override
   void initState() {
@@ -246,12 +317,68 @@ class _DriveBrowserState extends State<DriveBrowser> {
     _load();
   }
 
-  Future<void> _load({bool refresh = false}) async {
+  @override
+  void dispose() {
+    _alive = false;
+    super.dispose();
+  }
+
+  Future<void> _load({bool full = false}) async {
     await DocsBackup.I.checkAccess();
     if (!DocsBackup.I.access) { if (mounted) setState(() => access = false); return; }
-    setState(() { access = true; if (refresh) idx = null; found = 0; });
-    final r = await DriveIndex.load(widget.root, refresh: refresh, progress: (n) { if (mounted) setState(() => found = n); });
-    if (mounted) setState(() => idx = r);
+    PhoneVol.list().then((v) { if (mounted) setState(() => vol = v.where((x) => x.path == widget.root).firstOrNull); });
+    // 1) what we saw last time: shown at once
+    final saved = full ? null : await DriveIndex.saved(widget.root);
+    if (!mounted) return;
+    setState(() { access = true; found = 0; checking = true; if (saved != null) idx = saved; if (full) idx = null; });
+    // 2) re-check: only folders that changed are read again
+    var last = DateTime(2000);
+    final r = await DriveIndex.load(widget.root, full: full, progress: (n) {
+      if (idx == null && mounted && DateTime.now().difference(last).inMilliseconds > 200) { last = DateTime.now(); setState(() => found = n); }
+    });
+    if (!mounted) return;
+    setState(() { idx = r; checking = false; });
+    // 3) previews for everything, in the background, newest first
+    LocalThumbs.warm(r.all, () => _alive && mounted);
+  }
+
+  Widget _usage(DriveIndex i) {
+    final v = vol;
+    final p = i.photoBytes, vd = i.videoBytes;
+    final total = v?.total ?? 0, free = v?.free ?? 0;
+    final used = total > 0 ? total - free : p + vd;
+    final other = (used - p - vd).clamp(0, used);
+    Widget seg(int b, Color c) => total <= 0 || b <= 0 ? const SizedBox.shrink() : Expanded(flex: (b * 1000 ~/ total).clamp(1, 1000), child: Container(color: c));
+    Widget key(Color c, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 9, height: 9, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 4),
+          Text(t, style: const TextStyle(fontSize: 11.5)),
+        ]);
+    const cp = Color(0xFF3B82F6), cv = Color(0xFF8B5CF6), co = Color(0xFFF59E0B);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (total > 0)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: SizedBox(
+              height: 8,
+              child: Row(children: [
+                seg(p, cp), seg(vd, cv), seg(other, co),
+                Expanded(flex: (free * 1000 ~/ total).clamp(1, 1000), child: Container(color: Colors.grey.withOpacity(.2))),
+              ]),
+            ),
+          ),
+        const SizedBox(height: 5),
+        Wrap(spacing: 12, runSpacing: 2, children: [
+          key(cp, 'Photos ${fmtSize(p)}'),
+          key(cv, 'Videos ${fmtSize(vd)}'),
+          if (total > 0) key(co, 'Other ${fmtSize(other)}'),
+          if (total > 0) key(Colors.grey.withOpacity(.4), 'Free ${fmtSize(free)} of ${fmtSize(total)}'),
+          if (checking) const Text('· checking for changes…', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+        ]),
+      ]),
+    );
   }
 
   @override
@@ -262,7 +389,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(widget.name),
-          actions: [IconButton(tooltip: 'Read the drive again', icon: const Icon(Icons.refresh_rounded), onPressed: () => _load(refresh: true))],
+          actions: [IconButton(tooltip: 'Read the whole drive again', icon: const Icon(Icons.refresh_rounded), onPressed: () => _load(full: true))],
           bottom: TabBar(isScrollable: false, tabs: [
             Tab(icon: const Icon(Icons.photo_rounded), text: idx == null ? 'Photos' : 'Photos ${idx!.photos.length}'),
             Tab(icon: const Icon(Icons.videocam_rounded), text: idx == null ? 'Videos' : 'Videos ${idx!.videos.length}'),
@@ -284,11 +411,14 @@ class _DriveBrowserState extends State<DriveBrowser> {
                   ]),
                 ),
               )
-            : TabBarView(children: [
+            : Column(children: [
+                if (idx != null) _usage(idx!),
+                Expanded(child: TabBarView(children: [
                 _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
                 _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
                 _wait((i) => _Albums(i, onDelete: _delete)),
                 LocalDriveScreen(name: widget.name, root: widget.root, embedded: true),
+              ])),
               ]),
       ),
     );
@@ -355,7 +485,8 @@ class _MediaGridState extends State<MediaGrid> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 14, 6, 6),
             child: Row(children: [
-              Expanded(child: Text('${g.key}  ·  ${g.value.length}', style: const TextStyle(fontWeight: FontWeight.w700))),
+              Expanded(child: Text('${g.key}  ·  ${g.value.length}  ·  ${fmtSize(g.value.fold<int>(0, (n, i) => n + items[i].size))}',
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
               if (sel.isNotEmpty)
                 TextButton(
                   onPressed: () => setState(() {
@@ -478,7 +609,8 @@ class _Albums extends StatelessWidget {
             Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: LocalThumb(a.value.first))),
             const SizedBox(height: 6),
             Text(a.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text('$photos photos · ${a.value.length - photos} videos', style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+            Text('$photos photos · ${a.value.length - photos} videos · ${fmtSize(DriveIndex.bytesOf(a.value))}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
           ]),
         );
       },

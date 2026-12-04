@@ -73,11 +73,28 @@ class MainActivity : FlutterActivity() {
                                     val f = File(path)
                                     val size = android.util.Size(sz, sz)
                                     val video = Regex("\\.(mp4|mov|mkv|m4v|avi|3gp|mts|m2ts|webm|insv)$", RegexOption.IGNORE_CASE).containsMatchIn(path)
-                                    val bmp = if (video) ThumbnailUtils.createVideoThumbnail(f, size, null) else ThumbnailUtils.createImageThumbnail(f, size, null)
-                                    val out = ByteArrayOutputStream()
-                                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                                    bmp.recycle()
-                                    out.toByteArray()
+                                    // fastest: the small preview cameras store inside the photo (reads only the start of the file)
+                                    var quick: ByteArray? = null
+                                    if (!video) try {
+                                        val ex = android.media.ExifInterface(f.path)
+                                        val tb = ex.thumbnailBytes
+                                        if (tb != null && tb.size > 2000) {
+                                            val rot = when (ex.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
+                                            quick = if (rot == 0f) tb else {
+                                                val b = android.graphics.BitmapFactory.decodeByteArray(tb, 0, tb.size)
+                                                val m = android.graphics.Matrix().apply { postRotate(rot) }
+                                                val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+                                                val o = ByteArrayOutputStream(); r.compress(Bitmap.CompressFormat.JPEG, 85, o); b.recycle(); r.recycle(); o.toByteArray()
+                                            }
+                                        }
+                                    } catch (_: Throwable) {}
+                                    quick ?: run {
+                                        val bmp = if (video) ThumbnailUtils.createVideoThumbnail(f, size, null) else ThumbnailUtils.createImageThumbnail(f, size, null)
+                                        val out = ByteArrayOutputStream()
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                        bmp.recycle()
+                                        out.toByteArray()
+                                    }
                                 }
                             } catch (_: Throwable) { null }
                             main.post { result.success(bytes) }
