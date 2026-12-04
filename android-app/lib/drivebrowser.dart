@@ -74,7 +74,7 @@ class DriveIndex {
       final album = albumOf(rel);
       for (final f in e.$2) {
         final mt = (f[2] as num).toInt();
-        final tk = f.length > 4 ? (f[4] as num).toInt() : 0;
+        final tk = f.length > 4 ? (f[4] as num).toInt() : 0; // >0 taken date, 0 not looked yet, -1 none
         out.add(LocalMedia('$dir/${f[0]}', (f[1] as num).toInt(), DateTime.fromMillisecondsSinceEpoch(tk > 0 ? tk : mt), f[3] == 1, album, mt));
       }
     });
@@ -123,36 +123,80 @@ class DriveIndex {
 
   /// Taken dates for one folder: file name first, then the photo's EXIF / video's recorded date (read once,
   /// saved), then the YYYY-MM folder it sits in, then the file time.
-  static Future<void> _taken(String dir, List<List> files) async {
-    final need = <int>[];
-    for (var i = 0; i < files.length; i++) {
-      final t = dateFromName(files[i][0] as String);
-      files[i].add(t);
-      if (t == 0) need.add(i);
+  /// Quick pass while reading the drive: the date in the file name (0 = look inside the file later).
+  static void _nameDates(String dir, List<List> files) {
+    for (final f in files) {
+      final t = dateFromName(f[0] as String);
+      if (f.length > 4) { f[4] = t; } else { f.add(t); }
     }
-    if (need.isNotEmpty && Platform.isAndroid) {
-      try {
-        final r = ((await _ch.invokeMethod<List>('taken', {'paths': [for (final i in need) '$dir/${files[i][0]}']})) ?? []);
-        for (var k = 0; k < need.length && k < r.length; k++) { files[need[k]][4] = (r[k] as num).toInt(); }
-      } catch (_) {}
-    }
+    _folderMonth(dir, files, final_: false);
+  }
+
+  /// A file in a YYYY-MM folder that says another month was copied later: trust the folder.
+  static void _folderMonth(String dir, List<List> files, {required bool final_}) {
     final fm = RegExp(r'/((?:19|20)\d{2})-(0[1-9]|1[0-2])$').firstMatch(dir);
-    if (fm != null) {
-      final y = int.parse(fm[1]!), mo = int.parse(fm[2]!);
-      for (final f in files) {
-        final t = f[4] as int;
-        final d = DateTime.fromMillisecondsSinceEpoch(t > 0 ? t : (f[2] as int));
-        if (d.year != y || d.month != mo) f[4] = DateTime(y, mo, 15).millisecondsSinceEpoch; // copied later: trust the folder
+    if (fm == null) return;
+    final y = int.parse(fm[1]!), mo = int.parse(fm[2]!);
+    for (final f in files) {
+      final t = f[4] as int;
+      if (t == 0 && !final_) continue; // still to be looked up
+      final d = DateTime.fromMillisecondsSinceEpoch(t > 0 ? t : (f[2] as int));
+      if (d.year != y || d.month != mo) f[4] = DateTime(y, mo, 15).millisecondsSinceEpoch;
+    }
+  }
+
+  bool get needsDates => dirs.values.any((e) => e.$2.any((f) => f.length > 4 && f[4] == 0));
+
+  /// Second pass, in the background: the photo's own date (EXIF) / the video's recorded date for files whose
+  /// name has none. Saved, so it happens once per file. [update] gets the re-sorted list now and then.
+  static Future<DriveIndex> fillDates(String root, DriveIndex idx, bool Function() alive, void Function(DriveIndex) update) async {
+    if (!Platform.isAndroid) return idx;
+    var last = DateTime.now();
+    var changed = false;
+    for (final entry in idx.dirs.entries) {
+      if (!alive()) break;
+      final files = entry.value.$2;
+      final need = [for (var i = 0; i < files.length; i++) if (files[i].length > 4 && files[i][4] == 0) i];
+      for (var k = 0; k < need.length && alive(); k += 40) {
+        final part = need.sublist(k, (k + 40).clamp(0, need.length));
+        try {
+          final r = ((await _ch.invokeMethod<List>('taken', {'paths': [for (final i in part) '${entry.key}/${files[i][0]}']})) ?? []);
+          for (var j = 0; j < part.length && j < r.length; j++) {
+            final t = (r[j] as num).toInt();
+            files[part[j]][4] = t > 0 ? t : -1; // -1: looked, no date inside → file time
+          }
+          changed = true;
+        } catch (_) { return idx; }
+      }
+      _folderMonth(entry.key, files, final_: true);
+      if (changed && DateTime.now().difference(last).inSeconds >= 4) {
+        last = DateTime.now();
+        idx = _fromDirs(root, idx.dirs);
+        update(idx);
       }
     }
+    if (changed) {
+      idx = _fromDirs(root, idx.dirs);
+      _cache[root] = idx;
+      await idx._save(root);
+      update(idx);
+    }
+    return idx;
+  }
+
+  Future<void> _save(String root) async {
+    try {
+      await (await _file(root)).writeAsString(jsonEncode({'dirs': dirs.map((k, v) => MapEntry(k, [v.$1, v.$2, v.$3]))}));
+    } catch (_) {}
   }
 
   /// Read the drive. Folders whose date did not change since last time are taken from the saved list
   /// (no reading at all); [full] reads everything again.
-  static Future<DriveIndex> load(String root, {bool full = false, void Function(int)? progress}) async {
+  static Future<DriveIndex> load(String root, {bool full = false, void Function(int)? progress, void Function(DriveIndex)? partial}) async {
     final old = full ? const <String, (int, List<List>, List<String>)>{} : ((await saved(root))?.dirs ?? const {});
     final dirs = <String, (int, List<List>, List<String>)>{};
     var n = 0;
+    var shown = DateTime.now();
     Future<void> walk(String path) async {
       int mt;
       try { mt = (await Directory(path).stat()).modified.millisecondsSinceEpoch; } catch (_) { return; }
@@ -177,20 +221,23 @@ class DriveIndex {
             }
           }
         } catch (_) {}
-        await _taken(path, files);
+        _nameDates(path, files);
         e = (mt, files, subs);
       }
       dirs[path] = e;
       n += e.$2.length;
       progress?.call(n);
+      // show what is found so far (the grid fills while the drive is read)
+      if (partial != null && n > 0 && DateTime.now().difference(shown).inMilliseconds > 1500) {
+        shown = DateTime.now();
+        partial(_fromDirs(root, Map.of(dirs)));
+      }
       for (final d in e.$3) { await walk('$path/$d'); }
     }
     await walk(root);
     final idx = _fromDirs(root, dirs);
     _cache[root] = idx;
-    try {
-      await (await _file(root)).writeAsString(jsonEncode({'dirs': dirs.map((k, v) => MapEntry(k, [v.$1, v.$2, v.$3]))}));
-    } catch (_) {}
+    await idx._save(root);
     return idx;
   }
 }
@@ -393,6 +440,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
   int found = 0;
   bool access = true;
   bool checking = false; // quietly re-checking the drive for changes
+  bool dating = false; // reading the taken dates inside files (once)
   PhoneVol? vol;
   bool _alive = true;
 
@@ -419,12 +467,20 @@ class _DriveBrowserState extends State<DriveBrowser> {
     // 2) re-check: only folders that changed are read again
     var last = DateTime(2000);
     final r = await DriveIndex.load(widget.root, full: full, progress: (n) {
-      if (idx == null && mounted && DateTime.now().difference(last).inMilliseconds > 200) { last = DateTime.now(); setState(() => found = n); }
-    });
+      if (mounted && DateTime.now().difference(last).inMilliseconds > 200) { last = DateTime.now(); setState(() => found = n); }
+    }, partial: (p) { if (mounted && (idx == null || saved == null)) setState(() => idx = p); });
     if (!mounted) return;
     setState(() { idx = r; checking = false; });
-    // 3) previews for everything, in the background, newest first
-    LocalThumbs.warm(r.all, () => _alive && mounted);
+    // 3) exact dates from inside the files (once), then previews for everything, newest first — both in the background
+    if (r.needsDates) {
+      setState(() => dating = true);
+      final d = await DriveIndex.fillDates(widget.root, r, () => _alive && mounted, (x) { if (mounted) setState(() => idx = x); });
+      if (!mounted) return;
+      setState(() => dating = false);
+      LocalThumbs.warm(d.all, () => _alive && mounted);
+    } else {
+      LocalThumbs.warm(r.all, () => _alive && mounted);
+    }
   }
 
   /// The drive card on top: size, what is on it, quick actions
@@ -468,9 +524,12 @@ class _DriveBrowserState extends State<DriveBrowser> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(total > 0 ? '${fmtSize(free)} free of ${fmtSize(total)}' : 'USB drive', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+              if (checking || dating)
+                Text(checking ? 'Checking the drive… ${found > 0 ? '$found found' : ''}' : 'Sorting by date taken…',
+                    style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
             ]),
           ),
-          if (checking) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
+          if (checking || dating) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
         ]),
         const SizedBox(height: 12),
         if (total > 0)
@@ -559,7 +618,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
                 Expanded(child: TabBarView(children: [
                 _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
                 _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
-                _wait((i) => _Albums(i, onDelete: _delete)),
+                _wait((i) => _Albums(i, root: widget.root, onDelete: _delete)),
                 LocalDriveScreen(name: widget.name, root: widget.root, embedded: true),
               ])),
               ]),
@@ -721,43 +780,148 @@ Future<bool> confirmLocalDelete(BuildContext context, int n) async =>
     ) ==
     true;
 
-class _Albums extends StatelessWidget {
+class _Albums extends StatefulWidget {
   final DriveIndex idx;
+  final String root;
   final Future<int> Function(Set<String>)? onDelete;
-  const _Albums(this.idx, {this.onDelete});
+  const _Albums(this.idx, {required this.root, this.onDelete});
+  @override
+  State<_Albums> createState() => _AlbumsState();
+}
+
+/// Album order / hidden albums of a drive, kept on the phone
+class DriveAlbumView {
+  static String _k(String root) => 'drive_albums_${sha1.convert(utf8.encode(root))}';
+  static Future<(List<String>, Set<String>)> load(String root) async {
+    try {
+      final j = jsonDecode((await SharedPreferences.getInstance()).getString(_k(root)) ?? '{}') as Map;
+      return ((j['order'] as List? ?? []).cast<String>(), (j['hidden'] as List? ?? []).cast<String>().toSet());
+    } catch (_) {
+      return (<String>[], <String>{});
+    }
+  }
+  static Future<void> save(String root, List<String> order, Set<String> hidden) async =>
+      (await SharedPreferences.getInstance()).setString(_k(root), jsonEncode({'order': order, 'hidden': hidden.toList()}));
+}
+
+class _AlbumsState extends State<_Albums> {
+  List<String> order = [];
+  Set<String> hidden = {};
+
+  @override
+  void initState() {
+    super.initState();
+    DriveAlbumView.load(widget.root).then((v) { if (mounted) setState(() { order = v.$1; hidden = v.$2; }); });
+  }
+
+  /// your order first, then the rest newest first
+  List<MapEntry<String, List<LocalMedia>>> _sorted({bool all = false}) {
+    final l = widget.idx.albums.entries.toList()..sort((a, b) => b.value.first.date.compareTo(a.value.first.date));
+    final pos = {for (var i = 0; i < order.length; i++) order[i]: i};
+    final mine = l.where((e) => pos.containsKey(e.key)).toList()..sort((a, b) => pos[a.key]!.compareTo(pos[b.key]!));
+    final rest = l.where((e) => !pos.containsKey(e.key));
+    return [...mine, ...rest].where((e) => all || !hidden.contains(e.key)).toList();
+  }
+
+  Future<void> _arrange() async {
+    final list = _sorted(all: true).map((e) => e.key).toList();
+    final hid = Set<String>.of(hidden);
+    final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => StatefulBuilder(
+      builder: (ctx, set) => Scaffold(
+        appBar: AppBar(title: const Text('Arrange albums'), actions: [
+          Padding(padding: const EdgeInsets.only(right: 8), child: FilledButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.check_rounded), label: const Text('Save'))),
+        ]),
+        body: Column(children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Text('Hold ☰ and drag — the top ones show first. Tap 👁 to hide an album (nothing is deleted).', style: TextStyle(fontSize: 12.5, color: Colors.grey)),
+          ),
+          Expanded(
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              itemCount: list.length,
+              onReorder: (a, b) => set(() => list.insert(b > a ? b - 1 : b, list.removeAt(a))),
+              itemBuilder: (_, i) {
+                final name = list[i];
+                final items = widget.idx.albums[name] ?? const [];
+                final off = hid.contains(name);
+                return Opacity(
+                  key: ValueKey(name),
+                  opacity: off ? .45 : 1,
+                  child: ListTile(
+                    leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 48, height: 48, child: items.isEmpty ? null : LocalThumb(items.first))),
+                    title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, decoration: off ? TextDecoration.lineThrough : null)),
+                    subtitle: Text('${items.length} items${off ? ' · hidden' : ''}'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(icon: Icon(off ? Icons.visibility_off_rounded : Icons.visibility_rounded), onPressed: () => set(() => off ? hid.remove(name) : hid.add(name))),
+                      PopupMenuButton<String>(
+                        onSelected: (v) => set(() { list.remove(name); v == 'top' ? list.insert(0, name) : list.add(name); }),
+                        itemBuilder: (_) => const [PopupMenuItem(value: 'top', child: Text('Move to top')), PopupMenuItem(value: 'end', child: Text('Move to bottom'))],
+                      ),
+                      ReorderableDragStartListener(index: i, child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle_rounded))),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+    )));
+    if (ok != true) return;
+    await DriveAlbumView.save(widget.root, list, hid);
+    if (mounted) setState(() { order = list; hidden = hid; });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final albums = idx.albums.entries.toList()..sort((a, b) => b.value.first.date.compareTo(a.value.first.date));
-    if (albums.isEmpty) return const Center(child: Text('No albums on this drive'));
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: Screen.wide(context) ? 200 : 170, mainAxisSpacing: 14, crossAxisSpacing: 12, childAspectRatio: .8),
-      itemCount: albums.length,
-      itemBuilder: (_, i) {
-        final a = albums[i];
-        final photos = a.value.where((m) => !m.video).length;
-        return InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => StatefulBuilder(
-                builder: (ctx, set) => Scaffold(
-                  appBar: AppBar(title: Text(a.key)),
-                  body: MediaGrid(
-                    items: idx.albums[a.key] ?? const [],
-                    empty: 'This album is empty now',
-                    onDelete: onDelete == null ? null : (p) async { final n = await onDelete!(p); set(() {}); return n; },
-                  ),
-                ),
-              ))),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: LocalThumb(a.value.first))),
-            const SizedBox(height: 6),
-            Text(a.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text('$photos photos · ${a.value.length - photos} videos · ${fmtSize(DriveIndex.bytesOf(a.value))}',
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+    final albums = _sorted();
+    if (widget.idx.albums.isEmpty) return const Center(child: Text('No albums on this drive'));
+    final onDelete = widget.onDelete;
+    final idx = widget.idx;
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 12, 0),
+          child: Row(children: [
+            Text('${albums.length} albums${hidden.isNotEmpty ? ' · ${hidden.length} hidden' : ''}', style: TextStyle(color: Theme.of(context).hintColor)),
+            const Spacer(),
+            FilledButton.tonalIcon(onPressed: _arrange, icon: const Icon(Icons.swap_vert_rounded, size: 18), label: const Text('Arrange & hide')),
           ]),
-        );
-      },
-    );
+        ),
+      ),
+      SliverPadding(
+        padding: const EdgeInsets.all(12),
+        sliver: SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: Screen.wide(context) ? 200 : 170, mainAxisSpacing: 14, crossAxisSpacing: 12, childAspectRatio: .8),
+          itemCount: albums.length,
+          itemBuilder: (_, i) {
+            final a = albums[i];
+            final photos = a.value.where((m) => !m.video).length;
+            return InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => StatefulBuilder(
+                    builder: (ctx, set) => Scaffold(
+                      appBar: AppBar(title: Text(a.key)),
+                      body: MediaGrid(
+                        items: idx.albums[a.key] ?? const [],
+                        empty: 'This album is empty now',
+                        onDelete: onDelete == null ? null : (p) async { final n = await onDelete(p); set(() {}); return n; },
+                      ),
+                    ),
+                  ))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: LocalThumb(a.value.first))),
+                const SizedBox(height: 6),
+                Text(a.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text('$photos photos · ${a.value.length - photos} videos · ${fmtSize(DriveIndex.bytesOf(a.value))}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+              ]),
+            );
+          },
+        ),
+      ),
+    ]);
   }
 }
 

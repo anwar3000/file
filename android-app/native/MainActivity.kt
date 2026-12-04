@@ -118,7 +118,7 @@ class MainActivity : FlutterActivity() {
                     "taken" -> {   // when each photo / video was taken (EXIF DateTimeOriginal / video date), 0 if unknown
                         val paths = call.argument<List<String>>("paths") ?: emptyList()
                         Thread {
-                            val out = paths.map { p ->
+                            val out = paths.parallelStream().map { p ->
                                 try {
                                     val ext = p.substringAfterLast('.', "").lowercase()
                                     if (ext in setOf("mp4", "mov", "m4v", "3gp", "mkv", "insv", "mts", "m2ts", "avi", "webm")) {
@@ -140,7 +140,7 @@ class MainActivity : FlutterActivity() {
                                         if (t > 315532800000L) t else 0L
                                     }
                                 } catch (_: Throwable) { 0L }
-                            }
+                            }.collect(java.util.stream.Collectors.toList())   // 2-4 files at once, order kept
                             main.post { result.success(out) }
                         }.start()
                     }
