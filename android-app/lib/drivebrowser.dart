@@ -20,6 +20,7 @@ import 'backup.dart';
 import 'theme.dart';
 import 'uploads.dart';
 import 'usb.dart' show UsbBackup;
+import 'import.dart';
 import 'videoplayer.dart';
 
 // ======================= what is on the drive =======================
@@ -96,6 +97,7 @@ class DriveIndex {
   }
 
   static final Map<String, DriveIndex> _cache = {}; // per drive, until "refresh"
+  static DriveIndex? cached(String root) => _cache[root];
 
   /// Album of a file from its folders — the same layout Pi Cloud uses:
   ///   Camera Backup/<phone>/<album>/<YYYY-MM>/x   ·   Camera Import/<device>/<Photos|Videos>/<YYYY-MM>/x
@@ -553,7 +555,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
         Row(children: [
           act(Icons.phone_android_rounded, 'Copy phone here', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen()))),
           const SizedBox(width: 8),
-          act(Icons.sd_card_rounded, 'From camera', () => Navigator.push(context, MaterialPageRoute(builder: (_) => DrivesScreen(to: widget.root)))),
+          act(Icons.sd_card_rounded, 'From camera', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportScreen(to: widget.root)))),
           const SizedBox(width: 8),
           act(Icons.eject_rounded, 'Eject', () => ejectDrive(context, widget.name)),
         ]),
@@ -1266,3 +1268,8 @@ class _DrivesScreenState extends State<DrivesScreen> {
     );
   }
 }
+
+// shared with the Import page
+const mediaPhotoExt = _photoExt;
+const mediaVideoExt = _videoExt;
+const mediaSkipDirs = _skip;

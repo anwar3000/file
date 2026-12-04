@@ -8,6 +8,7 @@ import 'api.dart';
 import 'backup.dart';
 import 'drivebrowser.dart';
 import 'duplicates.dart';
+import 'import.dart';
 import 'localdrive.dart';
 import 'netimg.dart';
 import 'perf.dart';
@@ -71,7 +72,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
     super.initState();
     Favorites.I.load();
     _refresh();
-    _vols();
+    _firstLook();
     _vt = Timer.periodic(const Duration(seconds: 6), (_) => _vols());
   }
 
@@ -83,7 +84,17 @@ class _HomeDashboardState extends State<HomeDashboard> {
 
   Future<void> _vols() async {
     final v = (await PhoneVol.list()).where((x) => !x.primary).toList();
-    if (mounted && v.map((x) => x.path).join() != usb.map((x) => x.path).join()) setState(() => usb = v);
+    if (!mounted || v.map((x) => x.path).join() == usb.map((x) => x.path).join()) return;
+    // something new plugged in (not on the first look): offer the Import page
+    if (_looked) {
+      for (final n in v.where((x) => !usb.any((o) => o.path == x.path))) { ImportScreen.offer(context, n.name); break; }
+    }
+    setState(() => usb = v);
+  }
+  bool _looked = false;
+  Future<void> _firstLook() async {
+    await _vols();
+    _looked = true;
   }
 
   // ---------- USB drives plugged in (phone or server): always on top ----------
@@ -120,13 +131,12 @@ class _HomeDashboardState extends State<HomeDashboard> {
         Row(children: [
           const Padding(padding: EdgeInsets.only(left: 4), child: Text('PLUGGED IN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 1.2, fontSize: 12))),
           const Spacer(),
-          if (usb.length > 1)
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DrivesScreen())),
-              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-              label: const Text('Camera → drive'),
-            ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF9A3412), visualDensity: VisualDensity.compact),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportScreen())),
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Import / back up', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
         ]),
         const SizedBox(height: 6),
         for (final v in usb) ...[
