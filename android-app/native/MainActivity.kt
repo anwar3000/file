@@ -115,6 +115,16 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(out)
                     }
+                    "eject" -> {   // write everything out to the drives, then Android's storage page (apps can't unmount drives themselves)
+                        Thread {
+                            try { Runtime.getRuntime().exec(arrayOf("sync")).waitFor() } catch (_: Exception) {}
+                            main.post {
+                                try { startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+                                catch (_: Exception) { try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {} }
+                                result.success(true)
+                            }
+                        }.start()
+                    }
                     "usbScan" -> {   // every file in a picked folder / card
                         val u = Uri.parse(call.argument<String>("uri"))
                         io.execute {

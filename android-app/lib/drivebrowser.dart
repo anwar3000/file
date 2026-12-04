@@ -11,11 +11,15 @@ import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'docs.dart';
 import 'localdrive.dart';
+import 'backup.dart';
 import 'theme.dart';
+import 'uploads.dart';
+import 'usb.dart' show UsbBackup;
 import 'videoplayer.dart';
 
 // ======================= what is on the drive =======================
@@ -262,12 +266,49 @@ class _LocalThumbState extends State<LocalThumb> {
   }
 }
 
+/// Safely remove a drive plugged into the phone. Android doesn't let apps unmount drives themselves, so:
+/// make sure nothing is still being written, write everything out to the drive, then open Android's storage page
+/// where one tap on "Unmount" finishes it.
+Future<void> ejectDrive(BuildContext context, String name) async {
+  if (Transfer.I.active) {
+    await showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 34),
+        title: const Text('Something is still copying'),
+        content: const Text('Wait until it finishes, or tap Stop first — unplugging now can damage the drive.'),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+      ),
+    );
+    return;
+  }
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.eject_rounded, color: Color(0xFFF97316), size: 36),
+      title: Text('Eject $name'),
+      content: const Text('Pi Cloud writes everything out to the drive now. Then Android’s storage page opens: '
+          'tap the USB drive → “Unmount” (or “Eject”), and unplug it when it says it is safe.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.eject_rounded), label: const Text('Eject')),
+      ],
+    ),
+  );
+  if (go != true) return;
+  try { await const MethodChannel('picloud/bg').invokeMethod('eject'); } catch (_) {}
+}
+
 /// Open the USB drive / SD card plugged into this phone (asks which one if there are several). Works without internet.
 Future<void> openUsbDrive(BuildContext context) async {
   final vols = (await PhoneVol.list()).where((v) => !v.primary).toList();
   if (!context.mounted) return;
   if (vols.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No USB drive or SD card found — plug one into the phone')));
+    return;
+  }
+  if (vols.length > 1) {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const DrivesScreen()));
     return;
   }
   var v = vols.first;
@@ -342,9 +383,10 @@ class _DriveBrowserState extends State<DriveBrowser> {
     LocalThumbs.warm(r.all, () => _alive && mounted);
   }
 
-  Widget _usage(DriveIndex i) {
+  /// The drive card on top: size, what is on it, quick actions
+  Widget _header(DriveIndex? i) {
     final v = vol;
-    final p = i.photoBytes, vd = i.videoBytes;
+    final p = i?.photoBytes ?? 0, vd = i?.videoBytes ?? 0;
     final total = v?.total ?? 0, free = v?.free ?? 0;
     final used = total > 0 ? total - free : p + vd;
     final other = (used - p - vd).clamp(0, used);
@@ -352,12 +394,41 @@ class _DriveBrowserState extends State<DriveBrowser> {
     Widget key(Color c, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
           Container(width: 9, height: 9, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3))),
           const SizedBox(width: 4),
-          Text(t, style: const TextStyle(fontSize: 11.5)),
+          Text(t, style: const TextStyle(fontSize: 11.5, color: Colors.white)),
         ]);
-    const cp = Color(0xFF3B82F6), cv = Color(0xFF8B5CF6), co = Color(0xFFF59E0B);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+    Widget act(IconData ic, String t, VoidCallback f) => Expanded(
+          child: TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.white.withOpacity(.12),
+                padding: const EdgeInsets.symmetric(vertical: 10), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+            onPressed: f,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(ic, size: 20), const SizedBox(height: 2), Text(t, style: const TextStyle(fontSize: 11))]),
+          ),
+        );
+    const cp = Color(0xFF60A5FA), cv = Color(0xFFC084FC), co = Color(0xFFFCD34D);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(colors: [Color(0xFFEA580C), Color(0xFF9A3412), Color(0xFF431407)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 44, height: 44,
+            decoration: BoxDecoration(color: Colors.white.withOpacity(.16), borderRadius: BorderRadius.circular(14)),
+            child: const Icon(Icons.usb_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(total > 0 ? '${fmtSize(free)} free of ${fmtSize(total)}' : 'USB drive', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+            ]),
+          ),
+          if (checking) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
+        ]),
+        const SizedBox(height: 12),
         if (total > 0)
           ClipRRect(
             borderRadius: BorderRadius.circular(5),
@@ -365,21 +436,32 @@ class _DriveBrowserState extends State<DriveBrowser> {
               height: 8,
               child: Row(children: [
                 seg(p, cp), seg(vd, cv), seg(other, co),
-                Expanded(flex: (free * 1000 ~/ total).clamp(1, 1000), child: Container(color: Colors.grey.withOpacity(.2))),
+                Expanded(flex: (free * 1000 ~/ total).clamp(1, 1000), child: Container(color: Colors.white.withOpacity(.18))),
               ]),
             ),
           ),
-        const SizedBox(height: 5),
+        const SizedBox(height: 6),
         Wrap(spacing: 12, runSpacing: 2, children: [
-          key(cp, 'Photos ${fmtSize(p)}'),
-          key(cv, 'Videos ${fmtSize(vd)}'),
+          key(cp, i == null ? 'Photos …' : '${i.photos.length} photos · ${fmtSize(p)}'),
+          key(cv, i == null ? 'Videos …' : '${i.videos.length} videos · ${fmtSize(vd)}'),
           if (total > 0) key(co, 'Other ${fmtSize(other)}'),
-          if (total > 0) key(Colors.grey.withOpacity(.4), 'Free ${fmtSize(free)} of ${fmtSize(total)}'),
-          if (checking) const Text('· checking for changes…', style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          act(Icons.phone_android_rounded, 'Copy phone here', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen()))),
+          const SizedBox(width: 8),
+          act(Icons.sd_card_rounded, 'From camera', () => Navigator.push(context, MaterialPageRoute(builder: (_) => DrivesScreen(to: widget.root)))),
+          const SizedBox(width: 8),
+          act(Icons.eject_rounded, 'Eject', () => ejectDrive(context, widget.name)),
         ]),
       ]),
     );
   }
+
+  Widget _pill(IconData ic, String t) => Tab(
+        height: 36,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(ic, size: 16), const SizedBox(width: 5), Flexible(child: Text(t, overflow: TextOverflow.ellipsis))]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -388,14 +470,11 @@ class _DriveBrowserState extends State<DriveBrowser> {
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.name),
-          actions: [IconButton(tooltip: 'Read the whole drive again', icon: const Icon(Icons.refresh_rounded), onPressed: () => _load(full: true))],
-          bottom: TabBar(isScrollable: false, tabs: [
-            Tab(icon: const Icon(Icons.photo_rounded), text: idx == null ? 'Photos' : 'Photos ${idx!.photos.length}'),
-            Tab(icon: const Icon(Icons.videocam_rounded), text: idx == null ? 'Videos' : 'Videos ${idx!.videos.length}'),
-            Tab(icon: const Icon(Icons.photo_album_rounded), text: idx == null ? 'Albums' : 'Albums ${idx!.albums.length}'),
-            const Tab(icon: Icon(Icons.folder_rounded), text: 'Files'),
-          ]),
+          title: const Text('USB drive'),
+          actions: [
+            IconButton(tooltip: 'Read the whole drive again', icon: const Icon(Icons.refresh_rounded), onPressed: () => _load(full: true)),
+            IconButton(tooltip: 'Eject', icon: const Icon(Icons.eject_rounded, color: Color(0xFFF97316)), onPressed: () => ejectDrive(context, widget.name)),
+          ],
         ),
         body: !access
             ? Center(
@@ -412,7 +491,27 @@ class _DriveBrowserState extends State<DriveBrowser> {
                 ),
               )
             : Column(children: [
-                if (idx != null) _usage(idx!),
+                _header(idx),
+                // pill tabs
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(.6), borderRadius: BorderRadius.circular(22)),
+                  child: TabBar(
+                    dividerColor: Colors.transparent,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicator: BoxDecoration(color: const Color(0xFFF97316), borderRadius: BorderRadius.circular(18)),
+                    labelColor: Colors.white,
+                    labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                    unselectedLabelStyle: const TextStyle(fontSize: 12.5),
+                    tabs: [
+                      _pill(Icons.photo_rounded, 'Photos'),
+                      _pill(Icons.videocam_rounded, 'Videos'),
+                      _pill(Icons.photo_album_rounded, idx == null ? 'Albums' : 'Albums ${idx!.albums.length}'),
+                      _pill(Icons.folder_rounded, 'Files'),
+                    ],
+                  ),
+                ),
                 Expanded(child: TabBarView(children: [
                 _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
                 _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
@@ -721,4 +820,241 @@ class _LocalViewerState extends State<LocalViewer> {
         shape: const CircleBorder(),
         child: IconButton(icon: Icon(ic, color: Colors.white, size: 30), onPressed: f),
       );
+}
+
+// ======================= every drive on the phone + camera / card → drive =======================
+class DrivesScreen extends StatefulWidget {
+  final String? to; // preselect the drive to copy into
+  const DrivesScreen({super.key, this.to});
+  @override
+  State<DrivesScreen> createState() => _DrivesScreenState();
+}
+
+class _DrivesScreenState extends State<DrivesScreen> {
+  List<PhoneVol> vols = [];
+  PhoneVol? from, to;
+  final dev = TextEditingController();
+  bool mediaOnly = true;
+  bool running = false, stop = false;
+  String status = '';
+  int done = 0, total = 0, copied = 0, skipped = 0, failed = 0;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _vols();
+    _t = Timer.periodic(const Duration(seconds: 5), (_) { if (!running) _vols(); });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _vols() async {
+    final v = (await PhoneVol.list()).where((x) => !x.primary).toList();
+    if (!mounted) return;
+    setState(() {
+      vols = v;
+      to = v.where((x) => x.path == (to?.path ?? widget.to)).firstOrNull ?? (v.length > 1 ? v.reduce((a, b) => a.total >= b.total ? a : b) : null);
+      from = v.where((x) => x.path == from?.path && x.path != to?.path).firstOrNull ?? v.where((x) => x.path != to?.path).firstOrNull;
+    });
+    if (from != null && dev.text.isEmpty) _detect();
+  }
+
+  /// guess the camera from its files (DJI, Insta360, GoPro…); remembered per card
+  Future<void> _detect() async {
+    final f = from;
+    if (f == null) return;
+    final p = await SharedPreferences.getInstance();
+    final saved = p.getString('cam_${f.path}');
+    if (saved != null) { if (mounted) setState(() => dev.text = saved); return; }
+    final idx = await DriveIndex.load(f.path);
+    if (mounted && from?.path == f.path) setState(() => dev.text = UsbBackup.detect(idx.all.take(400).map((m) => m.path.substring(f.path.length)).toList(), f.name));
+  }
+
+  Future<void> _run() async {
+    final f = from, t = to;
+    if (f == null || t == null || f.path == t.path) return;
+    final device = (dev.text.trim().isEmpty ? 'Camera' : dev.text.trim()).replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
+    (await SharedPreferences.getInstance()).setString('cam_${f.path}', device);
+    setState(() { running = true; stop = false; done = total = copied = skipped = failed = 0; status = 'Finding files…'; });
+    final files = <(File, int, DateTime)>[];
+    await for (final e in Directory(f.path).list(recursive: true, followLinks: false).handleError((_) {})) {
+      if (e is! File) continue;
+      final rel = e.path.substring(f.path.length + 1);
+      if (rel.split('/').any((x) => x.startsWith('.') || _skip.contains(x.toLowerCase()))) continue;
+      final ext = rel.contains('.') ? rel.split('.').last.toLowerCase() : '';
+      if (mediaOnly && !_photoExt.contains(ext) && !_videoExt.contains(ext)) continue;
+      try { final st = await e.stat(); files.add((e, st.size, st.modified)); } catch (_) {}
+    }
+    total = files.length;
+    await Transfer.track('Importing $device → ${t.name}', () async {
+      for (final (src, size, date) in files) {
+        if (stop) break;
+        final name = src.path.split('/').last;
+        final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+        final kind = _videoExt.contains(ext) ? 'Videos' : _photoExt.contains(ext) ? 'Photos' : 'Other files';
+        final dir = Directory('${t.path}/Camera Import/$device/$kind/${date.year}-${date.month.toString().padLeft(2, '0')}');
+        if (mounted) setState(() => status = name);
+        try {
+          await dir.create(recursive: true);
+          var dst = File('${dir.path}/$name');
+          if (await dst.exists()) {
+            if (await dst.length() == size) { skipped++; done++; continue; } // already copied
+            final dot = name.lastIndexOf('.');
+            var k = 1;
+            do { dst = File('${dir.path}/${dot > 0 ? '${name.substring(0, dot)} ($k)${name.substring(dot)}' : '$name ($k)'}'); k++; } while (await dst.exists());
+          }
+          final part = File('${dir.path}/.${dst.path.split('/').last}.picloud-part');
+          await src.copy(part.path);
+          await part.rename(dst.path);
+          try { await dst.setLastModified(date); } catch (_) {}
+          Transfer.I.addBytes(size);
+          copied++;
+        } catch (_) {
+          failed++;
+        }
+        done++;
+        if (mounted) setState(() {});
+      }
+    }, onStop: () async { stop = true; });
+    if (!mounted) return;
+    setState(() {
+      running = false;
+      status = stop ? 'Stopped — $copied copied.' : '✓ $copied copied · $skipped already there${failed > 0 ? ' · $failed failed' : ''}. Nothing was deleted from ${f.name}.';
+    });
+  }
+
+  Widget _card(PhoneVol v) {
+    final used = v.total - v.free;
+    final pct = v.total > 0 ? used / v.total : 0.0;
+    return Container(
+      width: 280,
+      margin: const EdgeInsets.only(right: 10, bottom: 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: const LinearGradient(colors: [Color(0xFFEA580C), Color(0xFF7C2D12)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.usb_rounded, color: Colors.white),
+          const SizedBox(width: 8),
+          Expanded(child: Text(v.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+          IconButton(tooltip: 'Eject', visualDensity: VisualDensity.compact, icon: const Icon(Icons.eject_rounded, color: Colors.white),
+              onPressed: running ? null : () => ejectDrive(context, v.name)),
+        ]),
+        const SizedBox(height: 6),
+        ClipRRect(borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(value: pct, minHeight: 7, color: Colors.white, backgroundColor: Colors.white.withOpacity(.2))),
+        const SizedBox(height: 5),
+        Text('${fmtSize(v.free)} free of ${fmtSize(v.total)}${v.readOnly ? ' · read only' : ''}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        const Spacer(),
+        FilledButton.tonalIcon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.white.withOpacity(.16), foregroundColor: Colors.white),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DriveBrowser(name: v.name, root: v.path))),
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: const Text('Open'),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final can = from != null && to != null && from!.path != to!.path && !(to!.readOnly);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Drives on this phone')),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        if (vols.isEmpty)
+          const Padding(padding: EdgeInsets.all(24), child: Text('No USB drive, SD card or camera found. Plug one in (a USB hub lets you connect two).', textAlign: TextAlign.center)),
+        if (vols.isNotEmpty)
+          SizedBox(height: 170, child: ListView(scrollDirection: Axis.horizontal, children: [for (final v in vols) _card(v)])),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.swap_horiz_rounded, color: Color(0xFFF97316)),
+                SizedBox(width: 8),
+                Text('Camera / card → drive', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Copies straight from one drive to the other on this phone — no internet. Already copied files are skipped; nothing is deleted from the card.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(height: 12),
+              if (vols.length < 2)
+                const Text('Plug in both: the camera / SD card and the drive to copy into (use a USB hub).', style: TextStyle(color: Colors.orange))
+              else ...[
+                Row(children: [
+                  const SizedBox(width: 44, child: Text('From', style: TextStyle(fontWeight: FontWeight.w600))),
+                  Expanded(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: from?.path,
+                      items: [for (final v in vols) DropdownMenuItem(value: v.path, child: Text('${v.name}  ·  ${fmtSize(v.total - v.free)} used'))],
+                      onChanged: running ? null : (p) {
+                        setState(() { from = vols.firstWhere((x) => x.path == p); if (to?.path == p) to = vols.where((x) => x.path != p).firstOrNull; dev.clear(); });
+                        _detect();
+                      },
+                    ),
+                  ),
+                ]),
+                Row(children: [
+                  const SizedBox(width: 44, child: Text('To', style: TextStyle(fontWeight: FontWeight.w600))),
+                  Expanded(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: vols.any((x) => x.path == to?.path && x.path != from?.path) ? to?.path : null,
+                      items: [for (final v in vols.where((x) => x.path != from?.path)) DropdownMenuItem(value: v.path, child: Text('${v.name}  ·  ${fmtSize(v.free)} free'))],
+                      onChanged: running ? null : (p) => setState(() => to = vols.firstWhere((x) => x.path == p)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: dev,
+                  enabled: !running,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(labelText: 'Device (its folder on the drive)', border: OutlineInputBorder(), isDense: true),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: mediaOnly,
+                  onChanged: running ? null : (v) => setState(() => mediaOnly = v == true),
+                  title: const Text('Photos & videos only'),
+                ),
+                Text('Into: ${to?.name ?? '…'} / Camera Import / ${dev.text.isEmpty ? '<device>' : dev.text} / Photos | Videos / month',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                const SizedBox(height: 12),
+                if (running) ...[
+                  LinearProgressIndicator(value: total > 0 ? done / total : null, minHeight: 6, borderRadius: BorderRadius.circular(4)),
+                  const SizedBox(height: 6),
+                  Text('$done of $total · $copied copied · $skipped already there'),
+                  Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(onPressed: () => setState(() => stop = true), icon: const Icon(Icons.stop), label: const Text('Stop')),
+                ] else ...[
+                  if (status.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(status)),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFFF97316), padding: const EdgeInsets.symmetric(vertical: 14)),
+                      onPressed: can ? _run : null,
+                      icon: const Icon(Icons.download_rounded),
+                      label: Text(can ? 'Import ${from!.name} → ${to!.name}' : 'Pick two different drives', overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                ],
+              ],
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
 }

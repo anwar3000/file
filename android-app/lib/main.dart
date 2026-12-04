@@ -31,7 +31,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.18';
+const appVersion = '1.9.19';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -222,33 +222,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   ];
 
   void _openCloud(String p) {
-    if (homeShellKey.currentState?.isDrawerOpen == true) Navigator.of(context).pop();
     setState(() => tab = 0);
     WidgetsBinding.instance.addPostFrameCallback((_) => filesKey.currentState?.openPath(p));
   }
 
-  Widget _places({bool compact = false}) => ValueListenableBuilder<String>(
+  void _onTab(int i) => setState(() => tab = i);
+
+  /// the one side menu (rail on the big screen, full list in the drawer)
+  Widget _nav({required bool compact, bool inDrawer = false}) => ValueListenableBuilder<String>(
         valueListenable: filesPath,
-        builder: (_, cur, __) => PlacesList(
-          openCloud: _openCloud,
-          current: tab == 0 ? cur : '\u0000',
+        builder: (_, cur, __) => SideNav(
           compact: compact,
+          inDrawer: inDrawer,
+          tab: tab,
+          onTab: _onTab,
+          openCloud: _openCloud,
+          current: cur,
           onExpand: () => homeShellKey.currentState?.openDrawer(),
         ),
       );
 
-  Widget _drawer() => Drawer(
-        width: 290,
-        child: SafeArea(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Row(children: [O2Logo(size: 34), SizedBox(width: 10), Text('Places', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18))]),
-            ),
-            Expanded(child: _places()),
-          ]),
-        ),
-      );
+  Widget _drawer() => Drawer(width: 300, child: SafeArea(child: _nav(compact: false, inDrawer: true)));
 
   @override
   Widget build(BuildContext context) {
@@ -277,46 +271,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ]),
       );
     }
-    // Inner (big) screen: side rail
+    // Inner (big) screen: the side menu as a slim rail (full menu with names on very wide screens)
     final ext = Screen.extraWide(context);
     return Scaffold(
       key: homeShellKey,
-      drawer: _drawer(), // full Places list, slides over from the left
+      drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
       body: Row(children: [
-        NavigationRail(
-          extended: ext,
-          minExtendedWidth: 190,
-          selectedIndex: tab,
-          onDestinationSelected: (i) => setState(() => tab = i),
-          leading: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: ext
-                ? const Row(children: [
-                    O2Logo(size: 40),
-                    SizedBox(width: 10),
-                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                      Text('by Oxygen IoT', style: TextStyle(color: Brand.gold, fontSize: 11)),
-                    ]),
-                  ])
-                : const O2Logo(size: 40),
-          ),
-          trailing: Expanded(
-            child: LayoutBuilder(builder: (context, c) => Column(children: [
-              const SizedBox(height: 6),
-              const SizedBox(width: 40, child: Divider(height: 1)),
-              // Places: drives, favourites, phone drives — slim icons; tap ☰ (or long-press) for the full list
-              Expanded(child: ext ? _places() : _places(compact: true)),
-              // live server CPU / RAM / temperature as small rings (hidden if the screen is too short)
-              if (c.maxHeight > 300) ...[const SizedBox(height: 6), const RailLoad()],
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8, top: 4),
-                child: IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded), onPressed: () => signOut(context)),
-              ),
-            ])),
-          ),
-          destinations: [for (final d in _dest) NavigationRailDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: Text(d.$3))],
-        ),
+        SafeArea(right: false, child: SizedBox(width: ext ? 260 : 80, child: _nav(compact: !ext))),
         const VerticalDivider(width: 1),
         Expanded(child: OfflineFrame(child: body)),
       ]),

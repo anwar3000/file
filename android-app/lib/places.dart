@@ -3,25 +3,39 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
-import 'home.dart' show Favorites;
+import 'backup.dart';
 import 'drivebrowser.dart';
+import 'home.dart' show Favorites;
+import 'liveload.dart';
 import 'localdrive.dart';
+import 'main.dart' show signOut;
 import 'theme.dart';
 
-/// "Places": quick shortcuts on the left — Pi Cloud drives (USB disks on the server in orange), favourites,
-/// and this phone's storage + any USB drive / SD card plugged into the phone (found automatically).
-class PlacesList extends StatefulWidget {
-  final void Function(String path) openCloud; // open a Pi Cloud folder in Files
-  final String current; // path open in Files right now (highlighted)
-  /// slim icon column inside the side rail; tap the top button (or long-press any icon) for the full list
+/// The one side menu: Browse · Pi Cloud drives · This phone · Manage.
+/// [compact] = slim rail of icons (big screen); otherwise the full menu with names (drawer / extra-wide screen).
+class SideNav extends StatefulWidget {
   final bool compact;
+  final bool inDrawer; // close the drawer before doing anything
+  final int tab; // 0 Files · 1 Photos · 2 Server · 3 TV
+  final void Function(int tab) onTab;
+  final void Function(String path) openCloud;
+  final String current; // folder open in Files (highlighted)
   final VoidCallback? onExpand;
-  const PlacesList({super.key, required this.openCloud, this.current = '', this.compact = false, this.onExpand});
+  const SideNav({
+    super.key,
+    required this.compact,
+    this.inDrawer = false,
+    required this.tab,
+    required this.onTab,
+    required this.openCloud,
+    this.current = '',
+    this.onExpand,
+  });
   @override
-  State<PlacesList> createState() => _PlacesListState();
+  State<SideNav> createState() => _SideNavState();
 }
 
-class _PlacesListState extends State<PlacesList> with WidgetsBindingObserver {
+class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
   List<CloudItem> drives = [];
   List<PhoneVol> vols = [];
   Timer? _t;
@@ -32,8 +46,7 @@ class _PlacesListState extends State<PlacesList> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Favorites.I.load();
     _load();
-    // drives come and go (plugged / unplugged): look again every few seconds while this is shown
-    _t = Timer.periodic(const Duration(seconds: 6), (_) => _vols());
+    _t = Timer.periodic(const Duration(seconds: 6), (_) => _vols()); // drives plugged / unplugged
   }
 
   @override
@@ -56,134 +69,206 @@ class _PlacesListState extends State<PlacesList> with WidgetsBindingObserver {
 
   Future<void> _vols() async {
     final v = await PhoneVol.list();
-    if (mounted && (v.length != vols.length || v.map((x) => x.path).join() != vols.map((x) => x.path).join())) {
-      setState(() => vols = v);
-      // a USB disk plugged into the server shows up in the drives list too
+    final changed = v.map((x) => x.path).join() != vols.map((x) => x.path).join();
+    if (!mounted) return;
+    setState(() => vols = v);
+    if (changed) {
       try {
         final l = (await Api.I.list('')).where((d) => d.isDrive).toList();
         if (mounted) setState(() => drives = l);
       } catch (_) {}
-    } else if (mounted) {
-      setState(() => vols = v);
     }
   }
 
-  Widget _head(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-        child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .8, color: Colors.grey)),
-      );
+  // ---- actions (close the drawer first) ----
+  void _do(VoidCallback f) {
+    if (widget.inDrawer) Navigator.of(context).pop();
+    f();
+  }
 
-  Widget _tile({required IconData icon, required Color color, required String title, String? sub, bool on = false, required VoidCallback onTap}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-        child: ListTile(
-          dense: true,
-          visualDensity: const VisualDensity(vertical: -2),
-          selected: on,
-          selectedTileColor: Brand.gold.withOpacity(.14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          leading: Icon(icon, color: color, size: 22),
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: sub == null ? null : Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-          onTap: onTap,
-        ),
-      );
+  void _push(Widget Function() page) {
+    final nav = Navigator.of(context);
+    if (widget.inDrawer) nav.pop();
+    nav.push(MaterialPageRoute(builder: (_) => page())).then((_) => _vols());
+  }
 
-  void _openVol(PhoneVol v) => Navigator.push(context, MaterialPageRoute(
-      builder: (_) => v.primary ? LocalDriveScreen(name: 'Phone storage', root: v.path) : DriveBrowser(name: v.name, root: v.path))).then((_) => _vols());
+  void _openVol(PhoneVol v) => _push(() => v.primary ? LocalDriveScreen(name: 'Phone storage', root: v.path) : DriveBrowser(name: v.name, root: v.path));
 
-  /// One slim rail item: coloured icon + short name; long-press opens the full list
-  Widget _mini({required IconData icon, required Color color, required String label, required String tip, bool on = false, required VoidCallback onTap}) =>
-      Tooltip(
-        message: tip,
+  // ---- one item, two looks ----
+  Widget _item({required IconData icon, required Color color, required String label, String? sub, bool on = false,
+      required VoidCallback onTap, Widget? trailing}) {
+    final sel = Brand.gold.withOpacity(.18);
+    if (widget.compact) {
+      return Tooltip(
+        message: sub == null ? label : '$label · $sub',
         waitDuration: const Duration(milliseconds: 400),
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           onLongPress: widget.onExpand,
-          child: Container(
-            width: 60,
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            decoration: on ? BoxDecoration(color: Brand.gold.withOpacity(.16), borderRadius: BorderRadius.circular(12)) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, color: color, size: 20),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 48, height: 30,
+                decoration: BoxDecoration(color: on ? sel : Colors.transparent, borderRadius: BorderRadius.circular(15)),
+                child: Icon(icon, color: color, size: 21),
+              ),
               const SizedBox(height: 2),
-              Text(label, maxLines: 1, overflow: TextOverflow.clip, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600)),
+              SizedBox(
+                width: 70,
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 10, fontWeight: on ? FontWeight.w800 : FontWeight.w600)),
+              ),
             ]),
           ),
         ),
       );
-
-  String _short(String s) => s.length <= 7 ? s : '${s.substring(0, 6)}…';
-
-  Widget _compact(String cur) {
-    bool under(String p) => cur == p || cur.startsWith('$p/');
-    return SingleChildScrollView(
-      child: Column(children: [
-        IconButton(tooltip: 'Places', icon: const Icon(Icons.menu_open_rounded), onPressed: widget.onExpand),
-        _mini(icon: Icons.home_rounded, color: Brand.gold, label: 'Home', tip: 'Home', on: cur.isEmpty, onTap: () => widget.openCloud('')),
-        for (final d in drives)
-          _mini(
-            icon: d.kind == 'usb' ? Icons.usb_rounded : Icons.storage_rounded,
-            color: !d.ok ? Colors.red : d.kind == 'usb' ? const Color(0xFFF97316) : const Color(0xFF10B981),
-            label: _short(d.name),
-            tip: '${d.name} · ${d.ok ? '${fmtSize(d.free)} free' : 'not available'}',
-            on: under(d.path),
-            onTap: () => widget.openCloud(d.path),
-          ),
-        for (final p in Favorites.I.paths.take(4))
-          _mini(icon: Icons.star_rounded, color: Brand.gold, label: _short(p.split('/').last), tip: p, on: cur == p, onTap: () => widget.openCloud(p)),
-        const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: SizedBox(width: 36, child: Divider(height: 1))),
-        for (final v in vols)
-          _mini(
-            icon: v.primary ? Icons.smartphone_rounded : Icons.usb_rounded,
-            color: v.primary ? Colors.blueGrey : const Color(0xFFF97316),
-            label: v.primary ? 'Phone' : _short(v.name),
-            tip: '${v.primary ? 'Phone storage' : v.name} · ${fmtSize(v.free)} free',
-            onTap: () => _openVol(v),
-          ),
-      ]),
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      child: ListTile(
+        dense: true,
+        visualDensity: const VisualDensity(vertical: -2),
+        selected: on,
+        selectedTileColor: sel,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        leading: Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(color: color.withOpacity(.14), borderRadius: BorderRadius.circular(10)),
+          child: Icon(icon, color: color, size: 19),
+        ),
+        title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        subtitle: sub == null ? null : Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+        trailing: trailing,
+        onTap: onTap,
+      ),
     );
   }
+
+  Widget _section(String t) => widget.compact
+      ? Padding(
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+          child: Row(children: [
+            const Expanded(child: Divider(height: 1)),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 7.5, letterSpacing: .6, color: Colors.grey))),
+            const Expanded(child: Divider(height: 1)),
+          ]),
+        )
+      : Padding(
+          padding: const EdgeInsets.fromLTRB(22, 16, 16, 4),
+          child: Text(t.toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: .9, color: Colors.grey)),
+        );
+
+  String _short(String s) => s.length <= 9 ? s : '${s.substring(0, 8)}…';
 
   @override
   Widget build(BuildContext context) {
     final cur = widget.current;
-    if (widget.compact) return ListenableBuilder(listenable: Favorites.I, builder: (_, __) => _compact(cur));
-    bool under(String p) => cur == p || cur.startsWith('$p/');
-    return ListenableBuilder(
+    final t = widget.tab;
+    bool under(String p) => t == 0 && (cur == p || cur.startsWith('$p/'));
+    final usb = vols.where((v) => !v.primary).toList();
+    const green = Color(0xFF10B981), orange = Color(0xFFF97316);
+
+    final head = widget.compact
+        // the Menu button: on top, easy to find
+        ? Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: Column(children: [
+              Material(
+                color: Brand.gold.withOpacity(.16),
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: widget.onExpand,
+                  child: const SizedBox(width: 56, height: 44, child: Icon(Icons.menu_rounded, color: Brand.gold, size: 26)),
+                ),
+              ),
+              const SizedBox(height: 2),
+              const Text('Menu', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Brand.gold)),
+            ]),
+          )
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+            child: Row(children: [
+              const O2Logo(size: 36),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                  Text('by Oxygen IoT', style: TextStyle(color: Brand.gold, fontSize: 11)),
+                ]),
+              ),
+              if (widget.inDrawer) IconButton(tooltip: 'Close', icon: const Icon(Icons.menu_open_rounded), onPressed: () => Navigator.of(context).pop()),
+            ]),
+          );
+
+    final list = ListenableBuilder(
       listenable: Favorites.I,
-      builder: (context, _) => ListView(padding: const EdgeInsets.only(bottom: 16), children: [
-        _head('Pi Cloud'),
-        _tile(icon: Icons.home_rounded, color: Brand.gold, title: 'Home', on: cur.isEmpty, onTap: () => widget.openCloud('')),
+      builder: (context, _) => ListView(padding: EdgeInsets.zero, children: [
+        _section('Browse'),
+        _item(icon: Icons.home_rounded, color: Brand.gold, label: 'Home', on: t == 0 && cur.isEmpty, onTap: () => _do(() => widget.openCloud(''))),
+        _item(icon: Icons.photo_library_rounded, color: const Color(0xFFEC4899), label: 'Photos', on: t == 1, onTap: () => _do(() => widget.onTab(1))),
+        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 3, onTap: () => _do(() => widget.onTab(3))),
+        _section('Pi Cloud'),
         for (final d in drives)
-          _tile(
+          _item(
             icon: d.kind == 'usb' ? Icons.usb_rounded : Icons.storage_rounded,
-            color: !d.ok ? Colors.red : d.kind == 'usb' ? const Color(0xFFF97316) : const Color(0xFF10B981),
-            title: d.name,
+            color: !d.ok ? Colors.red : d.kind == 'usb' ? orange : green,
+            label: widget.compact ? _short(d.name) : d.name,
             sub: d.ok ? '${fmtSize(d.free)} free' : 'not available',
             on: under(d.path),
-            onTap: () => widget.openCloud(d.path),
+            onTap: () => _do(() => widget.openCloud(d.path)),
           ),
-        if (Favorites.I.paths.isNotEmpty) _head('Favourites'),
-        for (final p in Favorites.I.paths)
-          _tile(icon: Icons.star_rounded, color: Brand.gold, title: p.split('/').last, sub: p.split('/').first, on: cur == p, onTap: () => widget.openCloud(p)),
-        _head('On this phone'),
+        for (final p in Favorites.I.paths.take(widget.compact ? 4 : 20))
+          _item(icon: Icons.star_rounded, color: Brand.gold, label: widget.compact ? _short(p.split('/').last) : p.split('/').last,
+              sub: p.split('/').first, on: t == 0 && cur == p, onTap: () => _do(() => widget.openCloud(p))),
+        _section('This phone'),
         for (final v in vols)
-          _tile(
+          _item(
             icon: v.primary ? Icons.smartphone_rounded : Icons.usb_rounded,
-            color: v.primary ? Colors.blueGrey : const Color(0xFFF97316),
-            title: v.primary ? 'Phone storage' : v.name,
-            sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}${v.readOnly ? ' · read only' : ''}',
-            // USB drive / SD card: Photos · Videos · Albums · Files (offline). Phone storage: files (the phone's Gallery shows its photos)
+            color: v.primary ? Colors.blueGrey : orange,
+            label: v.primary ? (widget.compact ? 'Phone' : 'Phone storage') : (widget.compact ? _short(v.name) : v.name),
+            sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}',
             onTap: () => _openVol(v),
+            // safe removal of a plugged-in drive
+            trailing: v.primary ? null : IconButton(tooltip: 'Eject', icon: const Icon(Icons.eject_rounded, color: orange), onPressed: () => ejectDrive(context, v.name)),
           ),
-        if (vols.where((v) => !v.primary).isEmpty)
+        if (usb.length > 1)
+          _item(icon: Icons.swap_horiz_rounded, color: orange, label: widget.compact ? 'Drives' : 'Drives & transfer',
+              sub: '${usb.length} plugged in · camera → drive', onTap: () => _push(() => const DrivesScreen())),
+        if (usb.isNotEmpty && widget.compact)
+          _item(icon: Icons.eject_rounded, color: orange, label: 'Eject', sub: 'Safely remove a USB drive',
+              onTap: () => ejectDrive(context, usb.length == 1 ? usb.first.name : 'the drive')),
+        if (usb.isEmpty && !widget.compact)
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 2, 16, 0),
-            child: Text('Plug in a USB drive or SD card — it appears here.', style: TextStyle(fontSize: 11, color: Colors.grey)),
+            child: Text('Plug in a USB drive, SD card or camera — it appears here.', style: TextStyle(fontSize: 11, color: Colors.grey)),
           ),
+        _section('Manage'),
+        _item(icon: Icons.cloud_upload_rounded, color: const Color(0xFF3B82F6), label: 'Backup', sub: 'Phone → Pi Cloud / USB',
+            onTap: () => _push(() => const BackupScreen())),
+        _item(icon: Icons.dns_rounded, color: Colors.teal, label: 'Server', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
+        const SizedBox(height: 8),
       ]),
     );
+
+    return Column(children: [
+      head,
+      Expanded(child: list),
+      // server load + sign out
+      if (widget.compact)
+        (MediaQuery.sizeOf(context).height > 560 ? const Padding(padding: EdgeInsets.only(top: 6), child: RailLoad()) : const SizedBox.shrink())
+      else
+        const Padding(padding: EdgeInsets.fromLTRB(16, 6, 16, 0), child: StripLoad()),
+      if (widget.compact)
+        IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded, size: 20), onPressed: () => signOut(context))
+      else
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: ListTile(dense: true, leading: const Icon(Icons.logout_rounded), title: const Text('Sign out'), onTap: () => signOut(context)),
+        ),
+    ]);
   }
 }
