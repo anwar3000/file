@@ -74,6 +74,9 @@ class _ImportScreenState extends State<ImportScreen> {
   ({String dir, String from, String to, int size})? now;
   DateTime? started;
   int phoneBytes = 0;
+  bool pausedPhone = false;
+  /// phone copies: wait here while paused
+  Future<void> _gate() async { while (pausedPhone && !stop) { await Future.delayed(const Duration(milliseconds: 400)); } }
   Timer? _t;
   int _n = 0;
 
@@ -284,7 +287,7 @@ class _ImportScreenState extends State<ImportScreen> {
     final hdd = src!.substring(2);
     final sel = hddSel.toList();
     await (await SharedPreferences.getInstance()).setStringList('mirror_p_$hdd', sel);
-    setState(() { running = true; stop = false; ups = []; downTotal = downDone = downCopied = 0; copied = skipped = failed = 0; status = 'Looking at both sides…'; started = DateTime.now(); phoneBytes = 0; now = null; });
+    setState(() { running = true; stop = false; pausedPhone = false; ups = []; downTotal = downDone = downCopied = 0; copied = skipped = failed = 0; status = 'Looking at both sides…'; started = DateTime.now(); phoneBytes = 0; now = null; });
     // ↑ HDD → Pi Cloud (the upload queue skips what Pi Cloud already has)
     if (goUp && cloudDrive.isNotEmpty) {
       final items = <UpItem>[];
@@ -321,6 +324,7 @@ class _ImportScreenState extends State<ImportScreen> {
         }
         downTotal = todo.length;
         for (final (rel, size, mt) in todo) {
+          await _gate();
           if (stop) break;
           status = '↓ $rel';
           now = (dir: 'down', from: '$cloudDrive/$rel', to: '${_srcName(src!)}/$rel', size: size);
@@ -345,6 +349,7 @@ class _ImportScreenState extends State<ImportScreen> {
       if (phoneToHdd && hasPhoneImports && !stop) {
         final from = '$phoneImportRoot/Camera Import';
         await for (final e in Directory(from).list(recursive: true, followLinks: false).handleError((_) {})) {
+          await _gate();
           if (stop) break;
           if (e is! File) continue;
           final rel = e.path.substring(from.length + 1);
@@ -408,7 +413,7 @@ class _ImportScreenState extends State<ImportScreen> {
     final p = await SharedPreferences.getInstance();
     await p.setString('cam_$from', device);
     await p.setStringList('imp_dest_$from', dests.toList());
-    setState(() { running = true; stop = false; total = done = copied = skipped = failed = 0; ups = []; status = 'Finding files on the card…'; started = DateTime.now(); phoneBytes = 0; now = null; });
+    setState(() { running = true; stop = false; pausedPhone = false; total = done = copied = skipped = failed = 0; ups = []; status = 'Finding files on the card…'; started = DateTime.now(); phoneBytes = 0; now = null; });
     final files = <(File, int, DateTime)>[];
     await for (final e in Directory(from).list(recursive: true, followLinks: false).handleError((_) {})) {
       if (e is! File) continue;
@@ -443,6 +448,7 @@ class _ImportScreenState extends State<ImportScreen> {
       if (stop) break;
       await Transfer.track('Importing $device → ${t.name}', () async {
         for (final (srcF, size, date) in files) {
+          await _gate();
           if (stop) break;
           final name = srcF.path.split('/').last;
           final dir = Directory('${t.path}/Camera Import/$device/${kindOf(name)}/${month(date)}');
@@ -626,7 +632,8 @@ class _ImportScreenState extends State<ImportScreen> {
       }
       targets.add((Icons.cloud_sync_rounded, Brand.blue, 'Pi Cloud', pr, sub));
     }
-    final busy = running || srvRunning || (role == 'backup' && mq?['running'] == true);
+    final pausedNow = pausedPhone || (srvRunning && job?['paused'] == 1) || (role == 'backup' && ((mq?['job'] as Map?)?['paused'] == 1));
+    final busy = (running || srvRunning || (role == 'backup' && mq?['running'] == true)) && !pausedNow;
     Widget tile(IconData ic, Color c, String t, String sub, {double? p, Widget? extra}) => Container(
           width: 128,
           padding: const EdgeInsets.all(10),
@@ -691,7 +698,9 @@ class _ImportScreenState extends State<ImportScreen> {
   /// "what exactly is happening": direction, the file, from → to, this file's and the whole job's progress
   Widget _nowPanel(bool onPhone, Map<String, dynamic>? impJob) {
     String? dir, from, to, head, phase;
-    int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0;
+    int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0, youSkipped = 0;
+    bool paused = false;
+    String? kind; // server job to control: 'sync' or 'import'
     if (onPhone) {
       final n = now;
       if (!running) return const SizedBox.shrink();
@@ -703,6 +712,7 @@ class _ImportScreenState extends State<ImportScreen> {
       } else {
         files = total; doneN = done;
       }
+      paused = pausedPhone;
       final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
       speed = secs > 0 ? phoneBytes ~/ secs : 0;
       doneB = phoneBytes;
@@ -726,6 +736,9 @@ class _ImportScreenState extends State<ImportScreen> {
       } else {
         phase = ph == 'Comparing…' ? 'Comparing the HDD and Pi Cloud: listing the files on both sides…' : ph;
       }
+      kind = role == 'backup' ? 'sync' : 'import';
+      paused = j['paused'] == 1 || j['paused'] == true;
+      youSkipped = ((j['skippedByYou'] ?? 0) as num).toInt();
       files = ((j['files'] ?? 0) as num).toInt(); doneN = ((j['done'] ?? 0) as num).toInt();
       bytes = ((j['bytes'] ?? 0) as num).toInt(); doneB = ((j['doneBytes'] ?? 0) as num).toInt();
       speed = ((j['speed'] ?? 0) as num).toInt();
@@ -772,12 +785,67 @@ class _ImportScreenState extends State<ImportScreen> {
           Text([
             '$doneN of $files files',
             if (bytes > 0) '${fmtSize(doneB)} of ${fmtSize(bytes)}',
-            if (speed > 0) '${fmtSize(speed)}/s',
-            if (speed > 0 && bytes > doneB) _eta((bytes - doneB) / speed),
+            if (speed > 0 && !paused) '${fmtSize(speed)}/s',
+            if (speed > 0 && bytes > doneB && !paused) _eta((bytes - doneB) / speed),
+            if (youSkipped > 0) '$youSkipped skipped by you',
           ].join(' · '), style: w70),
         ],
+        // ---- step in ----
+        const SizedBox(height: 10),
+        if (paused)
+          const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('⏸ Paused — nothing is being copied', style: TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.w700))),
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          _ctlBtn(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, paused ? 'Resume' : 'Pause',
+              () => onPhone ? setState(() => pausedPhone = !pausedPhone) : _ctl(kind!, paused ? 'resume' : 'pause')),
+          if (!onPhone && dir != null) _ctlBtn(Icons.skip_next_rounded, 'Skip this file', () => _ctl(kind!, 'skipfile')),
+          if (!onPhone && role == 'backup') _ctlBtn(Icons.fast_forward_rounded, 'Skip this folder', () => _ctl(kind!, 'skipfolder')),
+          _ctlBtn(Icons.stop_rounded, 'Stop', () async {
+            final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+              title: const Text('Stop copying?'),
+              content: const Text('What is already copied stays. Start again any time — it carries on with what is missing.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep going')),
+                FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Stop')),
+              ],
+            ));
+            if (ok != true) return;
+            if (onPhone) { setState(() { stop = true; pausedPhone = false; }); } else { _ctl(kind!, 'stop'); }
+          }, danger: true),
+        ]),
+        if (!onPhone && dir != null)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Skipped files are not lost: they are offered again at the next sync / import.', style: TextStyle(color: Colors.white54, fontSize: 11)),
+          ),
       ]),
     );
+  }
+
+  Widget _ctlBtn(IconData ic, String label, VoidCallback onTap, {bool danger = false}) => OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: danger ? const Color(0xFFFCA5A5) : Colors.white,
+          side: BorderSide(color: danger ? const Color(0x88FCA5A5) : Colors.white38),
+          visualDensity: VisualDensity.compact,
+        ),
+        onPressed: onTap,
+        icon: Icon(ic, size: 18),
+        label: Text(label),
+      );
+
+  Future<void> _ctl(String kind, String what) async {
+    try {
+      await Api.I.post('job_ctl', {'kind': kind, 'do': what});
+      _snack(switch (what) {
+        'pause' => 'Pausing…',
+        'resume' => 'Going on',
+        'skipfile' => 'Skipping this file…',
+        'skipfolder' => 'Skipping the rest of this folder…',
+        _ => 'Stopping…',
+      });
+      _tick();
+    } on ApiError catch (e) {
+      _snack(e.message);
+    }
   }
 
   Widget _roleRow() => Padding(

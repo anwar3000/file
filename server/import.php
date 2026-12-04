@@ -67,12 +67,17 @@ foreach ($list as $li => $p) {
     $job['to'] = $target . '/' . substr($dir, strlen($destRoot) + 1) . '/' . basename($p);
     if (file_exists($dst)) $dst = unique_path($dst);
     $tmp = "$dst.picloud-part";
+    $skippedNow = false;
+    $c0 = job_ctl(imp_dir(), $job, $save);
+    if ($c0 === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; $job['doneBytes'] += $size; continue; }
     $in = @fopen($p, 'rb'); $out = $in ? @fopen($tmp, 'wb') : false;
     $ok = $in && $out;
     while ($ok && !feof($in)) {
         $b = fread($in, 4 << 20);
         if ($b === false || ($b !== '' && fwrite($out, $b) !== strlen($b))) { $ok = false; break; }
         $job['doneBytes'] += strlen($b);
+        $c = job_ctl(imp_dir(), $job, $save);
+        if ($c === 'skip') { $ok = false; $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['doneBytes'] = $job['curStart'] + $size; $skippedNow = true; break; }
         if (time() - $last >= 2) {
             $last = time(); $save();
             if (is_file($stopFile)) { fclose($in); fclose($out); @unlink($tmp); @unlink($stopFile); $end('Stopped'); }
@@ -84,6 +89,8 @@ foreach ($list as $li => $p) {
         if ($mt) @touch($dst, $mt);
         fp_put($dst, $fp);
         $job['copied']++;
+    } elseif ($skippedNow) {
+        @unlink($tmp);
     } else {
         @unlink($tmp); $job['errors']++;
     }

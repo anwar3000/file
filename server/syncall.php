@@ -25,7 +25,7 @@ foreach ($q['items'] as $i => list($pair, $name)) {
         $res();
     } catch (Throwable $e) { }
     $j = sync_job();
-    if (($j['phase'] ?? '') === 'Stopped') $fin('Stopped');
+    if (($j['phase'] ?? '') === 'Stopped') $fin('Stopped');   // "Skipped by you" just goes on with the next folder
     $q = load_json('sync/queue.json');
     $q['done'][] = ['name' => $name, 'phase' => $j['phase'] ?? '', 'toCloud' => $j['toCloud'] ?? 0, 'toDrive' => $j['toDrive'] ?? 0,
                     'review' => ($j['goneDrive'] ?? 0) + ($j['goneCloud'] ?? 0), 'errors' => $j['errors'] ?? 0];

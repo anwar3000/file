@@ -1182,7 +1182,7 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
             save_json('import/devices.json', $devs);
         }
     }
-    @unlink(imp_dir() . '/stop');
+    foreach (['stop', 'pause', 'skipfile'] as $f) @unlink(imp_dir() . "/$f");
     imp_save(['user' => $u['name'], 'src' => implode(' + ', $names), 'dest' => $target, 'all' => (bool)$all, 'started' => time(),
               'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
@@ -1255,6 +1255,26 @@ function sync_remember($u, $t, $auto = null, $dest = null) {
         + (isset($old['mirror']) ? ['mirror' => $old['mirror']] : []);
     save_json('sync/disks.json', $disks);
 }
+// ================= You can step in while a copy runs: pause / resume, skip this file, skip this folder, stop =================
+// The app drops a flag file in the job's folder; the copy loops look at it every few MB.
+function job_ctl_dir($kind) { return $kind === 'import' ? imp_dir() : sync_dir(); }
+/** in a copy loop: waits while paused; returns 'skip' (this file), 'folder' (rest of this folder), 'stop' or '' */
+function job_ctl($dir, array &$job, callable $save) {
+    $paused = false;
+    clearstatcache();                                  // PHP remembers file checks: look again for real
+    while (is_file("$dir/pause")) {
+        if (!$paused) { $paused = true; $job['paused'] = 1; $save(); }
+        if (is_file("$dir/stop")) break;
+        sleep(1);
+        clearstatcache();
+    }
+    if ($paused) { $job['paused'] = 0; $save(); }
+    if (is_file("$dir/stop")) return 'stop';
+    if (is_file("$dir/skipfile")) { @unlink("$dir/skipfile"); return 'skip'; }
+    if (is_file("$dir/skipfolder")) return 'folder';
+    return '';
+}
+
 // ================= Backup drive mirror: the same top folders on the USB disk and on one Pi Cloud drive =================
 // Each mirrored folder is a folder pair  <USB>/<Folder>  <->  <dest>/<Folder>  ("Camera Backup" is the built-in photos pair),
 // synced one after another by syncall.php; deletions wait in each pair's review list (Sync screen).
@@ -1347,6 +1367,7 @@ function mirror_start($u, $usbName, $dest) {
     $ids = [];
     foreach ($i['folders'] as $f) if ($f['on'] && $f['pair'] !== null) $ids[] = [$f['pair'], $f['name']];
     if (!$ids) fail('Pick the folders to keep the same first');
+    foreach (['pause', 'skipfile', 'skipfolder', 'stop'] as $f) @unlink(sync_dir() . "/$f");
     save_json('sync/queue.json', ['user' => $u['name'], 'usb' => $usbName, 'dest' => $i['dest'], 'items' => $ids, 'index' => 0, 'started' => time(), 'finished' => 0]);
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/syncall.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg($usbName) . ' ' . escapeshellarg($i['dest']);
     $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > ' . escapeshellarg(sync_dir() . '/syncall.log') . ' 2>&1 < /dev/null & echo $!'));

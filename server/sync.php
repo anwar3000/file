@@ -115,6 +115,8 @@ $copy = function ($src, $dst, $mt) use (&$job, &$last, $save, $act, $stopFile, $
         $b = fread($in, 4 << 20);
         if ($b === false || ($b !== '' && fwrite($out, $b) !== strlen($b))) { $ok = false; break; }
         $job['doneBytes'] += strlen($b);
+        $c = job_ctl(sync_dir(), $job, $save);
+        if ($c === 'skip' || $c === 'folder') { fclose($in); fclose($out); @unlink($tmp); return $c; }
         if (time() - $last >= 2) {
             $last = time(); $save(); $act();
             if (is_file($stopFile)) { fclose($in); fclose($out); @unlink($tmp); @unlink($stopFile); $end('Stopped'); }
@@ -133,7 +135,13 @@ foreach ($toCloud as $rel => $x) {
     $job['from'] = rtrim($t['usb'] . '/' . $t['usbRel'], '/') . '/' . $rel; $job['to'] = $t['cloudRel'] . '/' . $rel;
     $dst = "$C/$rel";
     if (file_exists($dst)) { $job['errors']++; continue; }
-    if ($copy("$D/$rel", $dst, $x[1])) {
+    $c = job_ctl(sync_dir(), $job, $save);
+    if ($c === 'folder') { @unlink(sync_dir() . '/skipfolder'); $end('Skipped by you'); }
+    if ($c === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; continue; }
+    $r = $copy("$D/$rel", $dst, $x[1]);
+    if ($r === 'folder') { @unlink(sync_dir() . '/skipfolder'); $end('Skipped by you'); }
+    if ($r === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; $job['doneBytes'] = $job['curStart'] + $x[0]; continue; }
+    if ($r) {
         fp_put($dst); $M[$rel] = $x[0]; $job['toCloud']++;
         $GLOBALS['TQ'][] = $dst; if (count($GLOBALS['TQ']) >= 100) { thumb_queue($GLOBALS['TQ']); $GLOBALS['TQ'] = []; }
     }
@@ -148,7 +156,13 @@ foreach ($toDrive as $rel => $x) {
     $job['from'] = $t['cloudRel'] . '/' . $rel; $job['to'] = rtrim($t['usb'] . '/' . $t['usbRel'], '/') . '/' . $rel;
     $dst = "$D/$rel";
     if (file_exists($dst)) { $job['errors']++; continue; }
-    if ($copy("$C/$rel", $dst, $x[1])) { $M[$rel] = $x[0]; $job['toDrive']++; }
+    $c = job_ctl(sync_dir(), $job, $save);
+    if ($c === 'folder') { @unlink(sync_dir() . '/skipfolder'); $end('Skipped by you'); }
+    if ($c === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; continue; }
+    $r = $copy("$C/$rel", $dst, $x[1]);
+    if ($r === 'folder') { @unlink(sync_dir() . '/skipfolder'); $end('Skipped by you'); }
+    if ($r === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; $job['doneBytes'] = $job['curStart'] + $x[0]; continue; }
+    if ($r) { $M[$rel] = $x[0]; $job['toDrive']++; }
     else { $job['errors']++; if (!empty($job['full'])) break; }
     $job['done']++;
 }

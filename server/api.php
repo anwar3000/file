@@ -390,6 +390,18 @@ try {
         $out = [];
         foreach (sync_scan($abs) as $r => $x) { $out[] = [$r, $x[0], $x[1]]; if (count($out) >= 300000) break; }
         json_out(['files' => $out]);
+    case 'job_ctl':
+        // step in while a copy runs: kind=sync|import, do=pause|resume|skipfile|skipfolder|stop
+        require_user();
+        $dir = job_ctl_dir(param('kind'));
+        $do = param('do');
+        if ($do === 'pause') @touch("$dir/pause");
+        elseif ($do === 'resume') @unlink("$dir/pause");
+        elseif ($do === 'skipfile') @touch("$dir/skipfile");
+        elseif ($do === 'skipfolder') @touch("$dir/skipfolder");
+        elseif ($do === 'stop') { @touch("$dir/stop"); @unlink("$dir/pause"); }
+        else fail('Unknown');
+        json_out(['ok' => true, 'paused' => is_file("$dir/pause")]);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);
@@ -438,6 +450,7 @@ try {
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         if (imp_status()['running'] ?? false) fail('An import is running — wait for it to finish');
+        foreach (['pause', 'skipfile', 'skipfolder'] as $f) @unlink(sync_dir() . "/$f");
         sync_start($u, param('name'), param('dest'), param('auto') === '' ? null : param('auto') === '1', false, param('pair'));
         json_out(['ok' => true]);
     case 'sync_status':
