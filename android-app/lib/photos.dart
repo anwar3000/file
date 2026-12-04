@@ -179,8 +179,10 @@ class _PhotosPageState extends State<PhotosPage> {
             // Photos | Videos tabs
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
                   segments: const [
                     ButtonSegment(value: 'image', icon: Icon(Icons.photo_rounded), label: Text('Photos')),
                     ButtonSegment(value: 'video', icon: Icon(Icons.videocam_rounded), label: Text('Videos')),
@@ -204,8 +206,8 @@ class _PhotosPageState extends State<PhotosPage> {
             for (final e in groups.entries) ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 16, 14, 6),
-                  child: Text(e.key, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                  child: Text(e.key, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                 ),
               ),
               SliverPadding(
@@ -255,34 +257,36 @@ class _PhotosPageState extends State<PhotosPage> {
           final b = BackupService.I;
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const O2Logo(size: 34),
-              const SizedBox(width: 10),
-              const Expanded(child: Text('Photos', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
+              const O2Logo(size: 30),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Photos', maxLines: 1, softWrap: false, overflow: TextOverflow.fade,
+                    style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+              ),
               const ConnChip(),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+                padding: EdgeInsets.zero,
                 onSelected: (v) => v == 'albums'
                     ? Navigator.push(context, MaterialPageRoute(builder: (_) => const SortAlbumsScreen())).then((_) => _reload())
-                    : _organize(),
+                    : v == 'set'
+                        ? Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload())
+                        : _organize(),
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'set', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.tune_rounded), title: Text('Backup settings'))),
                   PopupMenuItem(value: 'albums', child: Text('Sort old backups into albums…')),
                   PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos')),
                 ],
               ),
-              IconButton(
-                tooltip: 'Backup settings',
-                icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload()),
-              ),
               const TopActions(),
             ]),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
               decoration: BoxDecoration(color: Colors.white.withOpacity(0.10), borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white24)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Icon(b.running ? Icons.cloud_sync_rounded : Icons.cloud_done_rounded, color: Brand.gold, size: 30),
+                  Icon(b.running ? Icons.cloud_sync_rounded : Icons.cloud_done_rounded, color: Brand.gold, size: 26),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -297,29 +301,36 @@ class _PhotosPageState extends State<PhotosPage> {
                   const SizedBox(height: 10),
                   Meter(b.fileProgress * 100, height: 5, color: Brand.gold),
                 ],
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  b.running
-                      ? FilledButton.tonalIcon(onPressed: b.stop, icon: const Icon(Icons.stop_rounded), label: const Text('Stop'))
-                      : FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy),
-                          onPressed: () => b.run(),
-                          icon: const Icon(Icons.backup_rounded),
-                          label: const Text('Back up now')),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
-                    onPressed: _uploadFromGallery,
-                    icon: const Icon(Icons.add_photo_alternate_rounded),
-                    label: const Text('Pick & upload'),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: b.running
+                        ? FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                            onPressed: b.stop, icon: const Icon(Icons.stop_rounded, size: 18), label: const Text('Stop'))
+                        : FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, visualDensity: VisualDensity.compact),
+                            onPressed: () => b.run(),
+                            icon: const Icon(Icons.backup_rounded, size: 18),
+                            label: const Text('Back up now', maxLines: 1)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54), visualDensity: VisualDensity.compact),
+                      onPressed: _uploadFromGallery,
+                      icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+                      label: const Text('Pick & upload', maxLines: 1),
+                    ),
                   ),
                 ]),
               ]),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Row(children: [
-              ChoiceChip(label: const Text('Camera backup'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
+              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('Camera backup'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
               const SizedBox(width: 8),
-              ChoiceChip(label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
+              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
             ]),
           ]);
         },

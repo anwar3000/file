@@ -7,7 +7,8 @@ import 'theme.dart';
 /// Top-bar chip: shows how the app talks to the server and switches Auto / Home / Cloud in one tap.
 class ConnChip extends StatelessWidget {
   final bool onDark;
-  const ConnChip({super.key, this.onDark = true});
+  final bool? compact; // null: icon only on phone-width screens
+  const ConnChip({super.key, this.onDark = true, this.compact});
 
   static IconData icon(bool local) => local ? Icons.home_rounded : Icons.cloud_rounded;
 
@@ -20,20 +21,23 @@ class ConnChip extends StatelessWidget {
         final m = Api.I.mode.value;
         final label = local ? 'Home' : 'Cloud';
         final fg = onDark ? Colors.white : Theme.of(context).colorScheme.onSurface;
+        final small = compact ?? MediaQuery.sizeOf(context).width < 600;
         return InkWell(
           borderRadius: BorderRadius.circular(20),
           onTap: () => showConnSheet(context),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            padding: small ? const EdgeInsets.all(6) : const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: local ? Brand.green.withOpacity(0.25) : Colors.white.withOpacity(onDark ? 0.12 : 0.0),
               border: Border.all(color: local ? Brand.green : fg.withOpacity(0.35)),
               borderRadius: BorderRadius.circular(20),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon(local), size: 16, color: local ? Brand.gold : fg),
-              const SizedBox(width: 4),
-              Text(m == 'auto' ? '$label · Auto' : label, style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600)),
+              Icon(icon(local), size: small ? 18 : 16, color: local ? Brand.gold : fg),
+              if (!small) ...[
+                const SizedBox(width: 4),
+                Text(m == 'auto' ? '$label · Auto' : label, style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600)),
+              ],
             ]),
           ),
         );
