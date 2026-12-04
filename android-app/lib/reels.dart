@@ -115,7 +115,7 @@ class _ReelsPageState extends State<ReelsPage> {
       final j = await Api.I.get('reel_status');
       if (mounted) setState(() { st = j; error = null; });
       // keep following reels that are still being made (e.g. after the app was closed)
-      for (final r in (j['reels'] as List).cast<Map>()) {
+      for (final r in (j['reels'] is List ? j['reels'] as List : const []).cast<Map>()) {
         if ((r['rendering'] == 1 || r['rendering'] == true) && !ReelWatch.I.live.containsKey(r['id'])) ReelWatch.I.watch('${r['id']}', '${r['title']}');
       }
     } catch (e) {
@@ -240,8 +240,9 @@ class _ReelsPageState extends State<ReelsPage> {
 
   // ---------- "what should I make?" ----------
   Widget _command(Map<String, dynamic> s) {
-    final tags = (s['tags'] as Map? ?? {}).keys.cast<String>().where((t) => !RegExp(r'^\d').hasMatch(t)).take(18).toList();
-    final ready = (s['videos'] ?? 0) > 0;
+    final tg = s['tags'];
+    final tags = (tg is Map ? tg.keys.map((k) => '$k') : const <String>[]).where((t) => !RegExp(r'^\d').hasMatch(t)).take(18).toList();
+    final ready = ((s['videos'] ?? 0) as num) > 0;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -340,9 +341,9 @@ class _ReelsPageState extends State<ReelsPage> {
 
   // ---------- study ----------
   Widget _studyCard(Map<String, dynamic> s) {
-    final j = Map<String, dynamic>.from(s['study'] ?? {});
+    final j = s['study'] is Map ? Map<String, dynamic>.from(s['study']) : <String, dynamic>{};
     final running = j['running'] == true;
-    final n = (s['videos'] ?? 0) as int;
+    final n = ((s['videos'] ?? 0) as num).toInt();
     final total = ((j['total'] ?? 0) as num).toInt(), done = ((j['done'] ?? 0) as num).toInt();
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -385,7 +386,7 @@ class _ReelsPageState extends State<ReelsPage> {
 
   // ---------- my reels ----------
   Widget _reels(Map<String, dynamic> s) {
-    final list = (s['reels'] as List).cast<Map<String, dynamic>>();
+    final list = (s['reels'] is List ? s['reels'] as List : const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
     if (list.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 20),

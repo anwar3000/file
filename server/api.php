@@ -577,8 +577,8 @@ try {
             $reels[] = reel_with_urls($u, $p + ['clips' => []]);
         }
         usort($reels, function ($a, $b) { return ($b['updated'] ?? 0) <=> ($a['updated'] ?? 0); });
-        json_out(['study' => $j, 'videos' => count($idx), 'hours' => round($secs / 3600, 1), 'music' => count(reel_load($u, 'music.json')),
-                  'tags' => array_slice($tags, 0, 40, true), 'reels' => array_slice($reels, 0, 60), 'ffmpeg' => ffmpeg_bin() !== '']);
+        json_out(['study' => (object)$j, 'videos' => count($idx), 'hours' => round($secs / 3600, 1), 'music' => count(reel_load($u, 'music.json')),
+                  'tags' => (object)array_slice($tags, 0, 40, true), 'reels' => array_slice($reels, 0, 60), 'ffmpeg' => ffmpeg_bin() !== '']);
     case 'reel_study':
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
