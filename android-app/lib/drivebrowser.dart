@@ -36,14 +36,20 @@ class LocalMedia {
 
 class DriveIndex {
   final List<LocalMedia> all;
-  DriveIndex(this.all);
-  late final List<LocalMedia> photos = all.where((m) => !m.video).toList();
-  late final List<LocalMedia> videos = all.where((m) => m.video).toList();
-  late final Map<String, List<LocalMedia>> albums = () {
+  late List<LocalMedia> photos, videos;
+  late Map<String, List<LocalMedia>> albums;
+  DriveIndex(this.all) { _split(); }
+
+  void _split() {
+    photos = all.where((m) => !m.video).toList();
+    videos = all.where((m) => m.video).toList();
     final m = SplayTreeMap<String, List<LocalMedia>>((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     for (final x in all) { (m[x.album] ??= []).add(x); }
-    return m;
-  }();
+    albums = m;
+  }
+
+  /// files deleted from the drive: take them out of every list
+  void remove(Set<String> paths) { all.removeWhere((m) => paths.contains(m.path)); _split(); }
 
   static final Map<String, DriveIndex> _cache = {}; // per drive, until "refresh"
 
@@ -279,13 +285,27 @@ class _DriveBrowserState extends State<DriveBrowser> {
                 ),
               )
             : TabBarView(children: [
-                _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive')),
-                _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive')),
-                _wait((i) => _Albums(i)),
+                _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
+                _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
+                _wait((i) => _Albums(i, onDelete: _delete)),
                 LocalDriveScreen(name: widget.name, root: widget.root, embedded: true),
               ]),
       ),
     );
+  }
+
+  /// Delete files from the drive (the grid / viewer has already asked you). Returns how many were deleted.
+  Future<int> _delete(Set<String> paths) async {
+    final gone = <String>{};
+    for (final p in paths) {
+      try { await File(p).delete(); gone.add(p); } catch (_) {}
+    }
+    idx?.remove(gone);
+    if (mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${gone.length} deleted${gone.length < paths.length ? ', ${paths.length - gone.length} could not be deleted' : ''}')));
+    }
+    return gone.length;
   }
 
   Widget _wait(Widget Function(DriveIndex) b) => idx == null
@@ -297,27 +317,54 @@ class _DriveBrowserState extends State<DriveBrowser> {
       : b(idx!);
 }
 
-/// Grid grouped by month (newest first); tap = viewer
-class MediaGrid extends StatelessWidget {
+/// Grid grouped by month (newest first). Tap = viewer; long-press = select (then Share / Delete).
+class MediaGrid extends StatefulWidget {
   final List<LocalMedia> items;
   final String empty;
-  const MediaGrid({super.key, required this.items, this.empty = 'Nothing here'});
+  final Future<int> Function(Set<String> paths)? onDelete;
+  const MediaGrid({super.key, required this.items, this.empty = 'Nothing here', this.onDelete});
+  @override
+  State<MediaGrid> createState() => _MediaGridState();
+}
+
+class _MediaGridState extends State<MediaGrid> {
+  final sel = <String>{};
+
+  Future<void> _deleteSel() async {
+    final n = sel.length;
+    final ok = await confirmLocalDelete(context, n);
+    if (!ok || widget.onDelete == null) return;
+    await widget.onDelete!(Set.of(sel));
+    if (mounted) setState(sel.clear);
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return Center(child: Text(empty));
+    final items = widget.items;
+    sel.removeWhere((p) => !items.any((m) => m.path == p)); // deleted meanwhile
+    if (items.isEmpty) return Center(child: Text(widget.empty));
     final groups = <String, List<int>>{};
     for (var i = 0; i < items.length; i++) {
       final d = items[i].date;
       (groups['${_months[d.month - 1]} ${d.year}'] ??= []).add(i);
     }
     final ext = Screen.wide(context) ? 140.0 : 110.0;
-    return CustomScrollView(cacheExtent: 1500, slivers: [
+    final grid = CustomScrollView(cacheExtent: 1500, slivers: [
       for (final g in groups.entries) ...[
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-            child: Text('${g.key}  ·  ${g.value.length}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            padding: const EdgeInsets.fromLTRB(14, 14, 6, 6),
+            child: Row(children: [
+              Expanded(child: Text('${g.key}  ·  ${g.value.length}', style: const TextStyle(fontWeight: FontWeight.w700))),
+              if (sel.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    final all = g.value.every((i) => sel.contains(items[i].path));
+                    for (final i in g.value) { all ? sel.remove(items[i].path) : sel.add(items[i].path); }
+                  }),
+                  child: Text(g.value.every((i) => sel.contains(items[i].path)) ? 'Unselect month' : 'Select month'),
+                ),
+            ]),
           ),
         ),
         SliverPadding(
@@ -326,22 +373,84 @@ class MediaGrid extends StatelessWidget {
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: ext, mainAxisSpacing: 3, crossAxisSpacing: 3),
             delegate: SliverChildBuilderDelegate((_, k) {
               final i = g.value[k];
+              final m = items[i];
+              final on = sel.contains(m.path);
               return GestureDetector(
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LocalViewer(items: items, index: i))),
-                child: ClipRRect(borderRadius: BorderRadius.circular(4), child: LocalThumb(items[i])),
+                onTap: () {
+                  if (sel.isNotEmpty) { setState(() => on ? sel.remove(m.path) : sel.add(m.path)); return; }
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => LocalViewer(items: items, index: i, onDelete: widget.onDelete)))
+                      .then((_) { if (mounted) setState(() {}); });
+                },
+                onLongPress: widget.onDelete == null ? null : () => setState(() => on ? sel.remove(m.path) : sel.add(m.path)),
+                child: Stack(fit: StackFit.expand, children: [
+                  AnimatedPadding(
+                    duration: const Duration(milliseconds: 120),
+                    padding: EdgeInsets.all(on ? 8 : 0),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(on ? 10 : 4), child: LocalThumb(m)),
+                  ),
+                  if (sel.isNotEmpty)
+                    Positioned(top: 4, left: 4,
+                        child: Icon(on ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                            color: on ? Brand.gold : Colors.white, size: 22, shadows: const [Shadow(blurRadius: 4)])),
+                ]),
               );
             }, childCount: g.value.length),
           ),
         ),
       ],
-      const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      const SliverToBoxAdapter(child: SizedBox(height: 80)),
     ]);
+    if (sel.isEmpty) return grid;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (did, _) { if (!did) setState(sel.clear); },
+      child: Stack(children: [
+        grid,
+        Positioned(
+          left: 10, right: 10, bottom: 10,
+          child: Material(
+            elevation: 6,
+            borderRadius: BorderRadius.circular(18),
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(children: [
+                IconButton(tooltip: 'Cancel', icon: const Icon(Icons.close_rounded), onPressed: () => setState(sel.clear)),
+                Expanded(child: Text('${sel.length} selected', style: const TextStyle(fontWeight: FontWeight.w700))),
+                TextButton(onPressed: () => setState(() => sel.addAll(items.map((m) => m.path))), child: const Text('All')),
+                IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
+                    onPressed: () => Share.shareXFiles(sel.take(100).map((p) => XFile(p)).toList())),
+                IconButton(tooltip: 'Delete from the drive', icon: const Icon(Icons.delete_outline_rounded, color: Colors.red), onPressed: _deleteSel),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
   }
 }
 
+/// Every delete from a drive asks first (it is permanent: a USB drive has no recycle bin).
+Future<bool> confirmLocalDelete(BuildContext context, int n) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.delete_forever_rounded, color: Colors.red, size: 36),
+        title: Text('Delete $n ${n == 1 ? 'file' : 'files'} from the drive?'),
+        content: const Text('They are deleted from the USB drive for good — a drive has no recycle bin. '
+            'Copies in Pi Cloud or on your phone are not touched.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+        ],
+      ),
+    ) ==
+    true;
+
 class _Albums extends StatelessWidget {
   final DriveIndex idx;
-  const _Albums(this.idx);
+  final Future<int> Function(Set<String>)? onDelete;
+  const _Albums(this.idx, {this.onDelete});
   @override
   Widget build(BuildContext context) {
     final albums = idx.albums.entries.toList()..sort((a, b) => b.value.first.date.compareTo(a.value.first.date));
@@ -355,9 +464,15 @@ class _Albums extends StatelessWidget {
         final photos = a.value.where((m) => !m.video).length;
         return InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
-                appBar: AppBar(title: Text(a.key)),
-                body: MediaGrid(items: a.value),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => StatefulBuilder(
+                builder: (ctx, set) => Scaffold(
+                  appBar: AppBar(title: Text(a.key)),
+                  body: MediaGrid(
+                    items: idx.albums[a.key] ?? const [],
+                    empty: 'This album is empty now',
+                    onDelete: onDelete == null ? null : (p) async { final n = await onDelete!(p); set(() {}); return n; },
+                  ),
+                ),
               ))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: LocalThumb(a.value.first))),
@@ -375,25 +490,40 @@ class _Albums extends StatelessWidget {
 class LocalViewer extends StatefulWidget {
   final List<LocalMedia> items;
   final int index;
-  const LocalViewer({super.key, required this.items, required this.index});
+  final Future<int> Function(Set<String> paths)? onDelete;
+  const LocalViewer({super.key, required this.items, required this.index, this.onDelete});
   @override
   State<LocalViewer> createState() => _LocalViewerState();
 }
 
 class _LocalViewerState extends State<LocalViewer> {
+  late final List<LocalMedia> items = List.of(widget.items);
   late int i = widget.index;
+
+  Future<void> _deleteThis() async {
+    if (!await confirmLocalDelete(context, 1) || widget.onDelete == null) return;
+    final m = items[i];
+    final n = await widget.onDelete!({m.path});
+    if (n == 0 || !mounted) return;
+    setState(() {
+      items.removeAt(i);
+      if (i >= items.length) i = items.length - 1;
+      tc.value = Matrix4.identity();
+    });
+    if (items.isEmpty) Navigator.pop(context);
+  }
   final tc = TransformationController();
   bool zoomed = false;
 
   void _step(int d) {
     final n = i + d;
-    if (n < 0 || n >= widget.items.length) return;
+    if (n < 0 || n >= items.length) return;
     setState(() { i = n; tc.value = Matrix4.identity(); zoomed = false; });
   }
 
   @override
   Widget build(BuildContext context) {
-    final m = widget.items[i];
+    final m = items[i];
     final w = MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
@@ -402,12 +532,14 @@ class _LocalViewerState extends State<LocalViewer> {
         foregroundColor: Colors.white,
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(m.name, style: const TextStyle(fontSize: 15)),
-          Text('${m.date.toString().substring(0, 16)} · ${fmtSize(m.size)} · ${i + 1} of ${widget.items.length}',
+          Text('${m.date.toString().substring(0, 16)} · ${fmtSize(m.size)} · ${i + 1} of ${items.length}',
               style: const TextStyle(fontSize: 11, color: Colors.white70)),
         ]),
         actions: [
           IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () => Share.shareXFiles([XFile(m.path)])),
           IconButton(tooltip: 'Open with…', icon: const Icon(Icons.open_in_new_rounded), onPressed: () => OpenFilex.open(m.path)),
+          if (widget.onDelete != null)
+            IconButton(tooltip: 'Delete from the drive', icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent), onPressed: _deleteThis),
         ],
       ),
       body: Stack(children: [
@@ -446,7 +578,7 @@ class _LocalViewerState extends State<LocalViewer> {
         ),
         if (i > 0)
           Positioned(left: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_left_rounded, () => _step(-1)))),
-        if (i < widget.items.length - 1)
+        if (i < items.length - 1)
           Positioned(right: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_right_rounded, () => _step(1)))),
       ]),
     );
