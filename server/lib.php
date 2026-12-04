@@ -1397,7 +1397,8 @@ function usb_info($u, $usbName) {
             'remembered' => $rem !== null && $target === ($rem['target'] ?? ''), 'auto' => !empty($rem['auto']), 'last' => $rem['last'] ?? 0];
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
-function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false) {
+function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false, $layout = 'camera', array $folders = [], $dedupe = true) {
+    $layout = $layout === 'same' ? 'same' : 'camera';
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
@@ -1409,7 +1410,8 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
     list($dn) = split_rel($target);
     if ($dn === '' || !isset($drives[$dn]) || !empty($drives[$dn]['usb'])) fail('Pick a folder on a Pi Cloud drive to copy into');
     if (drive_unmounted($drives[$dn])) fail('Drive "' . $dn . '" is not mounted, pick another one');
-    if (strpos($target, '/') === false) $target .= '/Camera Import/' . clean_name(usb_detect(rtrim($drives[$usbName]['path'], '/')));
+    if (strpos($target, '/') === false && $layout === 'camera') $target .= '/Camera Import/' . clean_name(usb_detect(rtrim($drives[$usbName]['path'], '/')));
+    if ($layout === 'same') $remember = false;   // a one-off copy: the camera settings of this disk stay as they are
     $abs = resolve($u, $target);
     if ($abs === null || (!is_dir($abs) && !@mkdir($abs, 0775, true))) fail('Cannot create ' . $target, 500);
     if ($remember) {
@@ -1422,10 +1424,11 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
         }
     }
     foreach (['stop', 'pause', 'skipfile'] as $f) @unlink(imp_dir() . "/$f");
-    imp_save(['user' => $u['name'], 'src' => implode(' + ', $names), 'dest' => $target, 'all' => (bool)$all, 'started' => time(),
+    imp_save(['user' => $u['name'], 'src' => implode(' + ', $names), 'dest' => $target, 'all' => (bool)$all, 'layout' => $layout, 'started' => time(),
               'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
-         . escapeshellarg($allNames) . ' ' . escapeshellarg($target) . ' ' . ($all ? '1' : '0');
+         . escapeshellarg($allNames) . ' ' . escapeshellarg($target) . ' ' . ($all ? '1' : '0')
+         . ' ' . escapeshellarg($layout) . ' ' . escapeshellarg(implode("\n", $folders)) . ' ' . ($dedupe ? '1' : '0');
     if ($foreground) { // auto-import from the plug-in service: run here, this process is the job
         $j = imp_job(); $j['pid'] = getmypid(); $j['autoStarted'] = true; imp_save($j);
         passthru($cmd . ' > ' . escapeshellarg(imp_dir() . '/import.log') . ' 2>&1');

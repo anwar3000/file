@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'api.dart';
+import 'xferstats.dart';
 import 'bg.dart';
 import 'theme.dart';
 
@@ -227,7 +228,7 @@ class LoadStrip extends StatelessWidget {
               const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Brand.gold)),
               const SizedBox(width: 8),
               Expanded(child: Text(t.label, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis)),
-              if (t.speed > 0) Text('${fmtSize(t.speed.round())}/s', style: const TextStyle(color: Brand.gold2, fontSize: 12, fontWeight: FontWeight.bold)),
+              if (t.speed > 0) Text('${(t.speed * 8 / 1e6).toStringAsFixed(0)} Mbps', style: const TextStyle(color: Brand.gold2, fontSize: 12, fontWeight: FontWeight.bold)),
               if (t.stopAction != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
@@ -246,12 +247,13 @@ class LoadStrip extends StatelessWidget {
                 ),
             ]),
             const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '${fmtSize(t.moved)} sent · ${Transfer.dur(t.elapsed)} elapsed${t.eta != null ? ' · ~${Transfer.dur(t.eta!)} left' : ''}',
-                style: const TextStyle(color: Colors.white70, fontSize: 11),
-              ),
+            // size · time taken · time left · speed (MB/s + Mbps)
+            XferStats(
+              done: t.moved,
+              total: t.moved + (t.remaining?.call() ?? 0) + t.serverLeft,
+              elapsed: t.elapsed,
+              left: t.eta ?? 0,
+              speed: t.speed,
             ),
             const SizedBox(height: 6),
             Row(children: [

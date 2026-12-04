@@ -9,6 +9,7 @@ import 'drivebrowser.dart';
 import 'localdrive.dart';
 import 'theme.dart';
 import 'uploads.dart';
+import 'xferstats.dart';
 import 'sync.dart';
 import 'usbdisks.dart' show UsbActions;
 import 'usb.dart' show UsbBackup;
@@ -71,6 +72,11 @@ class _ImportScreenState extends State<ImportScreen> {
   final hddSel = <String>{};
   bool goUp = true, goDown = true, phoneToHdd = true, hasPhoneImports = false;
   int downTotal = 0, downDone = 0, downCopied = 0;
+  // "copy in": which top folders, into which folder on Pi Cloud
+  List<String> devFolders = [];
+  final copySel = <String>{};
+  final intoCtl = TextEditingController();
+  bool dedupe = true, everyFile = true;
   // what the phone is copying right now: direction ('up' to Pi Cloud / 'down' to a drive), from, to, size
   ({String dir, String from, String to, int size})? now;
   DateTime? started;
@@ -203,6 +209,7 @@ class _ImportScreenState extends State<ImportScreen> {
     if (!mounted) return;
     setState(() => role = r!);
     if (role == 'backup') await _loadBackup();
+    if (role == 'copy') await _loadCopy();
   }
 
   Future<void> _setRole(String r) async {
@@ -211,6 +218,171 @@ class _ImportScreenState extends State<ImportScreen> {
     (await SharedPreferences.getInstance()).setString(_roleKey(s), r);
     setState(() { role = r; preview = null; });
     if (r == 'backup') await _loadBackup();
+    if (r == 'copy') await _loadCopy();
+  }
+
+  /// the device's top folders (to tick which ones go into Pi Cloud)
+  Future<void> _loadCopy() async {
+    final s = src;
+    if (s == null) return;
+    final out = <String>[];
+    if (s.startsWith('p:')) {
+      try {
+        await for (final e in Directory(s.substring(2)).list(followLinks: false)) {
+          final n = e.path.split('/').last;
+          if (n.startsWith('.') || _sysDirs.contains(n.toLowerCase())) continue;
+          out.add(e is Directory ? n : '$n\u0000');
+        }
+      } catch (_) {}
+    } else {
+      for (final part in srvParts) {
+        try {
+          for (final it in await Api.I.list(part)) {
+            if (it.name.startsWith('.') || _sysDirs.contains(it.name.toLowerCase())) continue;
+            out.add(it.isDir ? it.name : '${it.name}\u0000');
+          }
+        } catch (_) {}
+      }
+    }
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (!mounted) return;
+    setState(() {
+      devFolders = out.toSet().toList();
+      copySel..clear()..addAll(devFolders);
+    });
+  }
+
+  Future<void> _runCopyServer() async {
+    if (srvParts.isEmpty || cloudDrive.isEmpty) return;
+    final into = intoCtl.text.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final target = into.isEmpty ? cloudDrive : '$cloudDrive/$into';
+    final picked = copySel.map((f) => f.replaceAll('\u0000', '')).toList();
+    try {
+      await Api.I.post('usb_import', {
+        'names': srvParts.toList(), 'target': target, 'all': everyFile ? '1' : '0', 'layout': 'same', 'dedupe': dedupe ? '1' : '0',
+        if (picked.length < devFolders.length) 'folders': picked,
+      });
+      _snack('Copying on the server — you can close the app');
+      _tick();
+    } on ApiError catch (e) {
+      _snack(e.message);
+    }
+  }
+
+  /// phone: upload the ticked folders, same structure
+  Future<void> _runCopyPhone() async {
+    final root = src!.substring(2);
+    final into = intoCtl.text.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final base = into.isEmpty ? cloudDrive : '$cloudDrive/$into';
+    setState(() { running = true; stop = false; ups = []; status = 'Finding files…'; started = DateTime.now(); phoneBytes = 0; });
+    final items = <UpItem>[];
+    for (final f in copySel) {
+      final name = f.replaceAll('\u0000', '');
+      final e0 = FileSystemEntity.typeSync('$root/$name');
+      final List<FileSystemEntity> found = [];
+      if (e0 == FileSystemEntityType.file) {
+        found.add(File('$root/$name'));
+      } else if (e0 == FileSystemEntityType.directory) {
+        await for (final e in Directory('$root/$name').list(recursive: true, followLinks: false).handleError((_) {})) { found.add(e); }
+      }
+      for (final e in found) {
+        if (e is! File) continue;
+        final rel = e.path.substring(root.length + 1);
+        if (rel.split('/').any((x) => x.startsWith('.'))) continue;
+        final ext = rel.contains('.') ? rel.split('.').last.toLowerCase() : '';
+        if (!everyFile && !mediaPhotoExt.contains(ext) && !mediaVideoExt.contains(ext)) continue;
+        final dir = rel.contains('/') ? rel.substring(0, rel.lastIndexOf('/')) : '';
+        try { items.add(UpItem(e, rel.split('/').last, dir.isEmpty ? base : '$base/$dir', mtime: (await e.lastModified()).millisecondsSinceEpoch ~/ 1000)); } catch (_) {}
+      }
+    }
+    ups = items;
+    if (items.isNotEmpty) UploadCenter.I.addFiles(items);
+    if (mounted) {
+      setState(() {
+        running = false;
+        status = items.isEmpty ? 'Nothing to copy.' : '↑ ${items.length} files going to Pi Cloud in the background (already there = skipped). See the progress below.';
+      });
+    }
+  }
+
+  List<Widget> _copyUi(bool onPhone, Map<String, dynamic>? job) {
+    final srvBusy = job?['running'] == true;
+    final into = intoCtl.text.trim();
+    return [
+      _step(2, 'What to copy'),
+      Card(
+        child: Column(children: [
+          if (devFolders.isEmpty) const ListTile(title: Text('Reading the device…')),
+          if (devFolders.length > 1)
+            CheckboxListTile(
+              dense: true,
+              title: const Text('Everything', style: TextStyle(fontWeight: FontWeight.w700)),
+              value: copySel.length == devFolders.length,
+              onChanged: srvBusy || running ? null : (v) => setState(() { copySel.clear(); if (v == true) copySel.addAll(devFolders); }),
+            ),
+          for (final f in devFolders)
+            CheckboxListTile(
+              dense: true,
+              secondary: Icon(f.endsWith('\u0000') ? Icons.insert_drive_file_outlined : Icons.folder_rounded, color: _orange),
+              title: Text(f.replaceAll('\u0000', ''), style: const TextStyle(fontWeight: FontWeight.w600)),
+              value: copySel.contains(f),
+              onChanged: srvBusy || running ? null : (v) => setState(() => v == true ? copySel.add(f) : copySel.remove(f)),
+            ),
+        ]),
+      ),
+      _step(3, 'Copy into'),
+      if (cloud.length > 1) _cloudPicker(),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: TextField(
+          controller: intoCtl,
+          enabled: !srvBusy && !running,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Folder on Pi Cloud (empty = straight onto the drive)',
+            hintText: 'e.g. From NVMe',
+            prefixIcon: Icon(Icons.create_new_folder_outlined),
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+        child: Text('Into: $cloudDrive${into.isEmpty ? '' : ' / $into'} / <the same folders>', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+      ),
+      SwitchListTile(
+        dense: true,
+        value: dedupe,
+        onChanged: srvBusy || running ? null : (v) => setState(() => dedupe = v),
+        title: const Text('Skip files Pi Cloud already has anywhere'),
+        subtitle: const Text('Saves space. Off: copy everything, even duplicates'),
+      ),
+      SwitchListTile(
+        dense: true,
+        value: everyFile,
+        onChanged: srvBusy || running ? null : (v) => setState(() => everyFile = v),
+        title: const Text('Every file'),
+        subtitle: const Text('Off: photos & videos only'),
+      ),
+      const SizedBox(height: 8),
+      if (onPhone) ...[
+        if (status.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(status)),
+        if (ups.isNotEmpty) ...[
+          Text('↑ ${ups.where((u) => u.done || u.failed).length} of ${ups.length} · ${ups.where((u) => u.skipped).length} already there', style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 4),
+          LinearProgressIndicator(value: ups.where((u) => u.done || u.failed).length / ups.length, minHeight: 7, color: Brand.blue, borderRadius: BorderRadius.circular(4)),
+          const SizedBox(height: 10),
+        ],
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: _orange, padding: const EdgeInsets.symmetric(vertical: 15)),
+          onPressed: running || copySel.isEmpty || !cloudOk ? null : _runCopyPhone,
+          icon: const Icon(Icons.drive_file_move_rounded),
+          label: Text(cloudOk ? 'Copy into Pi Cloud' : 'Pi Cloud not reachable', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        ),
+      ] else
+        _serverRun(job, startLabel: 'Copy into Pi Cloud', onStart: copySel.isEmpty ? null : _runCopyServer),
+    ];
   }
 
   Future<void> _loadBackup() async {
@@ -535,7 +707,8 @@ class _ImportScreenState extends State<ImportScreen> {
           for (final e in groups.entries) _serverDevice(e.key, e.value),
           if (s != null) _roleRow(),
           if (s != null && role == 'backup') ..._backupUi(onPhone),
-          if (s != null && role != 'backup') ...[
+          if (s != null && role == 'copy') ..._copyUi(onPhone, job),
+          if (s != null && role == 'camera') ...[
             _step(2, 'Copy to'),
             if (onPhone) ...[
               for (final v in vols.where((x) => 'p:${x.path}' != s))
@@ -617,7 +790,12 @@ class _ImportScreenState extends State<ImportScreen> {
     } else {
       final b = ((job?['bytes'] ?? 0) as num).toDouble(), db = ((job?['doneBytes'] ?? 0) as num).toDouble();
       targets.add((Icons.dns_rounded, Brand.blue, 'Pi Cloud', srvRunning || (job?['finished'] ?? 0) != 0 ? (b > 0 ? db / b : null) : null,
-          srvRunning ? '${job?['done'] ?? 0} / ${job?['files'] ?? 0}' : (srvTarget.split('/').firstOrNull ?? cloudDrive)));
+          srvRunning ? '${job?['done'] ?? 0} / ${job?['files'] ?? 0}' : role == 'copy' ? cloudDrive : (srvTarget.split('/').firstOrNull ?? cloudDrive)));
+    }
+    if (role == 'copy' && onPhone) {
+      targets.clear();
+      final upDone = ups.where((u) => u.done || u.failed).length;
+      targets.add((Icons.cloud_upload_rounded, Brand.blue, 'Pi Cloud', ups.isEmpty ? null : upDone / ups.length, ups.isEmpty ? cloudDrive : '$upDone / ${ups.length}'));
     }
     if (role == 'backup') {
       targets.clear();
@@ -659,8 +837,8 @@ class _ImportScreenState extends State<ImportScreen> {
       ),
       child: Column(children: [
         Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          tile(role == 'backup' ? Icons.save_rounded : _devIcon(name), role == 'backup' ? _green : _orange,
-              role == 'backup' ? name : (dev.text.isNotEmpty ? dev.text : name), onPhone ? 'On this phone' : 'On the server',
+          tile(role == 'backup' ? Icons.save_rounded : role == 'copy' ? Icons.storage_rounded : _devIcon(name), role == 'backup' ? _green : _orange,
+              role == 'camera' ? (dev.text.isNotEmpty ? dev.text : name) : name, onPhone ? 'On this phone' : 'On the server',
               p: busy ? 1 : 0,
               extra: peek.isEmpty
                   ? null
@@ -699,7 +877,7 @@ class _ImportScreenState extends State<ImportScreen> {
   /// "what exactly is happening": direction, the file, from → to, this file's and the whole job's progress
   Widget _nowPanel(bool onPhone, Map<String, dynamic>? impJob) {
     String? dir, from, to, head, phase;
-    int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0, youSkipped = 0;
+    int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0, youSkipped = 0, elapsedSrv = 0;
     bool paused = false;
     String? kind; // server job to control: 'sync' or 'import'
     if (onPhone) {
@@ -743,6 +921,7 @@ class _ImportScreenState extends State<ImportScreen> {
       files = ((j['files'] ?? 0) as num).toInt(); doneN = ((j['done'] ?? 0) as num).toInt();
       bytes = ((j['bytes'] ?? 0) as num).toInt(); doneB = ((j['doneBytes'] ?? 0) as num).toInt();
       speed = ((j['speed'] ?? 0) as num).toInt();
+      elapsedSrv = ((j['elapsed'] ?? 0) as num).toInt();
     }
     final up = dir == 'up';
     final c = up ? const Color(0xFF60A5FA) : const Color(0xFFFBBF24);
@@ -785,11 +964,15 @@ class _ImportScreenState extends State<ImportScreen> {
           const SizedBox(height: 4),
           Text([
             '$doneN of $files files',
-            if (bytes > 0) '${fmtSize(doneB)} of ${fmtSize(bytes)}',
-            if (speed > 0 && !paused) '${fmtSize(speed)}/s',
-            if (speed > 0 && bytes > doneB && !paused) _eta((bytes - doneB) / speed),
             if (youSkipped > 0) '$youSkipped skipped by you',
           ].join(' · '), style: w70),
+          const SizedBox(height: 6),
+          XferStats(
+            done: doneB, total: bytes,
+            elapsed: onPhone ? (started == null ? 0 : DateTime.now().difference(started!).inSeconds) : elapsedSrv,
+            left: paused || speed <= 0 || bytes <= doneB ? 0 : (bytes - doneB) / speed,
+            speed: paused ? 0 : speed,
+          ),
         ],
         // ---- step in ----
         const SizedBox(height: 10),
@@ -861,6 +1044,7 @@ class _ImportScreenState extends State<ImportScreen> {
               segments: const [
                 ButtonSegment(value: 'camera', icon: Icon(Icons.photo_camera_rounded), label: Text('Camera / card')),
                 ButtonSegment(value: 'backup', icon: Icon(Icons.save_rounded), label: Text('Backup drive')),
+                ButtonSegment(value: 'copy', icon: Icon(Icons.drive_file_move_rounded), label: Text('Copy in')),
               ],
               selected: {role},
               onSelectionChanged: running ? null : (v) => _setRole(v.first),
@@ -869,7 +1053,9 @@ class _ImportScreenState extends State<ImportScreen> {
           const SizedBox(height: 4),
           Text(role == 'backup'
                   ? '💾 Kept the SAME as Pi Cloud: new files go both ways, same folders. Deleted files wait for your review.'
-                  : '📷 Photos are copied OFF it into Camera Import / <camera> / month. Nothing is written to it.',
+                  : role == 'copy'
+                      ? '➡ Copy INTO Pi Cloud, one way, keeping its own folders (e.g. an old NVMe / SSD / disk). Nothing is written to it or deleted.'
+                      : '📷 Photos are copied OFF it into Camera Import / <camera> / month. Nothing is written to it.',
               style: const TextStyle(fontSize: 12.5)),
         ]),
       );
@@ -1137,7 +1323,7 @@ class _ImportScreenState extends State<ImportScreen> {
     ]);
   }
 
-  Widget _serverRun(Map<String, dynamic>? j) {
+  Widget _serverRun(Map<String, dynamic>? j, {String startLabel = 'Start import on the server', VoidCallback? onStart, bool useDefault = true}) {
     final running = j?['running'] == true;
     final files = ((j?['files'] ?? 0) as num).toInt(), dn = ((j?['done'] ?? 0) as num).toInt();
     final bytes = ((j?['bytes'] ?? 0) as num).toInt(), db = ((j?['doneBytes'] ?? 0) as num).toInt();
@@ -1149,8 +1335,8 @@ class _ImportScreenState extends State<ImportScreen> {
         if (running) ...[
           LinearProgressIndicator(value: bytes > 0 ? db / bytes : null, minHeight: 7, color: Brand.blue, borderRadius: BorderRadius.circular(4)),
           const SizedBox(height: 3),
-          Text('${fmtSize(db)} of ${fmtSize(bytes)}${(j['speed'] ?? 0) > 0 ? ' · ${fmtSize(j['speed'])}/s' : ''}${(j['eta'] ?? 0) > 0 ? ' · ${((j['eta'] as num) / 60).ceil()} min left' : ''}',
-              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          const SizedBox(height: 6),
+          XferStats(done: db, total: bytes, elapsed: (j['elapsed'] ?? 0) as num, left: (j['eta'] ?? 0) as num, speed: (j['speed'] ?? 0) as num, dark: false),
           if ((j['current'] ?? '') != '') Text('${j['current']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
         ],
         const SizedBox(height: 10),
@@ -1160,9 +1346,9 @@ class _ImportScreenState extends State<ImportScreen> {
       else
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: _orange, padding: const EdgeInsets.symmetric(vertical: 15)),
-          onPressed: cloud.isEmpty ? null : _runServer,
+          onPressed: cloud.isEmpty ? null : (startLabel == 'Start import on the server' ? _runServer : onStart),
           icon: const Icon(Icons.download_rounded),
-          label: const Text('Start import on the server', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          label: Text(startLabel, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         ),
       const SizedBox(height: 6),
       const Text('Runs on the server: you can close the app. Files Pi Cloud already has (anywhere) are skipped.', style: TextStyle(fontSize: 12, color: Colors.grey)),

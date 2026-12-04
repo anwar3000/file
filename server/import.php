@@ -1,10 +1,12 @@
 <?php
 // Background copy from a plugged-in USB disk / camera into Pi Cloud (started by api.php usb_import)
-// php import.php <user> <usb drive name> <target "Drive/folder"> <all 0|1>
+// php import.php <user> <usb drive name> <target "Drive/folder"> <all 0|1> [layout camera|same] [folders "a\nb"] [dedupe 1|0]
+//   camera: <target>/Photos|Videos|Other files/<YYYY-MM>/file      same: <target>/<the disk's own folders>/file (a plain copy)
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require __DIR__ . '/lib.php';
 @set_time_limit(0);
-list(, $user, $srcName, $target, $all) = $argv + [null, '', '', '', '0'];
+list(, $user, $srcName, $target, $all, $layout, $onlyFolders, $dedupe) = $argv + [null, '', '', '', '0', 'camera', '', '1'];
+$only = array_values(array_filter(explode("\n", (string)$onlyFolders), 'strlen'));   // top folders to copy (empty = all)
 $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
 $job = imp_job();
@@ -43,7 +45,14 @@ $roots = [];
 foreach ($srcNames as $n) {
     $src = rtrim($drives[$n]['path'], '/');
     $from = count($list);
-    $walk($src);
+    if ($only) {
+        foreach ($only as $f) {
+            $f = str_replace(['/', '\\'], '', $f);
+            if ($f === '' || $f === '.' || $f === '..') continue;
+            if (is_dir("$src/$f") && !is_link("$src/$f")) $walk("$src/$f");
+            elseif (is_file("$src/$f")) $list[] = "$src/$f";
+        }
+    } else $walk($src);
     for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
 }
 $job['files'] = count($list);
@@ -59,16 +68,25 @@ foreach ($list as $li => $p) {
     $job['current'] = substr($p, strlen($src) + 1);
     $job['dir'] = 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
     $job['from'] = basename($src) . '/' . $job['current'];
-    $fp = file_fp($p);
-    $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
-    if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log(substr($p, strlen($src) + 1), $size, 'already on Pi Cloud'); continue; }
-    $k = imp_kind($p);
-    $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
+    $relHere = substr($p, strlen($src) + 1);
     $mt = (int)@filemtime($p);
-    $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());
+    if ($layout === 'same') {
+        // a plain copy: the same folders as on the disk
+        $dst = "$destRoot/$relHere";
+        $dir = dirname($dst);
+        if (is_file($dst) && fsize($dst) === $size) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log($relHere, $size, 'already there'); continue; }
+    }
+    $fp = $dedupe === '1' ? file_fp($p) : '';
+    $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
+    if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log($relHere, $size, 'already on Pi Cloud'); continue; }
+    if ($layout !== 'same') {
+        $k = imp_kind($p);
+        $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
+        $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());
+        $dst = "$dir/" . basename($p);
+    }
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
-    $dst = "$dir/" . basename($p);
-    $job['to'] = $target . '/' . substr($dir, strlen($destRoot) + 1) . '/' . basename($p);
+    $job['to'] = rtrim($target, '/') . '/' . substr($dst, strlen($destRoot) + 1);
     if (file_exists($dst)) $dst = unique_path($dst);
     $tmp = "$dst.picloud-part";
     $skippedNow = false;

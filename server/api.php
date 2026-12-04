@@ -378,7 +378,8 @@ try {
         // target = "Drive/folder" (new apps); dest = drive name only (older apps -> Drive/Camera Import/<device>)
         $target = param('target') !== '' ? param('target') : param('dest');
         $names = param_list('names');   // several parts of one device at once
-        imp_start($u, $names ? implode("\n", $names) : param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1');
+        imp_start($u, $names ? implode("\n", $names) : param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1', false,
+            param('layout') === 'same' ? 'same' : 'camera', param_list('folders'), param('dedupe') !== '0');
         json_out(['ok' => true]);
     case 'usb_info':
         $u = require_user();
@@ -1232,12 +1233,12 @@ try {
             $now[] = ['kind' => 'sync', 'what' => 'Sync ' . ($sj['usb'] ?? '') . ' ⇄ Pi Cloud', 'phase' => $sj['phase'] ?? '',
                 'folder' => !empty($q['running']) ? ($q['current'] ?? '') : ($sj['what'] ?? ''),
                 'folderIndex' => !empty($q['running']) ? ($q['index'] ?? 0) + 1 : 0, 'folders' => !empty($q['running']) ? count($q['items'] ?? []) : 0]
-                + array_intersect_key($sj, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'paused', 'skippedByYou', 'recent', 'started', 'toCloud', 'toDrive']));
+                + array_intersect_key($sj, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'paused', 'skippedByYou', 'recent', 'started', 'toCloud', 'toDrive', 'elapsed', 'eta']));
         }
         $ij = imp_status();
         if (!empty($ij['running'])) {
             $now[] = ['kind' => 'import', 'what' => 'Import ' . ($ij['src'] ?? '') . ' → ' . ($ij['dest'] ?? ''), 'phase' => $ij['phase'] ?? '', 'folder' => '']
-                + array_intersect_key($ij, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'eta', 'paused', 'skippedByYou', 'recent', 'started', 'copied', 'skipped', 'errors']));
+                + array_intersect_key($ij, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'eta', 'paused', 'skippedByYou', 'recent', 'started', 'copied', 'skipped', 'errors', 'elapsed']));
         }
         json_out(['items' => act_list($u), 'now' => $now]);
 

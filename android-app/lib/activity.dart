@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'xferstats.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -105,7 +106,7 @@ class _ActivityBarState extends State<ActivityBar> {
                     const SizedBox(width: 10),
                     Expanded(child: Text(it.length == 1 ? '${a['label']}' : '${it.length} jobs running on the server',
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
-                    Text('${fmtSize((a['speed'] as num? ?? 0).toInt())}/s${a['eta'] != null ? ' · ~${_dur((a['eta'] as num).toInt())}' : ''}',
+                    Text('${fmtSpeed((a['speed'] as num? ?? 0).toInt())}${a['eta'] != null ? ' · ~${_dur((a['eta'] as num).toInt())} left' : ''}',
                         style: const TextStyle(fontSize: 12)),
                   ]),
                   if (p != null) Padding(padding: const EdgeInsets.only(top: 6), child: LinearProgressIndicator(value: p, minHeight: 4, color: Brand.gold)),
@@ -139,7 +140,7 @@ class ActivitySheet extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             '${(a['total'] ?? 0) > 0 ? '${fmtSize((a['done'] as num).toInt())} of ${fmtSize((a['total'] as num).toInt())} · ' : ''}'
-            '${fmtSize((a['speed'] as num? ?? 0).toInt())}/s · ${_dur((a['elapsed'] as num? ?? 0).toInt())} elapsed'
+            '${fmtSpeed((a['speed'] as num? ?? 0).toInt())} · ${_dur((a['elapsed'] as num? ?? 0).toInt())} taken'
             '${a['eta'] != null ? ' · ~${_dur((a['eta'] as num).toInt())} left' : ''}${a['mine'] == true ? '' : ' · by ${a['user']}'}',
             style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),
@@ -247,6 +248,7 @@ class _CopyBannerState extends State<CopyBanner> {
               child: Text(paused ? 'PAUSED · ${n['what']}' : '${n['what']}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
             ),
+            if (speed > 0 && !paused) Padding(padding: const EdgeInsets.only(right: 8), child: Text('${(speed * 8 / 1e6).toStringAsFixed(0)} Mbps', style: const TextStyle(color: Colors.white70, fontSize: 12))),
             if (bytes > 0) Text('${(doneB * 100 / bytes).floor()}%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15)),
             if (!widget.inScreen)
               IconButton(
@@ -287,11 +289,14 @@ class _CopyBannerState extends State<CopyBanner> {
           const SizedBox(height: 3),
           Text([
             '${n['done'] ?? 0} of ${n['files'] ?? 0} files',
-            if (bytes > 0) '${fmtSize(doneB)} of ${fmtSize(bytes)}',
-            if (speed > 0 && !paused) '${fmtSize(speed)}/s',
-            if (left > 0 && !paused) '~${_dur(left)} left',
             if (g('skippedByYou') > 0) '${n['skippedByYou']} skipped by you',
           ].join(' · '), style: w70),
+          const SizedBox(height: 6),
+          XferStats(
+            done: doneB, total: bytes,
+            elapsed: g('elapsed') > 0 ? g('elapsed') : (g('started') > 0 ? DateTime.now().millisecondsSinceEpoch / 1000 - g('started') : 0),
+            left: paused ? 0 : (g('eta') > 0 ? g('eta') : left), speed: paused ? 0 : speed,
+          ),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [
             if (!widget.inScreen) btn(Icons.history_rounded, 'Details', () => CopyActivityScreen.open(context)),
@@ -406,7 +411,7 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
                             child: LinearProgressIndicator(value: ((a['done'] as num) / (a['total'] as num)).clamp(0.0, 1.0).toDouble(), minHeight: 4),
                           )
                         : null,
-                    trailing: Text('${fmtSize((a['speed'] as num? ?? 0).toInt())}/s', style: const TextStyle(fontSize: 12)),
+                    trailing: Text(fmtSpeed((a['speed'] as num? ?? 0).toInt()), style: const TextStyle(fontSize: 12)),
                   ),
               ],
               if (Transfer.I.active) ...[
