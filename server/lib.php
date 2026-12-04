@@ -943,6 +943,17 @@ function albums_put($u, $list) {
     $all[$u['name']] = array_values($list);
     albums_save($all);
 }
+/** per user: which albums come first and which are hidden */
+function album_view($u) {
+    $all = load_json('album_view.json');
+    $v = isset($all[$u['name']]) && is_array($all[$u['name']]) ? $all[$u['name']] : [];
+    return ['order' => isset($v['order']) ? $v['order'] : [], 'hidden' => isset($v['hidden']) ? $v['hidden'] : []];
+}
+function album_view_put($u, $v) {
+    $all = load_json('album_view.json');
+    $all[$u['name']] = $v;
+    save_json('album_view.json', $all);
+}
 function album_find(&$list, $id) {
     foreach ($list as $i => $a) if ($a['id'] === $id) return $i;
     fail('Album not found', 404);

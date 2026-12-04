@@ -1170,7 +1170,27 @@ try {
         // then the automatic ones from the phone backups, newest photo first
         $auto = array_map(function ($a) use ($u) { return auto_album_card($u, $a); }, array_values(auto_albums($u)));
         usort($auto, function ($a, $b) { return $b['created'] <=> $a['created']; });
-        json_out(['albums' => array_merge($cards, $auto)]);
+        // the user's own arrangement: albums they put first (in their order), then the rest; hidden ones left out
+        // unless all=1 (the "Arrange albums" screen)
+        $view = album_view($u);
+        $pos = array_flip($view['order']);
+        $hid = array_flip($view['hidden']);
+        $list = array_merge($cards, $auto);
+        foreach ($list as $k => &$a) { $a['hidden'] = isset($hid[$a['id']]); $a['_k'] = isset($pos[$a['id']]) ? $pos[$a['id']] : 100000 + $k; }
+        unset($a);
+        usort($list, function ($a, $b) { return $a['_k'] <=> $b['_k']; });
+        $all = param('all') === '1';
+        $out = [];
+        foreach ($list as $a) { unset($a['_k']); if ($all || !$a['hidden']) $out[] = $a; }
+        json_out(['albums' => $out, 'hiddenCount' => count(array_filter($list, function ($a) { return $a['hidden']; }))]);
+
+    case 'album_arrange':
+        // order: album ids in the order to show them;  hidden: album ids to hide (the photos are not touched)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $clean = function ($l) { return array_values(array_unique(array_filter(array_map('strval', $l), function ($x) { return $x !== '' && strlen($x) < 400; }))); };
+        album_view_put($u, ['order' => $clean(param_list('order')), 'hidden' => $clean(param_list('hidden'))]);
+        json_out(['ok' => true]);
 
     case 'album_create':
         $u = require_user();

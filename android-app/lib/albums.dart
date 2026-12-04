@@ -106,6 +106,7 @@ class AlbumsGrid extends StatefulWidget {
 
 class AlbumsGridState extends State<AlbumsGrid> {
   List<Map<String, dynamic>>? albums;
+  int hidden = 0;
   String? error;
 
   @override
@@ -116,8 +117,8 @@ class AlbumsGridState extends State<AlbumsGrid> {
 
   Future<void> reload() async {
     try {
-      final a = await Albums.list();
-      if (mounted) setState(() { albums = a; error = null; });
+      final j = await Api.I.get('albums');
+      if (mounted) setState(() { albums = (j['albums'] as List).cast<Map<String, dynamic>>(); hidden = (j['hiddenCount'] as num?)?.toInt() ?? 0; error = null; });
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -173,9 +174,19 @@ class AlbumsGridState extends State<AlbumsGrid> {
           ]),
         ),
     ];
+    void arrange() => Navigator.push(context, MaterialPageRoute(builder: (_) => const ArrangeAlbumsScreen())).then((_) => reload());
     return Padding(
       padding: const EdgeInsets.all(12),
-      child: GridView.count(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Text('${albums!.length} albums', style: TextStyle(color: Theme.of(context).hintColor)),
+          if (hidden > 0)
+            TextButton.icon(onPressed: arrange, icon: const Icon(Icons.visibility_off_rounded, size: 16), label: Text('$hidden hidden')),
+          const Spacer(),
+          FilledButton.tonalIcon(onPressed: arrange, icon: const Icon(Icons.swap_vert_rounded, size: 18), label: const Text('Arrange & hide')),
+        ]),
+        const SizedBox(height: 10),
+        GridView.count(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         crossAxisCount: (MediaQuery.sizeOf(context).width / 190).floor().clamp(2, 6),
@@ -184,6 +195,7 @@ class AlbumsGridState extends State<AlbumsGrid> {
         childAspectRatio: 0.78,
         children: cards,
       ),
+      ]),
     );
   }
 }
@@ -424,6 +436,126 @@ class _AlbumScreenState extends State<AlbumScreen> {
                       );
                     },
                   ),
+      ),
+    );
+  }
+}
+
+
+/// Put albums in the order you like (drag, or "Move to top") and hide the ones you don't want to see.
+/// Hiding only hides the album tile — its photos are not moved or deleted.
+class ArrangeAlbumsScreen extends StatefulWidget {
+  const ArrangeAlbumsScreen({super.key});
+  @override
+  State<ArrangeAlbumsScreen> createState() => _ArrangeAlbumsScreenState();
+}
+
+class _ArrangeAlbumsScreenState extends State<ArrangeAlbumsScreen> {
+  List<Map<String, dynamic>>? list;
+  final hidden = <String>{};
+  bool changed = false, saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Api.I.get('albums', {'all': '1'}).then((j) {
+      final l = (j['albums'] as List).cast<Map<String, dynamic>>();
+      if (mounted) setState(() { list = l; hidden.addAll([for (final a in l) if (a['hidden'] == true) '${a['id']}']); });
+    }).catchError((e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); });
+  }
+
+  Future<void> _save() async {
+    setState(() => saving = true);
+    try {
+      await Api.I.post('album_arrange', {'order': [for (final a in list!) '${a['id']}'], 'hidden': hidden.toList()});
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) { setState(() => saving = false); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
+    }
+  }
+
+  Future<bool> _leave() async {
+    if (!changed) return true;
+    final r = await showDialog<String>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Save the new order?'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, 'drop'), child: const Text('Discard')),
+        FilledButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('Save')),
+      ],
+    ));
+    if (r == 'save') { await _save(); return false; }
+    return r == 'drop';
+  }
+
+  void _move(int from, int to) => setState(() { list!.insert(to, list!.removeAt(from)); changed = true; });
+
+  @override
+  Widget build(BuildContext context) {
+    final l = list;
+    return PopScope(
+      canPop: !changed,
+      onPopInvokedWithResult: (did, _) async { if (!did && await _leave() && context.mounted) { changed = false; Navigator.pop(context); } },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Arrange albums'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilledButton.icon(
+                onPressed: l == null || saving ? null : _save,
+                icon: saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_rounded),
+                label: const Text('Save'),
+              ),
+            ),
+          ],
+        ),
+        body: l == null
+            ? const Center(child: CircularProgressIndicator())
+            : Column(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: Text('Hold ☰ and drag to reorder — the top ones show first. Tap 👁 to hide an album (its photos stay; you can show it again here).',
+                      style: TextStyle(fontSize: 12.5, color: Theme.of(context).hintColor)),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.only(bottom: 40),
+                    itemCount: l.length,
+                    onReorder: (a, b) => _move(a, b > a ? b - 1 : b),
+                    itemBuilder: (_, i) {
+                      final a = l[i];
+                      final id = '${a['id']}';
+                      final off = hidden.contains(id);
+                      return Opacity(
+                        key: ValueKey(id),
+                        opacity: off ? .45 : 1,
+                        child: ListTile(
+                          leading: ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 52, height: 52, child: _Cover(a, size: 52))),
+                          title: Text('${a['name']}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w600, decoration: off ? TextDecoration.lineThrough : null)),
+                          subtitle: Text('${a['count']} items${a['auto'] == true ? ' · from phone' : ''}${off ? ' · hidden' : ''}'),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                              tooltip: off ? 'Show' : 'Hide',
+                              icon: Icon(off ? Icons.visibility_off_rounded : Icons.visibility_rounded, color: off ? Colors.grey : Brand.gold),
+                              onPressed: () => setState(() { off ? hidden.remove(id) : hidden.add(id); changed = true; }),
+                            ),
+                            PopupMenuButton<String>(
+                              onSelected: (v) => _move(i, v == 'top' ? 0 : l.length - 1),
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(value: 'top', child: Text('Move to top')),
+                                PopupMenuItem(value: 'end', child: Text('Move to bottom')),
+                              ],
+                            ),
+                            ReorderableDragStartListener(index: i, child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle_rounded))),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ]),
       ),
     );
   }
