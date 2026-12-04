@@ -90,6 +90,27 @@ function ftype(it) {
 }
 function icon(it) { const t = ftype(it); return `<span class="fi ft-${t}">${svg(t)}</span>`; }
 
+// Insta360 .insv / .insp: the server makes one panorama (first time only), then the 360° player shows it
+async function view360(it) {
+  const body = $('#vBody');
+  const show = (t) => { body.innerHTML = `<div style="color:#fff;text-align:center;max-width:420px">${t}</div>`; };
+  try {
+    let j = await api('v360', { path: it.path }, 'GET');
+    if (j.state === 'none' || j.state === 'failed') j = await api('v360_make', { path: it.path });
+    while (j.state === 'working') {
+      if ($('#vName').textContent !== it.name || $('#viewer').classList.contains('hidden')) return;   // closed / moved on
+      show(`<div style="font-size:40px">🌐</div><b>Preparing the 360° view…</b><br><small>The two lenses become one panorama — only the first time.</small><br><br>
+        <progress max="100" value="${Math.round((j.progress || 0) * 100)}" style="width:240px"></progress> ${Math.round((j.progress || 0) * 100)}%`);
+      await new Promise(r => setTimeout(r, 2000));
+      j = await api('v360', { path: it.path }, 'GET');
+    }
+    if (j.state !== 'ready') return show('Could not prepare the 360° view: ' + esc(j.error || ''));
+    const src = new URL(j.url, location.href).href;
+    body.innerHTML = `<iframe allow="autoplay; fullscreen; accelerometer; gyroscope" allowfullscreen style="width:100%;height:100%;border:0;background:#000"
+      src="v360.html#src=${encodeURIComponent(src)}&type=${j.type}&title=${encodeURIComponent(it.name)}"></iframe>`;
+  } catch (e) { show(esc(e.message)); }
+}
+
 async function api(action, data, method) {
   const opts = { method: method || (data ? 'POST' : 'GET'), headers: {} };
   let url = API + '?action=' + action;
@@ -350,6 +371,7 @@ async function showViewer() {
   const url = j.url + '&inline=1';
   $('#vDl').href = j.url; $('#vDl').setAttribute('download', '');
   const e = it.name.split('.').pop().toLowerCase();
+  if (e === 'insv' || e === 'insp') return view360(it);   // Insta360: the 360° player
   let h;
   if (it.kind === 'image' && it.thumb) h = `<img src="${esc(it.thumb)}&size=1600" onerror="this.onerror=null;this.src='${esc(url)}'">
       <a class="btn" style="position:absolute;right:20px;bottom:20px" href="${esc(url)}" target="_blank">🔍 Original (${fmtSize(it.size)})</a>`;

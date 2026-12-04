@@ -402,6 +402,26 @@ try {
         elseif ($do === 'stop') { @touch("$dir/stop"); @unlink("$dir/pause"); }
         else fail('Unknown');
         json_out(['ok' => true, 'paused' => is_file("$dir/pause")]);
+    case 'v360':
+        // 360 player: is the panorama of this .insv / .insp ready? (state none / working / ready / failed, progress, url)
+        $u = require_user();
+        json_out(v360_info($u, param('path')));
+    case 'v360_make':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        v360_start($u, param('path'));
+        json_out(v360_info($u, param('path')));
+    case 'v360_stop':
+        $u = require_user();
+        $i = v360_info($u, param('path'));
+        @touch(v360_dir() . '/' . $i['id'] . '.stop');
+        json_out(['ok' => true]);
+    case 'v360_file':
+        $u = user_from_sig_or_token();
+        $f = basename(param('path'));
+        if (!preg_match('/^[a-f0-9]{20}\.(mp4|jpg)$/', $f) || !is_file(v360_dir() . "/$f")) fail('Not found', 404);
+        header('Cache-Control: private, max-age=86400');
+        send_file(v360_dir() . "/$f", true);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Pi Cloud · 360°</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, Roboto, sans-serif; color: #fff;
+    -webkit-user-select: none; user-select: none; touch-action: none; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgba(0,0,0,.75)); display: flex; align-items: center; gap: 10px; transition: opacity .3s; }
+  .bar.hide { opacity: 0; pointer-events: none; }
+  button { background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 999px; height: 40px; min-width: 40px; padding: 0 12px;
+    font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  button.on { background: #D4AF37; color: #0b1220; }
+  input[type=range] { flex: 1; accent-color: #D4AF37; height: 28px; }
+  .time { font-size: 12.5px; color: #ddd; min-width: 84px; text-align: center; font-variant-numeric: tabular-nums; }
+  #big { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 84px; height: 84px; border-radius: 50%; font-size: 34px;
+    background: rgba(212,175,55,.92); color: #0b1220; }
+  #hint { position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55);
+    padding: 7px 14px; border-radius: 999px; font-size: 13px; transition: opacity .6s; white-space: nowrap; }
+  #msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 30px; font-size: 15px; }
+  #ver { position: fixed; right: 10px; top: calc(8px + env(safe-area-inset-top)); font-size: 10.5px; color: rgba(255,255,255,.45); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hint">Drag to look around · pinch to zoom</div>
+<button id="big" aria-label="Play">▶</button>
+<div id="msg"></div>
+<div id="ver">Pi Cloud v1.9.38</div>
+<div class="bar" id="bar">
+  <button id="play" aria-label="Play / pause">▶</button>
+  <span class="time" id="time">0:00 / 0:00</span>
+  <input type="range" id="seek" min="0" max="1000" value="0">
+  <button id="mute" aria-label="Sound">🔊</button>
+  <button id="gyro" aria-label="Move with the phone">📱</button>
+  <button id="planet" aria-label="Little planet">🌐</button>
+  <button id="reset" aria-label="Look ahead">⟲</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// Pi Cloud 360 player: an equirectangular (panorama) video or photo on the inside of a sphere.
+// Opened as v360.html#src=<url>&type=video|image&title=…
+(function () {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const src = q.get('src'), type = q.get('type') || 'video';
+  const $ = (id) => document.getElementById(id);
+  const msg = (t) => { $('msg').style.display = 'flex'; $('msg').textContent = t; };
+  if (!src) return msg('Nothing to show.');
+  if (!window.THREE) return msg('The 360° viewer needs the internet once to load (three.js). Check the connection and try again.');
+  if (q.get('title')) document.title = q.get('title') + ' · 360°';
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  $('stage').appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1100);
+  const geo = new THREE.SphereGeometry(500, 96, 64);
+  geo.scale(-1, 1, 1); // look at the inside
+
+  let video = null, tex;
+  if (type === 'image') {
+    tex = new THREE.TextureLoader().load(src, () => {}, undefined, () => msg('Could not load the picture.'));
+    $('play').style.display = $('seek').style.display = $('time').style.display = $('mute').style.display = 'none';
+    $('big').style.display = 'none';
+  } else {
+    video = document.createElement('video');
+    video.crossOrigin = 'anonymous';
+    video.src = src; video.loop = true; video.playsInline = true; video.preload = 'auto';
+    video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', '');
+    tex = new THREE.VideoTexture(video);
+    video.addEventListener('error', () => msg('Could not play this video.'));
+  }
+  tex.minFilter = THREE.LinearFilter;
+  if (THREE.sRGBEncoding) tex.encoding = THREE.sRGBEncoding;
+  scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex })));
+
+  // view direction
+  let lon = 0, lat = 0, fov = 75, planet = false, gyro = false, gyroLon0 = null, alpha = 0, beta = 0, gamma = 0;
+  function size() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  addEventListener('resize', size); size();
+
+  // drag + pinch
+  const pts = new Map(); let pinch0 = 0, fov0 = fov, moved = false;
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => { el.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); fov0 = fov; } });
+  el.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1];
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0 > 0) fov = Math.max(30, Math.min(planet ? 150 : 110, fov0 * pinch0 / d)); return; }
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+    const k = fov / innerHeight;
+    lon -= dx * k; lat += dy * k;
+  });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!moved && e.type === 'pointerup') toggleBar(); };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', (e) => { fov = Math.max(30, Math.min(planet ? 150 : 110, fov + e.deltaY * 0.05)); }, { passive: true });
+
+  // move with the phone
+  function onOri(e) { if (e.alpha == null) return; alpha = e.alpha; beta = e.beta; gamma = e.gamma; }
+  $('gyro').onclick = async () => {
+    if (!gyro && typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
+      try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return; } catch (_) { return; }
+    }
+    gyro = !gyro; gyroLon0 = null;
+    $('gyro').classList.toggle('on', gyro);
+    if (gyro) addEventListener('deviceorientation', onOri); else removeEventListener('deviceorientation', onOri);
+  };
+  $('planet').onclick = () => { planet = !planet; $('planet').classList.toggle('on', planet); fov = planet ? 140 : 75; lat = planet ? -89 : 0; };
+  $('reset').onclick = () => { lon = 0; lat = 0; fov = 75; planet = false; $('planet').classList.remove('on'); gyroLon0 = null; };
+
+  // playback
+  function fmt(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+  function setPlay() { const on = video && !video.paused; $('play').textContent = on ? '❚❚' : '▶'; $('big').style.display = on || !video ? 'none' : 'flex'; }
+  function play() { if (!video) return; video.play().then(setPlay).catch(() => { video.muted = true; $('mute').textContent = '🔇'; video.play().then(setPlay).catch(() => {}); }); }
+  $('big').onclick = play;
+  $('play').onclick = () => { if (!video) return; video.paused ? play() : (video.pause(), setPlay()); };
+  $('mute').onclick = () => { if (!video) return; video.muted = !video.muted; $('mute').textContent = video.muted ? '🔇' : '🔊'; };
+  let seeking = false;
+  $('seek').addEventListener('input', () => { seeking = true; if (video && video.duration) video.currentTime = video.duration * $('seek').value / 1000; });
+  $('seek').addEventListener('change', () => { seeking = false; });
+  if (video) {
+    video.addEventListener('timeupdate', () => {
+      $('time').textContent = fmt(video.currentTime) + ' / ' + fmt(video.duration);
+      if (!seeking && video.duration) $('seek').value = Math.round(video.currentTime / video.duration * 1000);
+    });
+    video.addEventListener('pause', setPlay); video.addEventListener('play', setPlay);
+  }
+
+  // controls fade away while watching; a tap brings them back
+  let barT;
+  function toggleBar(show) {
+    const bar = $('bar'), hidden = bar.classList.contains('hide');
+    if (show === true || hidden) { bar.classList.remove('hide'); clearTimeout(barT); barT = setTimeout(() => { if (video && !video.paused) bar.classList.add('hide'); }, 3500); }
+    else bar.classList.add('hide');
+  }
+  setTimeout(() => { $('hint').style.opacity = 0; }, 3500);
+
+  // draw
+  const target = new THREE.Vector3();
+  (function loop() {
+    requestAnimationFrame(loop);
+    let L = lon, B = lat;
+    if (gyro && alpha !== null) {
+      // phone held in front of you: compass turns left/right, tilt looks up/down
+      const landscape = Math.abs(window.orientation || (screen.orientation && screen.orientation.angle) || 0) === 90;
+      const yaw = -alpha, pitch = landscape ? (gamma > 0 ? gamma - 90 : gamma + 90) * -1 : beta - 90;
+      if (gyroLon0 === null) gyroLon0 = lon - yaw;
+      L = gyroLon0 + yaw + 0; B = pitch + lat * 0;
+    }
+    B = Math.max(-89.9, Math.min(89.9, B));
+    camera.fov = fov; camera.updateProjectionMatrix();
+    const phi = THREE.MathUtils.degToRad(90 - B), theta = THREE.MathUtils.degToRad(L);
+    target.set(500 * Math.sin(phi) * Math.cos(theta), 500 * Math.cos(phi), 500 * Math.sin(phi) * Math.sin(theta));
+    camera.position.set(0, 0, 0);
+    camera.lookAt(target);
+    renderer.render(scene, camera);
+  })();
+  setPlay();
+})();
+</script>
+</body>
+</html>

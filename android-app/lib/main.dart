@@ -29,12 +29,13 @@ import 'places.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'reels.dart';
+import 'viewer360.dart';
 import 'import.dart';
 import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.37';
+const appVersion = '1.9.38';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -523,6 +524,7 @@ class FilesPageState extends State<FilesPage> {
   }
 
   Future<void> _stream(CloudItem it) async {
+    if (is360File(it.name)) return View360Screen.open(context, it.path, it.name);
     final u = await Api.I.downloadUrl(it.path);
     if (!mounted) return;
     if (it.kind == 'video') return VideoScreen.open(context, '$u&inline=1', it.name);

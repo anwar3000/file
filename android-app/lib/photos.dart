@@ -13,6 +13,7 @@ import 'sharefiles.dart';
 import 'videoplayer.dart';
 import 'sortalbums.dart';
 import 'settings.dart';
+import 'viewer360.dart';
 import 'theme.dart';
 import 'uploads.dart';
 
@@ -463,6 +464,17 @@ class _MediaViewerState extends State<MediaViewer> {
         itemBuilder: (_, p) {
           final x = widget.items[p];
           final thumb = x.thumb != null ? RetryImage(Api.I.url(x.thumb!), fit: BoxFit.contain, fallback: () => const SizedBox()) : const SizedBox(); // grid preview from the phone's cache: the viewer opens instantly
+          if (is360File(x.name)) {
+            return Stack(alignment: Alignment.center, children: [
+              Positioned.fill(child: thumb),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, padding: const EdgeInsets.all(18)),
+                onPressed: () => View360Screen.open(context, x.path, x.name),
+                icon: const Icon(Icons.threesixty_rounded, size: 30),
+                label: Text(x.kind == 'video' ? 'Play 360°' : 'View 360°'),
+              ),
+            ]);
+          }
           if (x.kind == 'video' || x.name.toLowerCase().endsWith('.heic')) {
             return Stack(alignment: Alignment.center, children: [
               Positioned.fill(child: thumb),

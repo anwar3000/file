@@ -932,6 +932,43 @@ function gd_note_removed($abs, $isDir) {
 }
 
 // ================= Albums (collections that point at files, nothing is copied) =================
+// ================= 360 player: converted panoramas of .insv / .insp, kept in SYS_DIR/v360 (oldest dropped past 40 GB) =================
+function v360_dir() { $d = SYS_DIR . '/v360'; if (!is_dir($d)) @mkdir($d, 0770, true); return $d; }
+function v360_id($abs) { $st = @stat($abs); return substr(sha1($abs . '|' . ($st['size'] ?? 0) . '|' . ($st['mtime'] ?? 0)), 0, 20); }
+function v360_state($id) { $j = json_decode((string)@file_get_contents(v360_dir() . "/$id.json"), true); return is_array($j) ? $j : []; }
+function v360_put($id, $j) { @file_put_contents(v360_dir() . "/$id.json", json_encode($j), LOCK_EX); }
+function v360_info($u, $rel) {
+    $abs = resolve($u, clean_rel($rel));
+    if ($abs === null || !is_file($abs)) fail('File not found', 404);
+    $id = v360_id($abs);
+    $s = v360_state($id);
+    $state = $s['state'] ?? 'none';
+    if ($state === 'working' && (empty($s['pid']) || !pid_alive($s['pid']))) $state = 'failed';
+    if ($state === 'ready' && !is_file(v360_dir() . '/' . ($s['file'] ?? '-'))) $state = 'none';
+    $photo = (bool)preg_match('/\.insp$/i', $abs);
+    $out = ['state' => $state, 'progress' => $s['progress'] ?? 0, 'error' => $state === 'failed' ? ($s['error'] ?? 'Stopped') : '', 'type' => $photo ? 'image' : 'video', 'id' => $id];
+    if ($state === 'ready') { $out['url'] = signed_url($u, 'v360/' . $s['file'], 'v360_file', 24); @touch(v360_dir() . '/' . $s['file']); }
+    return $out;
+}
+function v360_start($u, $rel) {
+    $i = v360_info($u, $rel);
+    if ($i['state'] === 'ready' || $i['state'] === 'working') return;
+    foreach (glob(v360_dir() . '/*.json') ?: [] as $f) {
+        $j = json_decode((string)@file_get_contents($f), true);
+        if (($j['state'] ?? '') === 'working' && !empty($j['pid']) && pid_alive($j['pid'])) fail('Another 360° video is being prepared — wait for it, then try again');
+    }
+    v360_put($i['id'], ['state' => 'working', 'progress' => 0]);
+    $cmd = 'nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/v360.php') . ' ' . escapeshellarg($u['name']) . ' ' . escapeshellarg(clean_rel($rel));
+    $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+    v360_put($i['id'], ['state' => 'working', 'progress' => 0, 'pid' => $pid]);
+}
+function v360_trim() {
+    $files = glob(v360_dir() . '/*.{mp4,jpg}', GLOB_BRACE) ?: [];
+    usort($files, function ($a, $b) { return filemtime($a) <=> filemtime($b); });
+    $total = 0; foreach ($files as $f) $total += fsize($f);
+    while ($total > 40 * 1073741824 && $files) { $f = array_shift($files); $total -= fsize($f); @unlink($f); }
+}
+
 /** a 360° photo / video: Insta360 .insv / .insp, or kept in a folder named 360 / Insta360 */
 function is_360($rel) {
     if (preg_match('/\.(insv|insp)$/i', $rel)) return true;
