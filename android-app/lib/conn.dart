@@ -45,6 +45,8 @@ class ConnChip extends StatelessWidget {
 Future<void> showConnSheet(BuildContext context) => showModalBottomSheet(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true, // tall sheet: scrolls instead of being cut off
+      useSafeArea: true,
       builder: (c) => const _ConnSheet(),
     );
 
@@ -56,7 +58,18 @@ class _ConnSheet extends StatefulWidget {
 
 class _ConnSheetState extends State<_ConnSheet> {
   late final ctl = TextEditingController(text: Api.I.localServer.isEmpty ? 'http://192.168.10.250:4046' : Api.I.localServer);
+  late final web = TextEditingController(text: Api.I.server);
   bool checking = false;
+
+  Future<void> _saveAddr() async {
+    FocusScope.of(context).unfocus();
+    setState(() => checking = true);
+    if (web.text.trim().isNotEmpty && web.text.trim() != Api.I.server) await Api.I.setServer(web.text);
+    await Api.I.setLocalServer(ctl.text);
+    if (!mounted) return;
+    setState(() => checking = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Api.I.onLocal.value ? 'Saved · home address answers ✓' : 'Saved · home address not answering (not on home Wi-Fi?)')));
+  }
 
   Future<void> _pick(String m) async {
     if (m != 'cloud' && ctl.text.trim() != Api.I.localServer) await Api.I.setLocalServer(ctl.text);
@@ -71,8 +84,8 @@ class _ConnSheetState extends State<_ConnSheet> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewInsetsOf(context).bottom),
         child: ListenableBuilder(
           listenable: Api.I.connection,
           builder: (context, _) {
@@ -108,12 +121,28 @@ class _ConnSheetState extends State<_ConnSheet> {
                   onTap: () { final nav = Navigator.of(context); nav.pop(); openUsbDrive(nav.context); },
                 ),
               ),
+              const SizedBox(height: 14),
+              const Text('Server addresses', style: TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               TextField(
                 controller: ctl,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(labelText: 'Home network address', border: OutlineInputBorder(), isDense: true),
-                onSubmitted: (v) => Api.I.setLocalServer(v),
+                decoration: const InputDecoration(labelText: 'Home network address', hintText: 'http://192.168.10.251:4046',
+                    prefixIcon: Icon(Icons.home_rounded), border: OutlineInputBorder(), isDense: true),
+                onSubmitted: (_) => _saveAddr(),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: web,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'Internet address (Cloudflare)', hintText: 'https://file.thepetals.cc',
+                    prefixIcon: Icon(Icons.public_rounded), border: OutlineInputBorder(), isDense: true),
+                onSubmitted: (_) => _saveAddr(),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(onPressed: checking ? null : _saveAddr, icon: const Icon(Icons.save_rounded), label: const Text('Save addresses')),
               ),
             ]);
           },

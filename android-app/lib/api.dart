@@ -84,6 +84,15 @@ class Api {
     await p.setString('local', v);
     await detectLocal();
   }
+  /// internet address (Cloudflare), e.g. https://file.thepetals.cc — same login keeps working
+  Future<void> setServer(String v) async {
+    v = v.trim().replaceAll(RegExp(r'/+$'), '');
+    if (v.isEmpty) return;
+    if (!v.startsWith('http')) v = 'https://$v';
+    server = v;
+    await _save();
+    await detectLocal();
+  }
   String token = '';
   String user = '';
   bool admin = false;
