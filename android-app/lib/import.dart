@@ -19,6 +19,7 @@ const _orange = Color(0xFFF97316);
 const _green = Color(0xFF10B981);
 /// camera imports kept on the phone itself (to copy to the HDD later)
 const phoneImportRoot = '/storage/emulated/0/Pi Cloud';
+const phoneCamDir = '/storage/emulated/0/DCIM'; // the phone's own camera photos & videos
 const _sysDirs = {'system volume information', r'$recycle.bin', 'lost+found', 'found.000', 'android', 'lost.dir', '.trashes'};
 
 /// One place to back up a camera / SD card:
@@ -135,8 +136,8 @@ class _ImportScreenState extends State<ImportScreen> {
         if (src!.startsWith('g:')) _selectGroup(src!.substring(2));
       }
       _seen = have.toSet();
-      if (src != null && src!.startsWith('d:')) {
-        // a Pi Cloud drive / folder is the source: nothing to check here
+      if (src != null && (src!.startsWith('d:') || src!.startsWith('p:$phoneCamDir'))) {
+        // a Pi Cloud drive / folder, or the phone's own camera folder, is the source: nothing to check here
       } else if (src == null || !have.contains(src)) {
         final cards = [...v]..sort((a, b) => a.total.compareTo(b.total));
         src = null;
@@ -882,6 +883,7 @@ class _ImportScreenState extends State<ImportScreen> {
         onRefresh: _refresh,
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
           if (s != null) _flow(s, job),
+          _shortcuts(),
           _step(1, s == null || s.startsWith('d:') ? 'Copy from'
               : role == 'out' ? 'Copy TO this device (from Pi Cloud)'
               : role == 'backup' ? 'Keep this device the same as Pi Cloud'
@@ -957,7 +959,7 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   // ---------- the picture on top: device → arrow → where it goes, with progress ----------
-  String _srcName(String s) => s.startsWith('d:') ? s.substring(2).split('/').last : s.startsWith('p:')
+  String _srcName(String s) => s.startsWith('p:$phoneCamDir') ? 'This phone' : s.startsWith('d:') ? s.substring(2).split('/').last : s.startsWith('p:')
       ? (vols.where((x) => 'p:${x.path}' == s).firstOrNull?.name ?? 'Card')
       : _groupName(s.substring(2));
 
@@ -1418,6 +1420,82 @@ class _ImportScreenState extends State<ImportScreen> {
             style: TextStyle(fontSize: 12, color: Colors.grey)),
       ],
     ];
+  }
+
+  // ---------- one-tap shortcuts ----------
+  /// the card / camera = the smaller drive on the phone, the HDD = the bigger one (a single big drive = HDD)
+  (PhoneVol?, PhoneVol?) get _cardHdd {
+    final v = [...vols]..sort((a, b) => a.total.compareTo(b.total));
+    if (v.length >= 2) return (v.first, v.last);
+    if (v.length == 1) return v.first.total >= 200000000000 ? (null, v.first) : (v.first, null);
+    return (null, null);
+  }
+
+  Future<void> _preset(String k) async {
+    final (card, hdd) = _cardHdd;
+    String? id;
+    var r = 'camera';
+    final d = <String>{};
+    switch (k) {
+      case 'cam_cloud':
+        if (card != null) { id = 'p:${card.path}'; d.add('cloud'); }
+        else if (groups.isNotEmpty) { id = 'g:${groups.keys.first}'; }
+        else { _snack('Plug in the camera or SD card first (into the phone or the server)'); return; }
+      case 'cam_phone_hdd':
+        if (card == null || hdd == null) { _snack('Plug in both the camera / SD card and the external HDD (USB hub)'); return; }
+        id = 'p:${card.path}'; d..add('phone')..add('p:${hdd.path}');
+      case 'cam_phone_cloud':
+        if (card == null) { _snack('Plug the camera or SD card into the phone first'); return; }
+        id = 'p:${card.path}'; d..add('phone')..add('cloud');
+      case 'phone_hdd':
+        if (hdd == null) { _snack('Plug the external HDD into the phone first'); return; }
+        id = 'p:$phoneCamDir'; d.add('p:${hdd.path}');
+      case 'hdd_cloud':
+        if (hdd == null) { _snack('Plug the external HDD into the phone first'); return; }
+        id = 'p:${hdd.path}'; r = 'backup';
+    }
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_roleKey(id!), r);
+    if (k == 'phone_hdd') await p.setString('cam_$phoneCamDir', 'Phone');
+    if (d.isNotEmpty && id.startsWith('p:')) await p.setStringList('imp_dest_${id.substring(2)}', d.toList());
+    setState(() {
+      src = id; srvParts.clear(); dests..clear()..addAll(d); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = [];
+      role = r; remembered = false; mediaOnly = true; goUp = goDown = true;
+      if (k == 'phone_hdd') dev.text = 'Phone';
+    });
+    if (id.startsWith('g:')) _selectGroup(id.substring(2));
+    await _pickDefaults();
+    _snack(switch (k) {
+      'cam_phone_hdd' => 'Ready: the card is copied to the phone AND the HDD in one go — check and tap Start',
+      'phone_hdd' => "Ready: the phone's camera photos & videos → HDD / Camera Import / Phone — tap Start",
+      'hdd_cloud' => 'Ready: the HDD is kept the same as Pi Cloud — pick folders and tap Start',
+      _ => 'Ready — check and tap Start',
+    });
+  }
+
+  Widget _shortcuts() {
+    Widget chip(String k, IconData ic, String t) => Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: ActionChip(
+            avatar: Icon(ic, size: 18, color: _orange),
+            label: Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            onPressed: _busyAny ? null : () => _preset(k),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Quick start', style: TextStyle(fontSize: 12.5, color: Colors.grey))),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          chip('cam_cloud', Icons.photo_camera_rounded, 'Camera → Pi Cloud'),
+          chip('cam_phone_hdd', Icons.photo_camera_rounded, 'Camera → Phone + HDD'),
+          chip('cam_phone_cloud', Icons.photo_camera_rounded, 'Camera → Phone + Pi Cloud'),
+          chip('phone_hdd', Icons.smartphone_rounded, 'Phone → HDD'),
+          chip('hdd_cloud', Icons.sync_alt_rounded, 'HDD ⇄ Pi Cloud'),
+        ])),
+      ]),
+    );
   }
 
   bool get _busyAny => running || srvJob?['running'] == true || (role == 'backup' && mq?['running'] == true);
