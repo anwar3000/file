@@ -2200,3 +2200,41 @@ function transfer_advice(array $e, $temp = null) {
     if (!$a) $a[] = ['info', (string)($e['error'] ?? 'Finished.')];
     return $a;
 }
+
+// ---------- DATE TAKEN: photos / videos are sorted by when they were shot, not when they were copied ----------
+function taken_dir() { $d = SYS_DIR . '/taken'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
+function taken_file($base) { return taken_dir() . '/' . md5(realpath($base) ?: $base) . '.json'; }
+/** the real "date taken" of one file: camera EXIF date, video recording date, the date in the file name, else the file time */
+function taken_of($abs, $rel, $mtime, $slow = true) {
+    $e = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
+    if (in_array($e, ['jpg', 'jpeg', 'insp', 'tif', 'tiff', 'dng', 'jpe'], true) && function_exists('exif_read_data')) {
+        $x = @exif_read_data($abs, 'EXIF');
+        foreach (['DateTimeOriginal', 'DateTimeDigitized', 'DateTime'] as $k) {
+            if (!empty($x[$k]) && preg_match('/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/', $x[$k], $m) && $m[1] > 1980)
+                return mktime((int)$m[4], (int)$m[5], (int)$m[6], (int)$m[2], (int)$m[3], (int)$m[1]);
+        }
+    }
+    $fromName = media_date($rel, $mtime);
+    if ($fromName !== $mtime) return $fromName;
+    if ($slow && in_array($e, ['mp4', 'mov', 'm4v', '3gp', 'insv', 'heic', 'heif', 'mts', 'avi', 'mkv', 'lrv'], true)) {
+        $o = (string)@shell_exec('ffprobe -v error -show_entries format_tags=creation_time,com.apple.quicktime.creationdate -of default=nw=1:nk=1 ' . escapeshellarg($abs) . ' 2>/dev/null');
+        if (preg_match('/(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)/', $o, $m) && $m[1] > 1980) {
+            $t = strtotime("$m[1]-$m[2]-$m[3] $m[4]:$m[5]:$m[6] UTC");
+            if ($t && $t > 315532800) return $t;
+        }
+    }
+    return $mtime;
+}
+/** sort key for the Photos page; known dates come from the index, new files get a quick look (EXIF / name), videos are filled in by taken.php */
+function taken_lookup(array &$idx, $abs, $rel, $mtime, $size, &$dirty, &$budget) {
+    $k = $rel;
+    if (isset($idx[$k]) && $idx[$k][0] === $mtime && $idx[$k][1] === $size) return $idx[$k][2];
+    if ($budget > 0) {
+        $budget--;
+        $t = taken_of($abs, $rel, $mtime, false);
+        $idx[$k] = [$mtime, $size, $t, $t === $mtime ? 0 : 1];   // 0 = not sure yet (videos: taken.php looks deeper)
+        $dirty = true;
+        return $t;
+    }
+    return media_date($rel, $mtime);
+}

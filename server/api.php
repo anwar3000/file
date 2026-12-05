@@ -1313,8 +1313,12 @@ try {
         if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
         $all = [];
+        $ud = user_drives($u); $idxs = []; $dirty = []; $budget = 400; $unsure = 0;
         foreach ($roots as $baseRel => $base) {
             if (!is_dir($base)) continue;
+            // date-taken index of the drive this folder is on
+            $dn = explode('/', $baseRel)[0]; $dp = isset($ud[$dn]) ? $ud[$dn]['path'] : null;
+            if ($dp !== null && !isset($idxs[$dp])) { $tf = taken_file($dp); $idxs[$dp] = is_file($tf) ? (json_decode((string)file_get_contents($tf), true) ?: []) : []; $dirty[$dp] = false; }
             $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS),
                 RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
             foreach ($it as $f) {
@@ -1325,15 +1329,26 @@ try {
                 $is360 = is_360($baseRel . substr($f->getPathname(), strlen($base)));
                 if ($want === '360' ? !$is360 : (($want !== '' && $mk !== $want) || ($want !== '' && $is360))) continue;
                 if ($search !== null && !media_search_match($search, $baseRel . substr($f->getPathname(), strlen($base)), $mk, $f->getMTime())) continue;
-                $all[] = [$f->getMTime(), $f->getPathname(), $baseRel, $base];
+                $pn = $f->getPathname(); $mt = $f->getMTime();
+                if ($dp !== null && strpos($pn, $dp) === 0) {
+                    $tk = taken_lookup($idxs[$dp], $pn, substr($pn, strlen($dp)), $mt, $f->getSize(), $dirty[$dp], $budget);
+                    if (empty($idxs[$dp][substr($pn, strlen($dp))][3])) $unsure++;
+                } else $tk = media_date($pn, $mt);
+                $all[] = [$tk, $pn, $baseRel, $base];
                 if (count($all) >= 200000) break 2;
             }
         }
-        usort($all, function ($a, $b) { return $b[0] - $a[0]; });
+        foreach ($dirty as $dp => $d) if ($d) @file_put_contents(taken_file($dp), json_encode($idxs[$dp]), LOCK_EX);
+        // videos / unknown dates: taken.php reads them in the background (at most every 10 minutes)
+        if ($unsure > 0 && @filemtime(taken_dir() . '/kick') < time() - 600) {
+            @touch(taken_dir() . '/kick');
+            shell_exec('setsid nohup nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/taken.php') . ' > /dev/null 2>&1 < /dev/null &');
+        }
+        usort($all, function ($a, $b) { return $b[0] <=> $a[0] ?: strcmp($b[1], $a[1]); });
         $page = [];
         foreach (array_slice($all, $offset, $limit) as $x) {
             $r = $x[2] . substr($x[1], strlen($x[3]));
-            $page[] = item_info($x[1], basename($x[1]), dirname($r));
+            $page[] = item_info($x[1], basename($x[1]), dirname($r)) + ['taken' => $x[0]];
         }
         json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page)]);
 

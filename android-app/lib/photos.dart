@@ -149,7 +149,7 @@ class _PhotosPageState extends State<PhotosPage> {
     // group by month
     final groups = <String, List<int>>{};
     for (var i = 0; i < items.length; i++) {
-      groups.putIfAbsent(_month(items[i].mtime), () => []).add(i);
+      groups.putIfAbsent(_month(items[i].taken), () => []).add(i);
     }
     final wide = Screen.wide(context);
     return Scaffold(

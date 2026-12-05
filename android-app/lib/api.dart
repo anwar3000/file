@@ -19,6 +19,8 @@ class ApiError implements Exception {
 class CloudItem {
   final String name, path, type;
   final int size, mtime;
+  /// photos: when it was shot (camera / video date); else the file time
+  final int taken;
   final String? kind, thumb;
   final int free, total;
   final bool backup, ok, sd;
@@ -38,6 +40,7 @@ class CloudItem {
         type = j['type'],
         size = ((j['size'] ?? 0) as num).toInt(),
         mtime = ((j['mtime'] ?? 0) as num).toInt(),
+        taken = ((j['taken'] ?? j['mtime'] ?? 0) as num).toInt(),
         kind = j['kind'],
         thumb = j['thumb'];
   bool get isDir => type != 'file';
