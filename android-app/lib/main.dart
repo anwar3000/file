@@ -36,7 +36,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.54';
+const appVersion = '1.9.55';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -252,6 +252,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           openCloud: _openCloud,
           current: cur,
           onExpand: () => homeShellKey.currentState?.openDrawer(),
+          onHide: inDrawer ? null : () => _setRail('hidden'),
         ),
       );
 
@@ -332,19 +333,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       key: homeShellKey,
       drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
       body: Row(children: [
-        SafeArea(right: false, child: SizedBox(width: 260, child: Column(children: [
-          Expanded(child: _nav(compact: false)),
-          const Divider(height: 1),
-          Align(alignment: Alignment.centerRight, child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
-            child: TextButton.icon(
-              onPressed: () => _setRail('hidden'),
-              icon: const Icon(Icons.chevron_left_rounded, size: 20),
-              label: const Text('Hide menu'),
-              style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-            ),
-          )),
-        ]))),
+        SafeArea(right: false, child: SizedBox(width: 260, child: _nav(compact: false))),
         const VerticalDivider(width: 1),
         Expanded(child: OfflineFrame(child: body)),
       ]),

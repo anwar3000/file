@@ -9,6 +9,7 @@ import 'home.dart' show Favorites;
 import 'liveload.dart';
 import 'localdrive.dart';
 import 'main.dart' show signOut;
+import 'perf.dart';
 import 'settings.dart';
 import 'theme.dart';
 import 'usbdisks.dart' show UsbActions;
@@ -23,6 +24,7 @@ class SideNav extends StatefulWidget {
   final void Function(String path) openCloud;
   final String current; // folder open in Files (highlighted)
   final VoidCallback? onExpand;
+  final VoidCallback? onHide; // big screen: tuck the side menu away
   const SideNav({
     super.key,
     required this.compact,
@@ -32,6 +34,7 @@ class SideNav extends StatefulWidget {
     required this.openCloud,
     this.current = '',
     this.onExpand,
+    this.onHide,
   });
   @override
   State<SideNav> createState() => _SideNavState();
@@ -165,6 +168,11 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
 
   String _short(String s) => s.length <= 9 ? s : '${s.substring(0, 8)}…';
 
+  void _perf() {
+    if (widget.inDrawer) Navigator.of(context).pop();
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PerfScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final cur = widget.current;
@@ -193,16 +201,44 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
           )
         : Padding(
             padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
-            child: Row(children: [
-              const O2Logo(size: 36),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-                  Text('by Oxygen IoT', style: TextStyle(color: Brand.gold, fontSize: 11)),
-                ]),
+            child: Column(children: [
+              Row(children: [
+                // tap the logo: who is signed in, performance, sign out
+                Expanded(
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Account',
+                    position: PopupMenuPosition.under,
+                    onSelected: (v) {
+                      if (v == 'out') signOut(context);
+                      if (v == 'perf') _perf();
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(enabled: false, child: Text('Signed in as ${Api.I.user}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                      const PopupMenuItem(value: 'perf', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.speed_rounded), title: Text('Server performance'))),
+                      const PopupMenuItem(value: 'out', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.logout_rounded), title: Text('Sign out'))),
+                    ],
+                    child: const Row(children: [
+                      O2Logo(size: 36),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Pi Cloud', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                          Text('by Oxygen IoT', style: TextStyle(color: Brand.gold, fontSize: 11)),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                ),
+                if (widget.inDrawer) IconButton(tooltip: 'Close', icon: const Icon(Icons.menu_open_rounded), onPressed: () => Navigator.of(context).pop()),
+                if (!widget.inDrawer && widget.onHide != null)
+                  IconButton(tooltip: 'Hide the menu', icon: const Icon(Icons.chevron_left_rounded), onPressed: widget.onHide),
+              ]),
+              // server load: tap for the performance page
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _perf,
+                child: const Padding(padding: EdgeInsets.only(top: 8, right: 8), child: StripLoad()),
               ),
-              if (widget.inDrawer) IconButton(tooltip: 'Close', icon: const Icon(Icons.menu_open_rounded), onPressed: () => Navigator.of(context).pop()),
             ]),
           );
 
@@ -283,17 +319,11 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
       head,
       Expanded(child: list),
       // server load + sign out
+      // (full menu: load and sign out are at the top, under the logo)
       if (widget.compact)
-        (MediaQuery.sizeOf(context).height > 560 ? const Padding(padding: EdgeInsets.only(top: 6), child: RailLoad()) : const SizedBox.shrink())
-      else
-        const Padding(padding: EdgeInsets.fromLTRB(16, 6, 16, 0), child: StripLoad()),
+        (MediaQuery.sizeOf(context).height > 560 ? const Padding(padding: EdgeInsets.only(top: 6), child: RailLoad()) : const SizedBox.shrink()),
       if (widget.compact)
-        IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded, size: 20), onPressed: widget.onExpand ?? () => signOut(context))
-      else
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-          child: ListTile(dense: true, leading: const Icon(Icons.logout_rounded), title: const Text('Sign out'), onTap: () => signOut(context)),
-        ),
+        IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded, size: 20), onPressed: widget.onExpand ?? () => signOut(context)),
     ]);
     // slim bar: a tap anywhere on it (gaps, gauges) opens the full menu
     return widget.compact && widget.onExpand != null
