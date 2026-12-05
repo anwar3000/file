@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
-import 'usbdisks.dart' show DisksScreen;
+import 'usbdisks.dart' show DisksScreen, UsbActions;
 import 'xferstats.dart';
 
 /// MERGE DRIVES (admin): Main, Disk 02, Disk 03, WD 01 … → one big drive, the SAME folder names, merged.
@@ -18,6 +18,7 @@ class MergeDrivesScreen extends StatefulWidget {
 class _MergeDrivesScreenState extends State<MergeDrivesScreen> {
   List<CloudItem> drives = [];
   bool usbWaiting = false;
+  List<CloudItem> usbs = [];
   String? into;
   final pick = <String>{};
   Map<String, dynamic> job = {};
@@ -41,6 +42,7 @@ class _MergeDrivesScreenState extends State<MergeDrivesScreen> {
       setState(() {
         drives = all.where((d) => d.kind != 'usb' && d.ok).toList();
         usbWaiting = all.any((d) => d.kind == 'usb');
+        usbs = all.where((d) => d.kind == 'usb').toList();
         if (into == null && drives.isNotEmpty) {
           into = (drives.toList()..sort((a, b) => b.total.compareTo(a.total))).first.name;
           pick..clear()..addAll(drives.where((d) => d.name != into).map((d) => d.name));
@@ -144,12 +146,19 @@ class _MergeDrivesScreenState extends State<MergeDrivesScreen> {
               style: TextStyle(color: cs.onSurfaceVariant)),
           if (usbWaiting) ...[
             const SizedBox(height: 10),
-            Card(color: cs.tertiaryContainer, child: ListTile(
-              leading: const Icon(Icons.usb_rounded),
-              title: const Text('New disk not added yet'),
-              subtitle: const Text('Disks & format → Keep as drive (e.g. "Big1"), then come back.'),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisksScreen())).then((_) => _load()),
-            )),
+            Card(color: cs.tertiaryContainer, child: Column(children: [
+              const ListTile(leading: Icon(Icons.usb_rounded), title: Text('Disk plugged in, not a Pi Cloud drive yet'),
+                  subtitle: Text('Tap Keep as drive and give it a name (e.g. Big1) — it is then mounted at every start. Nothing on it is changed.')),
+              for (final u in usbs)
+                ListTile(
+                  dense: true,
+                  title: Text(u.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${fmtSize(u.total)} · ${fmtSize(u.free)} free'),
+                  trailing: FilledButton.icon(
+                    onPressed: () async { if (await UsbActions.keep(context, {'name': u.name})) _load(); },
+                    icon: const Icon(Icons.push_pin_rounded, size: 18), label: const Text('Keep as drive')),
+                ),
+            ])),
           ],
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(

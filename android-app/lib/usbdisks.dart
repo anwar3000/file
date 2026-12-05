@@ -229,6 +229,7 @@ class DisksScreen extends StatefulWidget {
 
 class _DisksScreenState extends State<DisksScreen> {
   List disks = [];
+  Map<String, String> usbAt = {}; // mount folder → its "USB …" drive name (not kept yet)
   bool loading = true;
   String? error;
 
@@ -242,6 +243,9 @@ class _DisksScreenState extends State<DisksScreen> {
     setState(() { loading = true; error = null; });
     try {
       disks = (await Api.I.get('disks'))['disks'] as List;
+      try {
+        usbAt = {for (final d in (await Api.I.list('')).where((d) => d.isDrive && d.kind == 'usb')) if ((d.mount ?? '') != '') d.mount!: d.name};
+      } catch (_) {}
     } catch (e) {
       error = '$e';
     }
@@ -338,13 +342,20 @@ class _DisksScreenState extends State<DisksScreen> {
                       contentPadding: const EdgeInsets.only(left: 56, right: 8),
                       title: Text('${p['name']} · ${fmtSize(p['size'])} · ${p['fs'] == '' ? 'not formatted' : p['fs']}${p['label'] != '' ? ' · ${p['label']}' : ''}'),
                       subtitle: Text(p['fixed'] == true ? 'Fixed drive · ${p['mount']}' : (p['mount'] == '' ? 'Not mounted' : 'Mounted at ${p['mount']}')),
-                      trailing: p['name'] == d['name']
-                          ? null
-                          : IconButton(
-                              tooltip: 'Format this partition',
-                              icon: const Icon(Icons.cleaning_services_rounded, color: Colors.red),
-                              onPressed: () => _format(p['name'], 'partition ${p['name']}', p['fixed'] == true),
-                            ),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (usbAt[p['mount']] != null)
+                          FilledButton.tonalIcon(
+                            onPressed: () async { if (await UsbActions.keep(context, {'name': usbAt[p['mount']]})) _load(); },
+                            icon: const Icon(Icons.push_pin_rounded, size: 18),
+                            label: const Text('Keep as drive'),
+                          ),
+                        if (p['name'] != d['name'])
+                          IconButton(
+                            tooltip: 'Format this partition',
+                            icon: const Icon(Icons.cleaning_services_rounded, color: Colors.red),
+                            onPressed: () => _format(p['name'], 'partition ${p['name']}', p['fixed'] == true),
+                          ),
+                      ]),
                     ),
                 ]),
               ),
