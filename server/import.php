@@ -21,7 +21,9 @@ $end = function ($msg) use (&$job, $save, $both) {
     $job['phase'] = $msg; $job['finished'] = time(); $save();
     hist_add(['user' => $job['user'] ?? '', 'kind' => 'import', 'label' => 'Import ' . ($job['src'] ?? '') . ' → ' . ($job['dest'] ?? ''),
               'files' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'secs' => max(1, time() - (int)($job['started'] ?? time())),
-              'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0, 'error' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? null : $msg]);
+              'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0, 'error' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? null : $msg,
+              'errors' => $job['errors'] ?? 0, 'skipped' => $job['skipped'] ?? 0, 'skippedByYou' => $job['skippedByYou'] ?? 0, 'failures' => array_slice($job['failures'] ?? [], 0, 20),
+              'verified' => $job['verified'] ?? null, 'layout' => $job['layout'] ?? '']);
     // "both ways": after A → B finished cleanly, copy B → A in the same job (nothing is ever deleted)
     if ($both === '1' && strpos($msg, 'Finished') === 0 && empty($job['errors'])) {
         $j2 = ['user' => $job['user'], 'src' => $job['dest'], 'dest' => $job['src'], 'all' => true, 'layout' => 'd2d', 'both' => 1, 'pass' => 2, 'started' => time(),
@@ -161,7 +163,10 @@ foreach ($list as $li => $p) {
     } elseif ($skippedNow) {
         @unlink($tmp); $log($job['current'], $size, 'skipped by you');
     } else {
-        @unlink($tmp); $job['errors']++; $log($job['current'], $size, 'failed');
+        $why = copy_fail_reason($p, dirname($dst));
+        @unlink($tmp); $job['errors']++; $log($job['current'], $size, 'failed: ' . $why);
+        if (count($job['failures'] ?? []) < 40) $job['failures'][] = ['f' => $job['current'], 'why' => $why];
+        if ($why === 'disk full') $end('Not enough space on the target disk');
     }
     $job['done']++;
     if (time() - $last >= 2) { $last = time(); $save(); }

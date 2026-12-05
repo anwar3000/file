@@ -1434,7 +1434,15 @@ try {
             $now[] = ['kind' => 'import', 'what' => 'Import ' . ($ij['src'] ?? '') . ' → ' . ($ij['dest'] ?? ''), 'phase' => $ij['phase'] ?? '', 'folder' => '']
                 + array_intersect_key($ij, array_flip(['dir', 'file', 'from', 'to', 'curSize', 'curStart', 'done', 'files', 'bytes', 'doneBytes', 'speed', 'eta', 'paused', 'skippedByYou', 'recent', 'started', 'copied', 'skipped', 'errors', 'elapsed']));
         }
-        json_out(['items' => act_list($u), 'now' => $now]);
+        // the last finished copy / sync / import: ok or not (the app shows a ✓ or ⚠ at the top)
+        $last = null;
+        foreach (array_reverse(hist_read(time() - 30 * 86400)) as $e) {
+            if (($e['user'] ?? '') !== $u['name'] && empty($u['admin'])) continue;
+            if (!in_array($e['kind'] ?? '', ['import', 'copy', 'move', 'usb', 'sync', 'backup'], true)) continue;
+            $last = ['label' => $e['label'] ?? '', 't' => $e['t'] ?? 0, 'ok' => !empty($e['ok']), 'errors' => $e['errors'] ?? 0, 'error' => $e['error'] ?? null];
+            break;
+        }
+        json_out(['items' => act_list($u), 'now' => $now, 'last' => $last]);
 
     case 'disk_speedtest':
         // Write / read speed of one drive: a 256 MB test file is written and read back, then deleted
@@ -1477,6 +1485,22 @@ try {
         $j = json_decode(trim($out), true) ?: ['installed' => false];
         json_out($j);
 
+    case 'transfer_health':
+        // "Is anything copying? Did the last one go well? What should I do?" — for the Copy activity page
+        $u = require_user();
+        $temp = cpu_temp(); if ($temp !== null) $temp = (int)round($temp);
+        $list = [];
+        foreach (array_reverse(hist_read(time() - 30 * 86400)) as $e) {
+            if (($e['user'] ?? '') !== $u['name'] && empty($u['admin'])) continue;
+            if (!in_array($e['kind'] ?? '', ['import', 'copy', 'move', 'usb', 'sync', 'backup'], true)) continue;
+            $list[] = $e; if (count($list) >= 30) break;
+        }
+        $last = $list[0] ?? null;
+        $bad7 = 0; foreach ($list as $e) if (empty($e['ok']) && ($e['t'] ?? 0) > time() - 7 * 86400) $bad7++;
+        $running = [];
+        $sj = sync_status(); if (!empty($sj['running'])) $running[] = 'Sync ' . ($sj['usb'] ?? '') . ' ⇄ Pi Cloud';
+        $ij = imp_status(); if (!empty($ij['running'])) $running[] = 'Import ' . ($ij['src'] ?? '') . ' → ' . ($ij['dest'] ?? '');
+        json_out(['running' => $running, 'temp' => $temp, 'last' => $last, 'advice' => $last ? transfer_advice($last, $temp) : [], 'problems7d' => $bad7]);
     case 'copy_history':
         // finished copies / syncs / imports / uploads of the last 30 days, newest first
         $u = require_user();

@@ -19,6 +19,8 @@ class Activity extends ChangeNotifier {
   List<Map<String, dynamic>> items = [];
   /// the file a sync / import is copying right now (with from / to / progress), for the big banner
   List<Map<String, dynamic>> now = [];
+  /// the last finished copy / sync / import: {label, t, ok, errors, error}
+  Map<String, dynamic>? last;
   Timer? _t;
   int _users = 0;
 
@@ -33,6 +35,7 @@ class Activity extends ChangeNotifier {
       final j = await Api.I.get('activity', null, const Duration(seconds: 8));
       items = (j['items'] as List).cast<Map<String, dynamic>>();
       now = (j['now'] is List ? j['now'] as List : const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      last = j['last'] is Map ? Map<String, dynamic>.from(j['last'] as Map) : null;
       notifyListeners();
     } catch (_) {}
     if (_users > 0) _t = Timer(Duration(seconds: items.isEmpty && now.isEmpty ? 8 : 2), _tick);
@@ -323,6 +326,7 @@ class CopyActivityScreen extends StatefulWidget {
 
 class _CopyActivityScreenState extends State<CopyActivityScreen> {
   List<Map<String, dynamic>>? hist;
+  Map<String, dynamic>? health;
 
   @override
   void initState() {
@@ -338,6 +342,7 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
   }
 
   Future<void> _hist() async {
+    try { final h = await Api.I.get('transfer_health'); if (mounted) setState(() => health = h); } catch (_) {}
     try {
       final j = await Api.I.get('copy_history');
       if (mounted) setState(() => hist = (j['items'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList());
@@ -353,6 +358,83 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
     if (d.inHours < 24) return '${d.inHours} h ago';
     final x = DateTime.fromMillisecondsSinceEpoch(t * 1000);
     return '${x.day}/${x.month} ${x.hour.toString().padLeft(2, '0')}:${x.minute.toString().padLeft(2, '0')}';
+  }
+
+  /// one glance: is anything copying, did the last one go well, what to do about it
+  Widget _healthCard(bool runningNow) {
+    final h = health!;
+    final last = (h['last'] as Map?)?.cast<String, dynamic>();
+    final ok = last?['ok'] == 1 || last?['ok'] == true;
+    final advice = ((h['advice'] as List?) ?? const []).map((e) => (e as List).map((x) => '$x').toList()).toList();
+    final fails = ((last?['failures'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final running = ((h['running'] as List?) ?? const []).map((e) => '$e').toList();
+    final cs = Theme.of(context).colorScheme;
+    final busy = runningNow || running.isNotEmpty;
+    Color col(String k) => k == 'ok' ? Colors.green : k == 'bad' ? Colors.red : k == 'warn' ? Colors.orange : cs.primary;
+    IconData ic(String k) => k == 'ok' ? Icons.check_circle_rounded : k == 'bad' ? Icons.error_rounded : k == 'warn' ? Icons.warning_amber_rounded : Icons.info_outline_rounded;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(busy ? Icons.sync_rounded : Icons.pause_circle_outline_rounded, color: busy ? Colors.blue : Colors.grey),
+            const SizedBox(width: 8),
+            Expanded(child: Text(busy ? 'Copying now${running.isEmpty ? '' : ': ${running.join(' · ')}'}' : 'Nothing is copying right now',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+          ]),
+          if (last != null) ...[
+            const Divider(height: 22),
+            Row(children: [
+              Icon(ok ? Icons.verified_rounded : Icons.report_rounded, color: ok ? Colors.green : Colors.red),
+              const SizedBox(width: 8),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Last: ${last['label'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text([
+                  _ago(((last['t'] ?? 0) as num).toInt()),
+                  ok ? 'no problems' : (last['error'] ?? 'had problems'),
+                  if ((last['files'] ?? 0) != 0) '${last['files']} files',
+                  if ((last['bytes'] ?? 0) != 0) fmtSize(((last['bytes'] ?? 0) as num).toInt()),
+                  if ((last['errors'] ?? 0) != 0) '${last['errors']} failed',
+                ].join(' · '), style: TextStyle(fontSize: 12.5, color: ok ? cs.onSurfaceVariant : Colors.red)),
+              ])),
+            ]),
+            const SizedBox(height: 10),
+            Text('What to do', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: .8, color: cs.onSurfaceVariant)),
+            const SizedBox(height: 4),
+            for (final a in advice)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(ic(a[0]), size: 18, color: col(a[0])),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(a[1], style: const TextStyle(fontSize: 13.5))),
+                ]),
+              ),
+            if (fails.isNotEmpty)
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('Files that failed (${fails.length}${(last['errors'] ?? 0) > fails.length ? ' of ${last['errors']}' : ''})', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  children: [
+                    for (final f in fails)
+                      ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: const Icon(Icons.error_outline_rounded, color: Colors.red, size: 18),
+                          title: Text('${f['f']}'.split('/').last, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text('${f['why']} · ${f['f']}', maxLines: 2, overflow: TextOverflow.ellipsis)),
+                  ],
+                ),
+              ),
+          ],
+          if ((h['problems7d'] ?? 0) > 1)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${h['problems7d']} copies with problems in the last 7 days — see the list below.',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
+          if (h['temp'] != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('Server temperature: ${h['temp']} °C',
+                style: TextStyle(fontSize: 12, color: ((h['temp'] as num) >= 85) ? Colors.red : cs.onSurfaceVariant))),
+        ]),
+      ),
+    );
   }
 
   Widget _section(String t) => Padding(
@@ -374,6 +456,7 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
             final now = Activity.I.now;
             final others = Activity.I.items;
             return ListView(padding: const EdgeInsets.only(bottom: 30), children: [
+              if (health != null) _healthCard(now.isNotEmpty || Transfer.I.active),
               _section('Live'),
               if (now.isEmpty && others.isEmpty && !Transfer.I.active)
                 const Padding(padding: EdgeInsets.symmetric(horizontal: 14), child: Text('Nothing is being copied right now.')),
@@ -386,8 +469,8 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
                     ListTile(
                       dense: true,
                       leading: Icon(
-                        x[4] == 'ok' ? Icons.check_circle_rounded : x[4] == 'failed' || x[4] == 'disk full' ? Icons.error_rounded : Icons.skip_next_rounded,
-                        color: x[4] == 'ok' ? Colors.green : x[4] == 'failed' || x[4] == 'disk full' ? Colors.red : Colors.orange,
+                        x[4] == 'ok' ? Icons.check_circle_rounded : '${x[4]}'.startsWith('failed') || x[4] == 'disk full' ? Icons.error_rounded : Icons.skip_next_rounded,
+                        color: x[4] == 'ok' ? Colors.green : '${x[4]}'.startsWith('failed') || x[4] == 'disk full' ? Colors.red : Colors.orange,
                       ),
                       title: Text('${x[2]}'.split('/').last, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                       subtitle: Text('${x[1] == 'up' ? '→ Pi Cloud' : '→ the drive'} · ${'${x[2]}'.contains('/') ? '${x[2]}'.substring(0, '${x[2]}'.lastIndexOf('/')) : ''}',
@@ -447,4 +530,59 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
       ),
     );
   }
+}
+
+
+/// Top-bar status: spinning arrows (with %) while something copies · ⚠ if the last copy had problems · ✓ if all went well.
+/// Tap = Copy activity (live file, history, what to do).
+class TransferStatus extends StatefulWidget {
+  final Color? color;
+  const TransferStatus({super.key, this.color});
+  @override
+  State<TransferStatus> createState() => _TransferStatusState();
+}
+
+class _TransferStatusState extends State<TransferStatus> with SingleTickerProviderStateMixin {
+  late final AnimationController spin = AnimationController(vsync: this, duration: const Duration(seconds: 2));
+  @override
+  void initState() { super.initState(); Activity.I.attach(); }
+  @override
+  void dispose() { spin.dispose(); Activity.I.detach(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([Activity.I, Transfer.I]),
+        builder: (context, _) {
+          final now = Activity.I.now;
+          final busy = now.isNotEmpty || Activity.I.heavy.isNotEmpty || Transfer.I.active;
+          if (busy && !spin.isAnimating) spin.repeat();
+          if (!busy && spin.isAnimating) spin.stop();
+          final last = Activity.I.last;
+          final bad = !busy && last != null && last['ok'] != true && last['ok'] != 1;
+          String pct = '';
+          if (now.isNotEmpty) {
+            final b = ((now.first['bytes'] ?? 0) as num).toDouble(), d = ((now.first['doneBytes'] ?? 0) as num).toDouble();
+            if (b > 0) pct = '${(d / b * 100).floor()}%';
+          }
+          final tip = busy ? 'Copying now — tap for details' : bad ? 'Last copy had problems — tap to see what to do' : last != null ? 'Last copy went well' : 'Copies & syncs';
+          return Tooltip(
+            message: tip,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => CopyActivityScreen.open(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (busy)
+                    RotationTransition(turns: spin, child: Icon(Icons.sync_rounded, color: Colors.lightBlueAccent.shade100))
+                  else
+                    Icon(bad ? Icons.report_rounded : Icons.cloud_done_rounded,
+                        color: bad ? Colors.redAccent : (last != null ? Colors.greenAccent.shade400 : widget.color)),
+                  if (pct.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 3), child: Text(pct, style: TextStyle(color: widget.color, fontWeight: FontWeight.w700, fontSize: 12.5))),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
 }

@@ -2161,3 +2161,42 @@ function merge_rewrite_paths(array $map, array $renamed) {
     if ($ch) save_json('users.json', $users);
     return $n;
 }
+
+/** why did copying this file fail? (plain words; used for advice) */
+function copy_fail_reason($src, $dstDir) {
+    $e = error_get_last(); $m = strtolower($e['message'] ?? '');
+    if (!file_exists($src)) return 'source gone (disk unplugged or asleep?)';
+    $free = @disk_free_space($dstDir);
+    if ($free !== false && $free < 64 << 20) return 'disk full';
+    if (strpos($m, 'no space') !== false) return 'disk full';
+    if (strpos($m, 'input/output') !== false || strpos($m, 'i/o') !== false) return 'read/write error (disk problem)';
+    if (strpos($m, 'permission') !== false) return 'permission denied';
+    if (strpos($m, 'name too long') !== false || strpos($m, 'invalid argument') !== false) return 'name not allowed on this disk';
+    if (strpos($m, 'read-only') !== false) return 'disk is read-only';
+    if (!is_readable($src)) return 'cannot read the file';
+    return $m !== '' ? mb_substr(preg_replace('/^.*?: /', '', $e['message']), 0, 80) : 'copy failed';
+}
+/** plain advice for a finished transfer (history entry) */
+function transfer_advice(array $e, $temp = null) {
+    $a = []; $why = [];
+    foreach ($e['failures'] ?? [] as $f) $why[$f['why'] ?? '?'] = ($why[$f['why'] ?? '?'] ?? 0) + 1;
+    $msg = strtolower((string)($e['error'] ?? ''));
+    if (!empty($e['ok'])) $a[] = ['ok', 'Everything copied without problems.'];
+    if (strpos($msg, 'stopped') === 0) $a[] = ['info', 'You stopped it. Start the same copy again to finish — files already copied are skipped.'];
+    if (strpos($msg, 'skipped by you') !== false) $a[] = ['info', 'You skipped a folder. Start again to include it.'];
+    if (strpos($msg, 'differ') !== false) $a[] = ['warn', 'Some files did not match after copying. Start the same copy again — only those are copied again — then check again.'];
+    if (strpos($msg, 'not enough space') !== false || isset($why['disk full'])) $a[] = ['bad', 'The target disk is full. Free some space (Find duplicate files helps) or pick a bigger drive, then Start again.'];
+    foreach ($why as $w => $n) {
+        if ($w === 'disk full') continue;
+        if (strpos($w, 'source gone') === 0) $a[] = ['bad', "$n files vanished while copying — the disk was unplugged or went to sleep. Plug it back in (use a powered USB hub for big HDDs) and Start again."];
+        elseif (strpos($w, 'read/write error') === 0) $a[] = ['bad', "$n files had read/write errors — the disk may be failing. Copy what you can now, keep a second copy, and check the disk (Disks & format)."];
+        elseif ($w === 'permission denied') $a[] = ['warn', "$n files could not be read or written (permission). Run on the server: sudo bash pi-setup/install.sh — it fixes permissions — then Start again."];
+        elseif ($w === 'name not allowed on this disk') $a[] = ['warn', "$n files have names this disk cannot store (exFAT/FAT rules). Rename them, or use an ext4 disk."];
+        elseif ($w === 'disk is read-only') $a[] = ['bad', 'The disk switched to read-only — usually a disk error. Unplug, plug in again and check it in Disks & format.'];
+        else $a[] = ['warn', "$n files failed ($w). Start again — they are tried again; if it repeats, tell me the reason shown."];
+    }
+    if (!empty($e['errors']) && !$why && empty($e['ok'])) $a[] = ['warn', ($e['errors']) . ' files failed. Start the same copy again — copied files are skipped, failed ones are tried again.'];
+    if ($temp !== null && $temp >= 85) $a[] = ['warn', "The server is running hot ({$temp} °C). Give it air (vents, fan) — very hot disks and CPUs cause errors and slow copies."];
+    if (!$a) $a[] = ['info', (string)($e['error'] ?? 'Finished.')];
+    return $a;
+}

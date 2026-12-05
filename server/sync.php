@@ -27,7 +27,8 @@ $end = function ($msg) use (&$job, $save) {
     $ok = strpos($msg, 'Finished') === 0 && empty($job['errors']);
     hist_add(['user' => $job['user'] ?? '', 'kind' => 'import', 'label' => 'Sync ' . ($job['usb'] ?? '') . ' ⇄ ' . ($job['dest'] ?? ''),
               'files' => ($job['toCloud'] ?? 0) + ($job['toDrive'] ?? 0), 'bytes' => $job['doneBytes'] ?? 0,
-              'secs' => max(1, time() - (int)($job['started'] ?? time())), 'ok' => $ok ? 1 : 0, 'error' => $ok ? null : $msg]);
+              'secs' => max(1, time() - (int)($job['started'] ?? time())), 'ok' => $ok ? 1 : 0, 'error' => $ok ? null : $msg,
+              'errors' => $job['errors'] ?? 0, 'skippedByYou' => $job['skippedByYou'] ?? 0, 'failures' => array_slice($job['failures'] ?? [], 0, 20)]);
     exit;
 };
 // if anything stops the job early (an error message from the checks), still mark it as finished
@@ -151,7 +152,12 @@ foreach ($toCloud as $rel => $x) {
         fp_put($dst); $M[$rel] = $x[0]; $job['toCloud']++;
         $GLOBALS['TQ'][] = $dst; if (count($GLOBALS['TQ']) >= 100) { thumb_queue($GLOBALS['TQ']); $GLOBALS['TQ'] = []; }
     }
-    else { $log('up', $rel, $x[0], !empty($job['full']) ? 'disk full' : 'failed'); $job['errors']++; if (!empty($job['full'])) break; }
+    else {
+        $why = !empty($job['full']) ? 'disk full' : copy_fail_reason("$D/$rel", dirname($dst));
+        $log('up', $rel, $x[0], $why === 'disk full' ? 'disk full' : 'failed: ' . $why); $job['errors']++;
+        if (count($job['failures'] ?? []) < 40) $job['failures'][] = ['f' => $rel, 'why' => $why];
+        if (!empty($job['full'])) break;
+    }
     $job['done']++;
 }
 $fullCloud = !empty($job['full']); unset($job['full']);
@@ -169,7 +175,12 @@ foreach ($toDrive as $rel => $x) {
     if ($r === 'folder') { @unlink(sync_dir() . '/skipfolder'); $end('Skipped by you'); }
     if ($r === 'skip') { $job['skippedByYou'] = ($job['skippedByYou'] ?? 0) + 1; $job['done']++; $job['doneBytes'] = $job['curStart'] + $x[0]; $log('down', $rel, $x[0], 'skipped by you'); continue; }
     if ($r) { $M[$rel] = $x[0]; $job['toDrive']++; $log('down', $rel, $x[0], 'ok'); }
-    else { $log('down', $rel, $x[0], !empty($job['full']) ? 'disk full' : 'failed'); $job['errors']++; if (!empty($job['full'])) break; }
+    else {
+        $why = !empty($job['full']) ? 'disk full' : copy_fail_reason("$C/$rel", dirname($dst));
+        $log('down', $rel, $x[0], $why === 'disk full' ? 'disk full' : 'failed: ' . $why); $job['errors']++;
+        if (count($job['failures'] ?? []) < 40) $job['failures'][] = ['f' => $rel, 'why' => $why];
+        if (!empty($job['full'])) break;
+    }
     $job['done']++;
 }
 $fullDrive = !empty($job['full']); unset($job['full']);

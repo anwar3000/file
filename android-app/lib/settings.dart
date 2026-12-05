@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'activity.dart' show TransferStatus;
 import 'api.dart';
 import 'backup.dart';
 import 'computers.dart';
@@ -25,6 +26,7 @@ class TopActions extends StatelessWidget {
   const TopActions({super.key, this.color = Colors.white});
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        TransferStatus(color: color),
         ThemeToggle(color: color),
         IconButton(
           visualDensity: VisualDensity.compact,
