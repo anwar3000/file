@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'fileinfo.dart';
 import 'albums.dart';
 import 'backup.dart';
 import 'conn.dart';
@@ -488,6 +489,7 @@ class _MediaViewerState extends State<MediaViewer> {
         foregroundColor: Colors.white,
         title: Text(it.name, style: const TextStyle(fontSize: 15)),
         actions: [
+          IconButton(icon: const Icon(Icons.info_outline_rounded), tooltip: 'Info: date, camera, place', onPressed: () => showFileInfo(context, it)),
           IconButton(icon: const Icon(Icons.share_rounded), tooltip: 'Share to an app (edit, send…)', onPressed: () => ShareFiles.share(context, [it])),
           IconButton(icon: const Icon(Icons.open_in_new_rounded), tooltip: 'Open with…', onPressed: () => ShareFiles.openWith(context, it)),
           IconButton(icon: const Icon(Icons.photo_album_rounded), tooltip: 'Add to album', onPressed: () => Albums.addTo(context, [it.path])),

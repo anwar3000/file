@@ -8,6 +8,12 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 
+/// is the public page switched on? ("Show on public page" in file menus only appears when it is)
+final publicPageOn = ValueNotifier<bool>(false);
+Future<void> refreshPublicPage() async {
+  try { publicPageOn.value = (await Api.I.get('pub_get'))['on'] == true; } catch (_) {}
+}
+
 /// PUBLIC PAGE: what anyone sees at the web address without signing in.
 /// Admin: switch on/off, which folder is open, upload passcode. Everyone: what they put on it (remove with confirmation).
 class PublicPageScreen extends StatefulWidget {
@@ -33,6 +39,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
       setState(() {
         j = r; err = null;
         on = r['on'] == true; upload = r['upload'] != false; showApp = r['showApp'] != false;
+        publicPageOn.value = on;
         addr.text = r['url'] ?? '';
         links = ((r['links'] as List?) ?? const []).map((e) => (e as Map).map((k, v) => MapEntry('$k', '$v'))).toList();
         path.text = (r['path'] ?? '') == '' ? 'Main/Public' : r['path'];

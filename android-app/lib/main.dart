@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fileinfo.dart';
+import 'publicpage.dart' show publicPageOn, refreshPublicPage;
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -36,7 +39,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.63';
+const appVersion = '1.9.64';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -404,6 +407,7 @@ class FilesPageState extends State<FilesPage> {
   @override
   void initState() {
     super.initState();
+    refreshPublicPage();
     SharedPreferences.getInstance().then((p) { final t = p.getInt('tile_size'); if (t != null && mounted) setState(() => tileSize = t.clamp(0, 2)); });
     _load();
     UploadCenter.I.onFolderChanged = (f) {
@@ -473,40 +477,7 @@ class FilesPageState extends State<FilesPage> {
     try { await Api.I.mkdir(path, n); _load(); } catch (e) { if (mounted) toast(context, '$e'); }
   }
 
-  Future<void> _info(CloudItem it) async {
-    showDialog(context: context, builder: (c) => AlertDialog(
-      title: Row(children: [FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 34), const SizedBox(width: 10),
-        Expanded(child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)))]),
-      content: FutureBuilder<Map<String, dynamic>>(
-        future: Api.I.get('item_info', {'path': it.path}, const Duration(seconds: 90)),
-        builder: (_, s) {
-          if (s.hasError) return Text('${s.error}');
-          if (!s.hasData) {
-            return Row(children: [const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 12),
-              Text(it.isDir ? 'Adding up folder size…' : 'Loading…')]);
-          }
-          final j = s.data!;
-          if (j['size'] == null) return const Text('This server is older — update it to see the details.');
-          final size = (j['size'] as num);
-          final d = DateTime.fromMillisecondsSinceEpoch(((j['mtime'] as num? ?? 0).toInt()) * 1000);
-          Widget row(String k, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(width: 96, child: Text(k, style: TextStyle(color: Theme.of(context).hintColor))),
-                Expanded(child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600))),
-              ]));
-          return Column(mainAxisSize: MainAxisSize.min, children: [
-            row('Size', '${fmtSize(size)}${size >= 1024 ? '\n${size.round()} bytes' : ''}${j['partial'] == true ? ' (so far)' : ''}'),
-            if (j['type'] != 'file') row('Contains', '${j['files']} files, ${j['folders']} folders'),
-            if (j['type'] == 'drive') row('Disk', '${fmtSize(j['free'])} free of ${fmtSize(j['total'])}'),
-            if (j['width'] != null) row('Dimensions', '${j['width']} × ${j['height']}'),
-            if (j['mime'] != null) row('Type', '${j['mime']}'),
-            row('Modified', '${d.day}/${d.month}/${d.year}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'),
-            row('Location', '/${j['path']}'),
-          ]);
-        },
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
-    ));
-  }
+  Future<void> _info(CloudItem it) => showFileInfo(context, it);
 
   Future<void> _rename(CloudItem it) async {
     final n = await _ask('Rename', it.name, 'Rename');
@@ -632,12 +603,13 @@ class FilesPageState extends State<FilesPage> {
                 onTap: () { Navigator.pop(c); Albums.addTo(context, [it.path]); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
             ListTile(leading: const Icon(Icons.link_rounded), title: const Text('Copy share link'), onTap: () { Navigator.pop(c); _share(it.path); }),
+            if (publicPageOn.value)
             ListTile(leading: const Icon(Icons.public_rounded), title: const Text('Show on public page'), subtitle: const Text('Anyone with the address can see and download it'),
                 onTap: () async {
                   Navigator.pop(c);
                   try {
                     final r = await Api.I.post('pub_add', {'path': it.path});
-                    if (mounted) toast(context, r['on'] == true ? 'On the public page' : 'Added — switch the public page on in Settings');
+                    if (mounted) toast(context, r['on'] == true ? 'On the public page' : 'Added');
                   } catch (e) { if (mounted) toast(context, '$e'); }
                 }),
             if (it.isDir) ListTile(leading: const Icon(Icons.content_copy_rounded), title: const Text('Find duplicates in this folder'),

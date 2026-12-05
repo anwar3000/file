@@ -2238,3 +2238,50 @@ function taken_lookup(array &$idx, $abs, $rel, $mtime, $size, &$dirty, &$budget)
     }
     return media_date($rel, $mtime);
 }
+
+/** everything worth showing about one file: dates, camera, lens, video format, place (for the Info sheet) */
+function file_meta($abs, $rel) {
+    $m = []; $gps = null; $out = []; $kind = media_kind($abs);
+    $add = function ($k, $v) use (&$m) { if ($v !== null && $v !== '' && $v !== false) $m[] = [$k, (string)$v]; };
+    $mt = (int)@filemtime($abs);
+    $bt = (int)trim((string)@shell_exec('stat -c %W ' . escapeshellarg($abs) . ' 2>/dev/null'));
+    if ($kind === 'image' || $kind === 'video') { $tk = taken_of($abs, $rel, $mt, true); if ($tk !== $mt) $out['taken'] = $tk; }
+    $e = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
+    if (in_array($e, ['jpg', 'jpeg', 'insp', 'tif', 'tiff', 'dng', 'jpe'], true) && function_exists('exif_read_data') && ($x = @exif_read_data($abs, null, true))) {
+        $i0 = $x['IFD0'] ?? []; $ex = $x['EXIF'] ?? []; $c = $x['COMPUTED'] ?? [];
+        $num = function ($v) { if (is_string($v) && strpos($v, '/') !== false) { [$a, $b] = explode('/', $v, 2); return (float)$b ? (float)$a / (float)$b : null; } return is_numeric($v) ? (float)$v : null; };
+        $add('Camera', trim(trim((string)($i0['Make'] ?? '')) . ' ' . trim((string)($i0['Model'] ?? ''))));
+        $add('Lens', $ex['UndefinedTag:0xA434'] ?? ($ex['LensModel'] ?? null));
+        $f = $num($ex['FNumber'] ?? null); $et = (string)($ex['ExposureTime'] ?? ''); $iso = $ex['ISOSpeedRatings'] ?? null; $fl = $num($ex['FocalLength'] ?? null);
+        $exp = [];
+        if ($f) $exp[] = 'f/' . rtrim(rtrim(number_format($f, 1), '0'), '.');
+        if ($et !== '') { $ev = $num($et); $exp[] = ($ev && $ev < 1 ? '1/' . round(1 / $ev) : ($ev ?: $et)) . ' s'; }
+        if ($iso) $exp[] = 'ISO ' . (is_array($iso) ? $iso[0] : $iso);
+        if ($fl) $exp[] = round($fl, 1) . ' mm';
+        $add('Exposure', implode(', ', $exp));
+        if (isset($ex['Flash'])) $add('Flash', ((int)$ex['Flash'] & 1) ? 'Fired' : 'Off');
+        $add('Software', $i0['Software'] ?? null);
+        if (!empty($c['Width'])) $add('Dimensions', $c['Width'] . ' × ' . $c['Height'] . ' (' . round($c['Width'] * $c['Height'] / 1e6, 1) . ' MP)');
+    } elseif ($kind === 'image' && ($g = @getimagesize($abs))) $add('Dimensions', $g[0] . ' × ' . $g[1]);
+    if ($kind === 'video' || $kind === 'audio' || in_array($e, ['heic', 'heif', 'insv'], true)) {
+        $j = json_decode((string)@shell_exec('ffprobe -v error -print_format json -show_format -show_streams ' . escapeshellarg($abs) . ' 2>/dev/null'), true) ?: [];
+        $fmt = $j['format'] ?? []; $tags = array_change_key_case($fmt['tags'] ?? [], CASE_LOWER);
+        $v = null; $a = null;
+        foreach ($j['streams'] ?? [] as $st) { if (($st['codec_type'] ?? '') === 'video' && !$v && ($st['disposition']['attached_pic'] ?? 0) == 0) $v = $st; if (($st['codec_type'] ?? '') === 'audio' && !$a) $a = $st; }
+        if (!empty($fmt['duration'])) { $d = (int)round($fmt['duration']); $add('Duration', ($d >= 3600 ? floor($d / 3600) . ':' : '') . sprintf('%02d:%02d', floor($d / 60) % 60, $d % 60)); }
+        if ($v) {
+            $fps = ''; if (!empty($v['avg_frame_rate']) && strpos($v['avg_frame_rate'], '/') !== false) { [$fa, $fb] = explode('/', $v['avg_frame_rate']); if ((float)$fb) $fps = ', ' . round($fa / $fb) . ' fps'; }
+            $add('Video', ($v['width'] ?? '?') . ' × ' . ($v['height'] ?? '?') . $fps . ', ' . strtoupper($v['codec_name'] ?? ''));
+        }
+        if ($a) $add('Audio', strtoupper($a['codec_name'] ?? '') . (!empty($a['sample_rate']) ? ', ' . round($a['sample_rate'] / 1000, 1) . ' kHz' : '') . (!empty($a['channels']) ? ', ' . ($a['channels'] == 1 ? 'mono' : ($a['channels'] == 2 ? 'stereo' : $a['channels'] . ' ch')) : ''));
+        if (!empty($fmt['bit_rate'])) $add('Bit rate', round($fmt['bit_rate'] / 1e6, 1) . ' Mbps');
+        $dev = trim(($tags['com.apple.quicktime.make'] ?? $tags['com.android.manufacturer'] ?? $tags['make'] ?? '') . ' ' . ($tags['com.apple.quicktime.model'] ?? $tags['com.android.model'] ?? $tags['model'] ?? ''));
+        $add('Camera', $dev !== '' ? $dev : ($tags['encoder'] ?? null));
+        $add('Title', $tags['title'] ?? null); $add('Artist', $tags['artist'] ?? null); $add('Album', $tags['album'] ?? null);
+    }
+    if ($kind === 'image' || $kind === 'video' || in_array($e, ['insp', 'insv', 'dng'], true)) $gps = gps_of($abs);
+    $out['meta'] = $m;
+    if ($bt > 0) $out['created'] = $bt;
+    if ($gps) { $out['gps'] = $gps; $n = geo_name($gps[0], $gps[1]); if ($n) $out['place'] = implode(', ', array_values(array_unique(array_filter($n)))); }
+    return $out;
+}

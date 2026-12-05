@@ -329,8 +329,9 @@ async function share(path) {
     const j = await api('share_create', { path });
     const url = new URL(j.url, location.href).href;
     await dialog(`<h3>Share link</h3><p class="muted">Anyone with this link can view and download.</p><input id="shUrl" value="${esc(url)}" readonly>
-      <div class="acts"><button class="btn" id="shPub">Show on public page</button><button class="btn" data-v="no">Close</button><button class="btn primary" id="shCopy">Copy</button></div>`,
+      <div class="acts"><button class="btn" id="shPub" hidden>Show on public page</button><button class="btn" data-v="no">Close</button><button class="btn primary" id="shCopy">Copy</button></div>`,
       { init: () => { $('#shCopy').onclick = () => { copyText(url); toast('Link copied'); };
+        api('pub_get', null, 'GET').then(j => { if (j.on && $('#shPub')) $('#shPub').hidden = false; }).catch(() => {});
         $('#shPub').onclick = async () => { try { const r = await api('pub_add', { path }); toast(r.on ? 'On the public page — anyone with the address can see it' : 'Added — the public page is switched off (Settings)'); } catch (e) { toast(e.message); } }; } });
   } catch (e) { toast(e.message); }
 }

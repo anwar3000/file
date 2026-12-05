@@ -1652,6 +1652,7 @@ try {
             $out['mime'] = mime_of($p);
             $out['kind'] = media_kind($p);
             if ($out['kind'] === 'image' && ($g = @getimagesize($p))) { $out['width'] = $g[0]; $out['height'] = $g[1]; }
+            $out += file_meta($p, $rel);   // date taken, created, camera, lens, exposure, video format, GPS place
         } else {
             // folder: total size and counts (stops after 20 s on huge folders)
             @set_time_limit(60);
