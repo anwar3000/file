@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -35,7 +36,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.52';
+const appVersion = '1.9.53';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -177,12 +178,19 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int tab = 0;
   final filesKey = GlobalKey<FilesPageState>();
+  String railMode = 'auto'; // big screen side menu: auto (slim, names on very wide) · slim · full (with names) · hidden
+
+  Future<void> _setRail(String m) async {
+    setState(() => railMode = m);
+    (await SharedPreferences.getInstance()).setString('rail_mode', m);
+  }
   StreamSubscription? _net;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SharedPreferences.getInstance().then((p) { final m = p.getString('rail_mode'); if (m != null && mounted) setState(() => railMode = m); });
     // Home Wi-Fi? use the direct address; re-check whenever the network changes
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
@@ -293,12 +301,51 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       );
     }
     // Inner (big) screen: the side menu as a slim rail (full menu with names on very wide screens)
-    final ext = Screen.extraWide(context);
+    // side menu: open / closed is your choice (saved) — the buttons under the menu, or the small tab on the left edge when it is hidden
+    final full = railMode == 'full' || (railMode == 'auto' && Screen.extraWide(context));
+    final cs = Theme.of(context).colorScheme;
+    Widget railBtn(IconData ic, String tip, VoidCallback on) => IconButton(
+        tooltip: tip, onPressed: on, icon: Icon(ic, size: 20), visualDensity: VisualDensity.compact, color: cs.onSurfaceVariant);
+    if (railMode == 'hidden') {
+      return Scaffold(
+        key: homeShellKey,
+        drawerEdgeDragWidth: 28,
+        drawer: _drawer(),
+        body: Stack(children: [
+          Positioned.fill(child: OfflineFrame(child: body)),
+          // the small tab on the left edge: tap = show the side menu again, long-press = the full menu over the page
+          Positioned(
+            left: 0, top: MediaQuery.paddingOf(context).top + 90,
+            child: Material(
+              color: cs.secondaryContainer.withOpacity(.92),
+              elevation: 3,
+              borderRadius: const BorderRadius.horizontal(right: Radius.circular(14)),
+              child: InkWell(
+                borderRadius: const BorderRadius.horizontal(right: Radius.circular(14)),
+                onTap: () => _setRail('slim'),
+                onLongPress: () => homeShellKey.currentState?.openDrawer(),
+                child: Padding(padding: const EdgeInsets.fromLTRB(4, 14, 6, 14), child: Icon(Icons.chevron_right_rounded, color: cs.onSecondaryContainer)),
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
     return Scaffold(
       key: homeShellKey,
       drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
       body: Row(children: [
-        SafeArea(right: false, child: SizedBox(width: ext ? 260 : 80, child: _nav(compact: !ext))),
+        SafeArea(right: false, child: SizedBox(width: full ? 260 : 80, child: Column(children: [
+          Expanded(child: _nav(compact: !full)),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Wrap(alignment: WrapAlignment.center, children: [
+              railBtn(Icons.chevron_left_rounded, 'Hide the side menu', () => _setRail('hidden')),
+              railBtn(full ? Icons.view_sidebar_outlined : Icons.view_sidebar_rounded, full ? 'Slim menu (icons)' : 'Wide menu (with names)', () => _setRail(full ? 'slim' : 'full')),
+            ]),
+          ),
+        ]))),
         const VerticalDivider(width: 1),
         Expanded(child: OfflineFrame(child: body)),
       ]),
