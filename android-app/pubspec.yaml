@@ -1,7 +1,7 @@
 name: pi_cloud
 description: Pi Cloud - file manager and photo backup for your Raspberry Pi
 publish_to: 'none'
-version: 1.9.47+88
+version: 1.9.48+89
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

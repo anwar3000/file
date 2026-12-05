@@ -1249,17 +1249,23 @@ class _ImportScreenState extends State<ImportScreen> {
   Widget _roleRow() => Padding(
         padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('This device is a…', style: TextStyle(fontSize: 12.5, color: Colors.grey)),
+          const Text('What to do with it (or tap the arrow above)', style: TextStyle(fontSize: 12.5, color: Colors.grey)),
           const SizedBox(height: 4),
           SizedBox(
             width: double.infinity,
             child: SegmentedButton<String>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 'camera', icon: Icon(Icons.photo_camera_rounded), label: Text('Camera')),
-                ButtonSegment(value: 'backup', icon: Icon(Icons.save_rounded), label: Text('Backup')),
-                ButtonSegment(value: 'copy', icon: Icon(Icons.login_rounded), label: Text('Copy in')),
-                ButtonSegment(value: 'out', icon: Icon(Icons.logout_rounded), label: Text('Copy out')),
+              style: const ButtonStyle(visualDensity: VisualDensity.compact, padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4))),
+              segments: [
+                for (final (v, ic, t) in const [
+                  ('camera', Icons.photo_camera_rounded, 'Camera'),
+                  ('backup', Icons.sync_alt_rounded, 'Sync'),
+                  ('copy', Icons.arrow_forward_rounded, 'Copy in'),
+                  ('out', Icons.arrow_back_rounded, 'Copy out'),
+                ])
+                  ButtonSegment(value: v, label: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(ic, size: 16), const SizedBox(width: 4), Text(t, maxLines: 1, softWrap: false, style: const TextStyle(fontSize: 13)),
+                  ]))),
               ],
               selected: {role},
               onSelectionChanged: running ? null : (v) => _setRole(v.first),
