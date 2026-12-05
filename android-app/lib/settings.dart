@@ -7,6 +7,7 @@ import 'conn.dart';
 import 'duplicates.dart';
 import 'gdrive.dart';
 import 'jellyfin.dart';
+import 'movedrive.dart';
 import 'main.dart' show signOut;
 import 'netsettings.dart';
 import 'perf.dart';
@@ -202,6 +203,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (admin)
             _tile(Icons.album_rounded, const [Color(0xFFF97316), Color(0xFFEA580C)], 'Disks & format', 'Every disk plugged into the server · format new ones',
                 () => _go(const DisksScreen())),
+          if (admin)
+            _tile(Icons.drive_file_move_rounded, const [Color(0xFF22C55E), Color(0xFF16A34A)], 'Move a drive', 'Copy an old drive onto a bigger disk, check it, switch over',
+                () => _go(const MoveDriveScreen())),
           _tile(Icons.content_copy_rounded, const [Color(0xFF8B5CF6), Color(0xFFEC4899)], 'Find duplicate files', 'Free space by removing extra copies',
               () => _go(const DuplicatesScreen())),
         ]),

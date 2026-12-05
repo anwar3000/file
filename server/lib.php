@@ -1403,11 +1403,32 @@ function usb_info($u, $usbName) {
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
 function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false, $layout = 'camera', array $folders = [], $dedupe = true) {
-    $layout = in_array($layout, ['same', 'out'], true) ? $layout : 'camera';
+    $layout = in_array($layout, ['same', 'out', 'drive'], true) ? $layout : 'camera';
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
     $names = array_values(array_filter(explode("\n", $usbName), 'strlen'));
+    if ($layout === 'drive') {
+        // MOVE A DRIVE: copy a whole Pi Cloud drive into a folder on another drive (admin), then check every file
+        $n = $names[0] ?? '';
+        $all = stored_drives(); $sd = null; $td = null;
+        list($dn) = split_rel($target);
+        foreach ($all as $d) { if ($d['name'] === $n) $sd = $d; if ($d['name'] === $dn) $td = $d; }
+        if (!$sd || !$td || $n === $dn) fail('Pick two different Pi Cloud drives');
+        if (drive_unmounted($sd) || drive_unmounted($td)) fail('Both drives must be connected');
+        $sa = realpath($sd['path']); $ta = realpath($td['path']);
+        if (!$sa || !$ta || strpos($ta . '/', $sa . '/') === 0 || strpos($sa . '/', $ta . '/') === 0) fail('Those two drives are on the same folder');
+        $abs = $ta . '/' . substr($target, strlen($dn) + 1);
+        if (!is_dir($abs) && !@mkdir($abs, 0775, true)) fail('Cannot write to ' . $target, 500);
+        foreach (['stop', 'pause', 'skipfile'] as $f) @unlink(imp_dir() . "/$f");
+        imp_save(['user' => $u['name'], 'src' => $n, 'dest' => $target, 'all' => true, 'layout' => 'drive', 'moveFrom' => $n, 'moveTo' => $dn, 'started' => time(),
+                  'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+        $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
+             . escapeshellarg($n) . ' ' . escapeshellarg($target) . ' 1 drive ' . escapeshellarg('') . ' 0';
+        $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+        $j = imp_job(); $j['pid'] = $pid; imp_save($j);
+        return;
+    }
     if ($layout === 'out') {
         // copy OUT: Pi Cloud folders / files → a USB disk
         foreach ($names as $i => $n) {

@@ -140,6 +140,18 @@ print(json.dumps(out))' "$root" ;;
     mountpoint -q "$dir" || { cleanup; exit 0; }
     sync; umount "$dir" || { echo "disk is busy"; exit 1; }
     log "ejected $dir"; cleanup ;;
+  release)
+    # a Pi Cloud drive was moved onto another disk: unmount its old place and stop mounting it at start-up (fstab line commented out)
+    dir=$(realpath -m "$2")
+    case "$dir" in /mnt/?*|/media/?*) ;; *) echo "only /mnt or /media mounts"; exit 2;; esac
+    case "$dir" in /srv/picloud|/srv/picloud/*|/) echo "refusing"; exit 2;; esac
+    cp -a /etc/fstab "/etc/fstab.picloud-$(date +%Y%m%d-%H%M%S)"
+    awk -v m="$dir" -v d="$(date +%F)" '$0 !~ /^[[:space:]]*#/ && $2 == m {print "# released by Pi Cloud " d ": " $0; next} {print}' /etc/fstab > /etc/fstab.new && mv /etc/fstab.new /etc/fstab
+    systemctl daemon-reload 2>/dev/null || true
+    if mountpoint -q "$dir"; then
+      sync; umount "$dir" 2>/dev/null || { fuser -km "$dir" >/dev/null 2>&1; sleep 2; umount "$dir" 2>/dev/null; } || umount -l "$dir" || { echo "disk is busy: $dir"; exit 1; }
+    fi
+    log "released $dir (drive moved; fstab entry commented out)" ;;
   scan)
     for k in $(lsblk -rno NAME); do add "$k"; done; cleanup ;;
   *) echo "Usage: $0 add|remove <sdX1> | eject <dir> | scan"; exit 1 ;;

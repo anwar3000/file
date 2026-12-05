@@ -27,16 +27,18 @@ $destRoot = $u ? resolve($u, $target) : null;
 $srcNames = array_values(array_filter(explode("\n", $srcName), 'strlen'));
 if (!$u || !$srcNames || $destRoot === null) $end('USB disk or folder not found');
 // "out": the sources are Pi Cloud folders / files, the target is a USB disk
-if ($layout !== 'out') foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
-if ($layout === 'out') $dedupe = '0';
+if ($layout !== 'out' && $layout !== 'drive') foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
+if ($layout === 'out' || $layout === 'drive') $dedupe = '0';   // "drive": moving a whole Pi Cloud drive onto another disk — copy every file
 if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);
 $stopFile = imp_dir() . '/stop';
 
 // 1) list the files to copy
 $list = [];
-$walk = function ($d) use (&$walk, &$list, $all) {
+$walk = function ($d) use (&$walk, &$list, $all, $layout) {
     foreach (@scandir($d) ?: [] as $f) {
-        if ($f === '.' || $f === '..' || $f[0] === '.' || $f === 'System Volume Information' || $f === '$RECYCLE.BIN') continue;
+        if ($f === '.' || $f === '..' || $f === 'System Volume Information' || $f === '$RECYCLE.BIN' || $f === 'lost+found') continue;
+        // a whole-drive move keeps hidden files too (except Pi Cloud's own work files and part-copies)
+        if ($f[0] === '.' && ($layout !== 'drive' || strpos($f, '.picloud') === 0 || substr($f, -14) === '.picloud-part' || in_array($f, ['.Trashes', '.Trash-1000', '.Spotlight-V100', '.fseventsd'], true))) continue;
         $p = "$d/$f";
         if (is_link($p)) continue;
         if (is_dir($p)) { $walk($p); continue; }
@@ -54,6 +56,7 @@ foreach ($srcNames as $n) {
         for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
         continue;
     }
+    if (!isset($drives[$n])) continue;
     $src = rtrim($drives[$n]['path'], '/');
     $from = count($list);
     if ($only) {
@@ -81,7 +84,7 @@ foreach ($list as $li => $p) {
     $job['from'] = basename($src) . '/' . $job['current'];
     $relHere = substr($p, strlen($src) + 1);
     $mt = (int)@filemtime($p);
-    if ($layout === 'same' || $layout === 'out') {
+    if ($layout === 'same' || $layout === 'out' || $layout === 'drive') {
         // a plain copy: the same folders as on the disk
         $dst = "$destRoot/$relHere";
         $dir = dirname($dst);
@@ -132,4 +135,18 @@ foreach ($list as $li => $p) {
     if (time() - $last >= 2) { $last = time(); $save(); }
 }
 $job['current'] = '';
+if ($layout === 'drive' && !$job['errors']) {
+    // check: every file of the old drive is on the new disk, same size (hidden Pi Cloud work files excepted)
+    $job['phase'] = 'Checking every file…'; $job['file'] = ''; $save();
+    $miss = 0; $checked = 0; $bad = [];
+    foreach ($list as $li => $p) {
+        $relHere = substr($p, strlen($roots[$li]) + 1);
+        $d = "$destRoot/$relHere";
+        $checked++;
+        if (!is_file($d) || fsize($d) !== fsize($p)) { $miss++; if (count($bad) < 20) $bad[] = $relHere; }
+        if ($checked % 500 === 0) { $job['phase'] = "Checking every file… $checked / " . count($list); $save(); }
+    }
+    $job['verified'] = ['files' => $checked, 'missing' => $miss, 'examples' => $bad, 'ok' => $miss === 0, 'at' => time()];
+    $end($miss ? "Copied, but $miss files differ — not safe to switch yet" : "Finished · all $checked files checked");
+}
 $end($job['errors'] ? 'Finished with ' . $job['errors'] . ' errors' : 'Finished');

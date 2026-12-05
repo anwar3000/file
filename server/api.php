@@ -500,6 +500,41 @@ try {
         list($rc, $out) = root_run('picloud-smb', ['off', $u['name']], 60);
         if ($rc !== 0) fail('Could not turn it off: ' . trim($out), 500);
         json_out(['ok' => true]);
+    case 'drive_move':
+        // MOVE A DRIVE (admin): copy drive "from" into "<to>/<from>" on another drive, then every file is checked
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $from = param('from'); $to = param('to');
+        imp_start($u, $from, "$to/$from", true, false, false, false, 'drive');
+        json_out(['ok' => true]);
+    case 'drive_switch':
+        // after a checked copy: the drive name now opens the copy on the new disk; the old disk is released (ready to format)
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $name = param('name');
+        if (param('confirm') !== $name) fail('Type the drive name to confirm');
+        $j = imp_job();
+        if (($j['layout'] ?? '') !== 'drive' || ($j['moveFrom'] ?? '') !== $name || empty($j['finished']) || empty($j['verified']['ok']))
+            fail('Copy and check this drive first (Move a drive → Start) — the last check did not pass');
+        $new = false;
+        foreach (stored_drives() as $d) if ($d['name'] === ($j['moveTo'] ?? '')) $new = realpath(rtrim($d['path'], '/') . '/' . substr($j['dest'], strlen($j['moveTo']) + 1));
+        if (!$new || !is_dir($new)) fail('The copy is not there any more');
+        $drives = stored_drives(); $old = null;
+        foreach ($drives as $d) if ($d['name'] === $name && realpath($d['path']) === $new) fail('Already switched — "' . $name . '" already opens the copy');
+        foreach ($drives as &$d) if ($d['name'] === $name) { $old = $d['path']; $d['path'] = $new; $d['movedFrom'] = $old; $d['movedAt'] = time(); }
+        unset($d);
+        if ($old === null) fail('Drive not found');
+        save_drives($drives);
+        // release the old place if no other drive still lives on it
+        $still = false;
+        foreach ($drives as $d) if (strpos(rtrim($d['path'], '/') . '/', rtrim($old, '/') . '/') === 0) $still = true;
+        $msg = '';
+        if (!$still && preg_match('#^/(mnt|media)/#', $old)) {
+            list($rc, $out) = root_run('picloud-automount', ['release', $old], 120);
+            $msg = $rc === 0 ? trim($out) : 'Old disk not released: ' . trim($out);
+        }
+        hist_add(['user' => $u['name'], 'kind' => 'copy', 'label' => "Drive $name moved to " . ($j['moveTo'] ?? ''), 'ok' => 1]);
+        json_out(['ok' => true, 'old' => $old, 'new' => $new, 'note' => $msg]);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);
