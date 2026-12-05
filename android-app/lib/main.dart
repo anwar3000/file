@@ -36,7 +36,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.55';
+const appVersion = '1.9.56';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -284,34 +284,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       const LoadStrip(),
       const Padding(padding: EdgeInsets.fromLTRB(8, 0, 8, 6), child: UploadBar()),
     ]);
-    if (!wide) {
+    // folded phone, or the big screen with the side menu hidden: top bar + bottom tabs (the phone layout);
+    // on the big screen a small › tab on the left edge brings the side menu back
+    if (!wide || railMode == 'hidden') {
+      final cs = Theme.of(context).colorScheme;
       return Scaffold(
         key: homeShellKey,
         drawerEdgeDragWidth: 28,
         drawer: _drawer(),
-        body: OfflineFrame(child: body),
-        bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-          const StripLoad(),
-          NavigationBar(
-          selectedIndex: tab,
-          onDestinationSelected: (i) => setState(() => tab = i),
-          height: 66,
-          destinations: [for (final d in _dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3)],
-          ),
-        ]),
-      );
-    }
-    // Inner (big) screen: the side menu as a slim rail (full menu with names on very wide screens)
-    // side menu: open / closed is your choice (saved) — the buttons under the menu, or the small tab on the left edge when it is hidden
-    final cs = Theme.of(context).colorScheme;
-    if (railMode == 'hidden') {
-      return Scaffold(
-        key: homeShellKey,
-        drawerEdgeDragWidth: 28,
-        drawer: _drawer(),
-        body: Stack(children: [
+        body: !wide ? OfflineFrame(child: body) : Stack(children: [
           Positioned.fill(child: OfflineFrame(child: body)),
-          // the small tab on the left edge: tap = show the side menu again, long-press = the full menu over the page
           Positioned(
             left: 0, top: MediaQuery.paddingOf(context).top + 90,
             child: Material(
@@ -327,8 +309,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           ),
         ]),
+        bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+          const StripLoad(),
+          NavigationBar(
+          selectedIndex: tab,
+          onDestinationSelected: (i) => setState(() => tab = i),
+          height: 66,
+          destinations: [for (final d in _dest) NavigationDestination(icon: Icon(d.$1), selectedIcon: Icon(d.$2), label: d.$3)],
+          ),
+        ]),
       );
     }
+    // Inner (big) screen: the side menu as a slim rail (full menu with names on very wide screens)
+    // side menu: open / closed is your choice (saved) — the buttons under the menu, or the small tab on the left edge when it is hidden
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       key: homeShellKey,
       drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
