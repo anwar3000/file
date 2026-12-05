@@ -11,6 +11,7 @@ import 'main.dart' show signOut;
 import 'netsettings.dart';
 import 'perf.dart';
 import 'server.dart';
+import 'smb.dart';
 import 'theme.dart';
 import 'update.dart';
 import 'usbdisks.dart';
@@ -161,6 +162,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (admin)
             _tile(Icons.lan_rounded, const [Color(0xFF0EA5E9), Color(0xFF2563EB)], 'Server IP address', 'Fixed cable / Wi-Fi address of the server',
                 () => _go(const NetScreen())),
+          _tile(Icons.folder_shared_rounded, const [Color(0xFF8B5CF6), Color(0xFF2563EB)], 'Network share (Mac / Windows)',
+              'Open the drives in Finder / File Explorer at home', () => _go(const SmbScreen())),
         ]),
 
         _group('App', [

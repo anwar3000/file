@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# Pi Cloud network share (SMB) for Mac / Windows on the home network. Run as root (via picloud-rootq / install.sh).
+#   picloud-smb apply            write the shares from Pi Cloud's users + drives, reload Samba
+#   picloud-smb passwd <user>    set that user's network password (read from stdin), then apply
+#   picloud-smb off <user>       remove that user's network access, then apply
+#   picloud-smb status           JSON: installed / running / users
+# Every Pi Cloud drive the user may open becomes a share (\\server\Disk 03). Files are written as www-data like the app does.
+# Only home-network addresses are allowed in; the Cloudflare tunnel never carries SMB.
+import json, os, re, subprocess, sys
+
+SYS = os.environ.get('PICLOUD_SYS', '/srv/picloud/system')
+ETC = os.environ.get('PICLOUD_SAMBA', '/etc/samba')
+CONF = ETC + '/picloud.conf'          # the shares   (included at the END of smb.conf)
+GLOB = ETC + '/picloud-global.conf'   # global bits  (included right after [global])
+MAP = ETC + '/picloud-users.map'
+STATE = os.path.join(SYS, 'smb.json')
+
+def load(p, d):
+    try:
+        with open(p) as f: return json.load(f)
+    except Exception: return d
+
+def unix_name(u): return 'pc_' + re.sub(r'[^a-z0-9]', '', u.lower())[:20]
+
+def sh(*a, inp=None):
+    try:
+        p = subprocess.run(list(a), input=inp, capture_output=True, text=True)
+    except FileNotFoundError:
+        return 127, a[0] + ' not installed'
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+def share_name(s): return re.sub(r'[\[\]\\/:;|=,+*?<>"]', '-', s)[:60]
+
+def apply():
+    users = load(os.path.join(SYS, 'users.json'), {})
+    drives = load(os.path.join(SYS, 'drives.json'), []) or [{'name': 'Main', 'path': '/srv/picloud/files'}]
+    on = load(STATE, {})
+    shares = {}   # name -> (path, [unix users])
+    for name, u in users.items():
+        if not on.get(name): continue
+        allow = u.get('drives') or None
+        home = (u.get('home') or '').strip('/')
+        for d in drives:
+            if allow and d['name'] not in allow: continue
+            path = d['path'].rstrip('/') + ('/' + home if home else '')
+            if not os.path.isdir(path): continue
+            sn = share_name(d['name'] if not home else f"{d['name']} - {name}")
+            shares.setdefault(sn, [path, []])[1].append(unix_name(name))
+    glob = ['# written by picloud-smb — do not edit, run: sudo picloud-smb apply',
+             '   username map = ' + MAP,
+             '   hosts allow = 127. 10. 192.168. 172.16.0.0/12 fe80::/10',
+             '   hosts deny = 0.0.0.0/0',
+             '   server min protocol = SMB2',
+             '   map to guest = never',
+             '   multicast dns register = yes', '']
+    with open(GLOB, 'w') as f: f.write('\n'.join(glob))
+    lines = ['# written by picloud-smb — do not edit, run: sudo picloud-smb apply', '']
+    for sn, (path, us) in sorted(shares.items()):
+        lines += [f'[{sn}]', f'   path = {path}', '   browseable = yes', '   read only = no',
+                  '   valid users = ' + ' '.join(sorted(set(us))),
+                  '   force user = www-data', '   force group = www-data',
+                  '   create mask = 0664', '   directory mask = 0775',
+                  '   veto files = /._*/.DS_Store/Thumbs.db/.picloud-versions/', '   delete veto files = yes', '']
+    with open(CONF, 'w') as f: f.write('\n'.join(lines))
+    with open(MAP, 'w') as f:
+        for name in users:
+            if on.get(name): f.write(f'{unix_name(name)} = "{name}"\n')
+    # make sure smb.conf reads our file, inside [global]
+    main = ETC + '/smb.conf'
+    txt = open(main).read() if os.path.exists(main) else '[global]\n'
+    changed = False
+    if 'include = ' + GLOB not in txt:
+        txt = re.sub(r'^\[global\]\s*$', '[global]\n   include = ' + GLOB, txt, count=1, flags=re.M) if re.search(r'^\[global\]', txt, re.M) \
+              else '[global]\n   include = ' + GLOB + '\n' + txt
+        changed = True
+    if 'include = ' + CONF not in txt:
+        txt = txt.rstrip('\n') + '\n\n# Pi Cloud shares (keep this the last line)\ninclude = ' + CONF + '\n'
+        changed = True
+    if changed: open(main, 'w').write(txt)
+    sh('systemctl', 'enable', '--now', 'smbd')
+    rc, _ = sh('smbcontrol', 'smbd', 'reload-config')
+    if rc != 0: sh('systemctl', 'restart', 'smbd')
+    print(f'{len(shares)} shares')
+
+def passwd(name):
+    users = load(os.path.join(SYS, 'users.json'), {})
+    if name not in users: print('No such Pi Cloud user'); sys.exit(2)
+    pw = sys.stdin.read().rstrip('\n')
+    if len(pw) < 8: print('Use at least 8 characters'); sys.exit(2)
+    un = unix_name(name)
+    if sh('id', un)[0] != 0:
+        rc, out = sh('useradd', '-M', '-s', '/usr/sbin/nologin', '-g', 'www-data', un)
+        if rc != 0: print(out); sys.exit(1)
+    rc, out = sh('smbpasswd', '-s', '-a', un, inp=f'{pw}\n{pw}\n')
+    if rc != 0: print(out); sys.exit(1)
+    sh('smbpasswd', '-e', un)
+    on = load(STATE, {}); on[name] = True
+    with open(STATE, 'w') as f: json.dump(on, f)
+    os.chown(STATE, 33, 33)
+    apply()
+
+def off(name):
+    un = unix_name(name)
+    sh('smbpasswd', '-x', un)
+    on = load(STATE, {}); on.pop(name, None)
+    with open(STATE, 'w') as f: json.dump(on, f)
+    os.chown(STATE, 33, 33)
+    apply()
+
+def status():
+    rc, _ = sh('systemctl', 'is-active', 'smbd')
+    print(json.dumps({'installed': os.path.exists('/usr/sbin/smbd'), 'running': rc == 0, 'users': list(load(STATE, {}).keys())}))
+
+if __name__ == '__main__':
+    a = sys.argv[1:] or ['status']
+    {'apply': lambda: apply(), 'passwd': lambda: passwd(a[1]), 'off': lambda: off(a[1]), 'status': lambda: status()}[a[0]]()

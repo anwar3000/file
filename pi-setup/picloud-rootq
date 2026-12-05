@@ -5,7 +5,8 @@
 import glob, json, os, subprocess, sys, time
 Q = sys.argv[1] if len(sys.argv) > 1 else '/srv/picloud/system/rootq'
 TOOLS = {'picloud-net': '/usr/local/bin/picloud-net', 'picloud-automount': '/usr/local/bin/picloud-automount',
-         'picloud-prepare': '/usr/local/bin/picloud-prepare', 'picloud-jellyfin': '/usr/local/bin/picloud-jellyfin'}
+         'picloud-prepare': '/usr/local/bin/picloud-prepare', 'picloud-jellyfin': '/usr/local/bin/picloud-jellyfin',
+         'picloud-smb': '/usr/local/bin/picloud-smb'}
 for _ in range(3):  # pick up requests that arrive while we work
     reqs = sorted(glob.glob(os.path.join(Q, '*.req')))
     if not reqs: break
@@ -15,7 +16,7 @@ for _ in range(3):  # pick up requests that arrive while we work
             j = json.load(open(r)); os.remove(r)
             tool = TOOLS[j['tool']]
             args = [str(a) for a in j.get('args', [])]
-            p = subprocess.run([tool] + args, capture_output=True, text=True, timeout=900)
+            p = subprocess.run([tool] + args, capture_output=True, text=True, timeout=900, input=j.get('stdin'))   # stdin: e.g. a password, never on the command line
             res = {'rc': p.returncode, 'out': (p.stdout + p.stderr)[-20000:]}
         except KeyError:
             res = {'rc': 126, 'out': 'tool not allowed'}

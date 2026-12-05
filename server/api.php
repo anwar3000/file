@@ -473,6 +473,33 @@ try {
             $running = true;
         }
         json_out(['sizes' => (object)($have['s'] ?? []), 'pending' => !$fresh && $running]);
+    case 'smb_info':
+        // network share for Mac / Windows at home: on or off for me, the share names, how to connect
+        $u = require_user();
+        $on = json_decode((string)@file_get_contents(SYS_DIR . '/smb.json'), true) ?: [];
+        $ips = array_values(array_filter(preg_split('/\s+/', trim((string)@shell_exec('hostname -I 2>/dev/null'))), function ($x) { return preg_match('/^(10\.|192\.168\.|172\.)/', $x); }));
+        $shares = [];
+        foreach (stored_drives() as $d) {
+            if (!empty($u['drives']) && !in_array($d['name'], $u['drives'], true)) continue;
+            $shares[] = !empty($u['home']) ? $d['name'] . ' - ' . $u['name'] : $d['name'];
+        }
+        json_out(['enabled' => !empty($on[$u['name']]), 'user' => $u['name'], 'ip' => $ips[0] ?? '', 'host' => trim((string)@gethostname()),
+                  'shares' => $shares, 'ready' => is_file('/usr/local/bin/picloud-smb') && is_file('/usr/sbin/smbd')]);
+    case 'smb_set':
+        // turn it on / change my network password (at least 8 characters; sent to the helper on stdin, never stored by Pi Cloud)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $pw = (string)param('password');
+        if (mb_strlen($pw) < 8) fail('Use at least 8 characters');
+        list($rc, $out) = root_run('picloud-smb', ['passwd', $u['name']], 60, $pw . "\n");
+        if ($rc !== 0) fail('Could not set it up: ' . trim($out), 500);
+        json_out(['ok' => true]);
+    case 'smb_off':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        list($rc, $out) = root_run('picloud-smb', ['off', $u['name']], 60);
+        if ($rc !== 0) fail('Could not turn it off: ' . trim($out), 500);
+        json_out(['ok' => true]);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);
@@ -945,7 +972,7 @@ try {
             foreach ($users as $n => $x) if (!empty($x['drives'])) {
                 $users[$n]['drives'] = array_map(function ($d) use ($orig, $name) { return $d === $orig ? $name : $d; }, $x['drives']);
             }
-            save_json('users.json', $users);
+            save_json('users.json', $users); smb_refresh();
         }
         json_out(['ok' => true]);
 
@@ -991,7 +1018,7 @@ try {
         if ($name === $me['name'] && !$adm) fail('You cannot remove your own admin rights');
         $x['admin'] = $adm;
         $users[$name] = $x;
-        save_json('users.json', $users);
+        save_json('users.json', $users); smb_refresh();
         json_out(['ok' => true]);
 
     case 'user_delete':
@@ -1001,7 +1028,7 @@ try {
         if ($name === $me['name']) fail('You cannot delete yourself');
         $users = load_users();
         unset($users[$name]);
-        save_json('users.json', $users);
+        save_json('users.json', $users); smb_refresh();
         json_out(['ok' => true]); // their files are kept
 
     // ================= TV (Firestick) =================
@@ -1036,7 +1063,7 @@ try {
         $users = load_users();
         $users[$u['name']]['tvpin'] = password_hash($pin, PASSWORD_DEFAULT);
         $users[$u['name']]['tvgen'] = bin2hex(random_bytes(6)); // signs out TVs using the old PIN
-        save_json('users.json', $users);
+        save_json('users.json', $users); smb_refresh();
         json_out(['ok' => true]);
 
     case 'tv_login':

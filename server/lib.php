@@ -638,7 +638,12 @@ function require_admin() {
     if (empty($u['admin'])) fail('Admins only', 403);
     return $u;
 }
-function save_drives($d) { save_json('drives.json', array_values($d)); }
+function save_drives($d) { save_json('drives.json', array_values($d)); smb_refresh(); }
+/** drives / users changed: rewrite the network shares (only if someone uses them; does not wait) */
+function smb_refresh() {
+    $on = json_decode((string)@file_get_contents(SYS_DIR . '/smb.json'), true);
+    if ($on && is_file('/usr/local/bin/picloud-smb')) root_run('picloud-smb', ['apply'], 1);
+}
 function drive_bases() { return array_filter(array_map('trim', explode(',', DRIVE_BASES))); }
 function in_bases($p) {
     foreach (drive_bases() as $b) if ($p === $b || strpos($p . '/', rtrim($b, '/') . '/') === 0) return true;
@@ -1863,11 +1868,13 @@ function perf_history($secs, $max = 360) {
 // Newer Ubuntu sandboxes Apache (sudo blocked, /etc read-only), so requests go through a small root queue
 // (picloud-rootq, started by systemd). Older systems without the queue use sudo directly.
 // Returns [exit code, output].
-function root_run($tool, array $args, $timeout = 60) {
+function root_run($tool, array $args, $timeout = 60, $stdin = null) {
     $q = SYS_DIR . '/rootq';
     if (is_file('/etc/picloud/rootq') && is_dir($q) && is_writable($q)) {
         $id = bin2hex(random_bytes(8));
-        file_put_contents("$q/$id.tmp", json_encode(['tool' => $tool, 'args' => array_values(array_map('strval', $args))]));
+        $old = umask(0077);   // the request may hold a password: only Apache + root can read it
+        file_put_contents("$q/$id.tmp", json_encode(['tool' => $tool, 'args' => array_values(array_map('strval', $args))] + ($stdin !== null ? ['stdin' => (string)$stdin] : [])));
+        umask($old);
         rename("$q/$id.tmp", "$q/$id.req");
         $end = microtime(true) + $timeout;
         while (microtime(true) < $end) {
@@ -1882,6 +1889,13 @@ function root_run($tool, array $args, $timeout = 60) {
     }
     $cmd = 'sudo -n /usr/local/bin/' . $tool;
     foreach ($args as $a) $cmd .= ' ' . escapeshellarg((string)$a);
+    if ($stdin !== null) {
+        $p = proc_open($cmd . ' 2>&1', [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+        if (!is_resource($p)) return [1, 'could not start ' . $tool];
+        fwrite($pipes[0], (string)$stdin); fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]); fclose($pipes[1]);
+        return [proc_close($p), trim((string)$out)];
+    }
     exec($cmd . ' 2>&1', $o, $rc);
     return [$rc, implode("\n", $o)];
 }

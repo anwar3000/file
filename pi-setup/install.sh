@@ -97,6 +97,11 @@ install -m 755 -o root -g root "$HERE/picloud-net" /usr/local/bin/picloud-net
 # Root helper queue: lets the (sandboxed) web server ask for disk / network actions without sudo
 install -m 755 -o root -g root "$HERE/picloud-rootq" /usr/local/bin/picloud-rootq
 install -m 755 -o root -g root "$HERE/picloud-jellyfin" /usr/local/bin/picloud-jellyfin
+install -m 755 -o root -g root "$HERE/picloud-smb" /usr/local/bin/picloud-smb
+# network share for Mac / Windows at home (Samba; + Bonjour so Macs see it, + wsdd so Windows sees it)
+apt-get install -y samba avahi-daemon >/dev/null 2>&1 || true
+apt-get install -y wsdd >/dev/null 2>&1 || apt-get install -y wsdd2 >/dev/null 2>&1 || true
+[ -x /usr/sbin/smbd ] && /usr/local/bin/picloud-smb apply >/dev/null 2>&1 || true
 RQ="$DATA/system/rootq"; mkdir -p "$RQ" /etc/picloud; chown www-data:www-data "$RQ"; chmod 770 "$RQ"
 cat > /etc/systemd/system/picloud-rootq.service <<UNIT
 [Unit]
