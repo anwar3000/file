@@ -328,8 +328,16 @@ try {
             $c['links'] = [];
             foreach (array_slice($links, 0, 30) as $l) {
                 $t = trim((string)($l['title'] ?? '')); $lu = trim((string)($l['url'] ?? ''));
+                $note = mb_substr(trim((string)($l['note'] ?? '')), 0, 120);
+                // an uploaded app / installer (APK, EXE …) kept on Pi Cloud: visitors download it from the public page
+                $file = clean_rel((string)($l['file'] ?? ''));
+                if ($t !== '' && $file !== '') {
+                    $own = (string)($l['owner'] ?? '') !== '' && user_record($l['owner']) ? $l['owner'] : $u['name'];
+                    $abs = abs_path(user_record($own), $file);
+                    if (is_file($abs)) { $c['links'][] = ['title' => mb_substr($t, 0, 60), 'file' => $file, 'owner' => $own, 'note' => $note]; continue; }
+                }
                 if ($t === '' || !preg_match('#^https?://[^\s"<>]+$#i', $lu)) continue;
-                $c['links'][] = ['title' => mb_substr($t, 0, 60), 'url' => $lu, 'note' => mb_substr(trim((string)($l['note'] ?? '')), 0, 120)];
+                $c['links'][] = ['title' => mb_substr($t, 0, 60), 'url' => $lu, 'note' => $note];
             }
         }
         $pass = param('pass');

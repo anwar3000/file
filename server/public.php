@@ -16,6 +16,15 @@ if (empty($c['on'])) { http_response_code(503); ?><!doctype html><html lang="en"
 <div><img src="logo.png" width="56" height="56" alt="" style="border-radius:14px"><h1 style="font-size:22px;margin:14px 0 4px">This page is not open right now</h1>
 <p style="margin:0;color:#5B6576">Ask the person who sent you the link to open it again.</p></div></body></html><?php exit; }
 
+// an app / installer uploaded in Settings → Public page → Apps & links
+if (isset($_GET['app'])) {
+    $l = $c['links'][(int)$_GET['app']] ?? null;
+    $o = $l && !empty($l['file']) ? user_record($l['owner'] ?? '') : null;
+    $f = $o ? abs_path($o, clean_rel($l['file'])) : null;
+    if (!$f || !is_file($f)) { http_response_code(404); exit('This file is not available any more.'); }
+    hist_add(['user' => 'public', 'kind' => 'download', 'label' => 'Public download: ' . basename($f) . ' · ' . client_ip(), 'ok' => 1]);
+    send_file($f, false);
+}
 $id = isset($_GET['i']) ? (string)$_GET['i'] : '';
 $inItem = $id !== '';
 $sub = clean_rel(isset($_GET[$inItem ? 'f' : 'p']) ? (string)$_GET[$inItem ? 'f' : 'p'] : '');
@@ -93,7 +102,17 @@ $shared = [];
 if ($home && $found === null) foreach ($c['items'] as $k => $it) if (($p = pub_item_path($c, $k)) !== null) $shared[] = $it + ['id' => $k, 'dir' => is_dir($p), 'size' => is_dir($p) ? 0 : fsize($p), 'kind' => is_dir($p) ? 'dir' : media_kind($it['name'])];
 $apps = [];
 if ($home && $found === null && !empty($c['showApp'])) $apps[] = ['title' => APP_NAME . ' for Android', 'note' => 'Version ' . APP_VERSION, 'url' => 'https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk', 'app' => 1];
-if ($home && $found === null) foreach ($c['links'] as $l) $apps[] = $l;
+if ($home && $found === null) foreach ($c['links'] as $k => $l) {
+    if (!empty($l['file'])) {
+        $o = user_record($l['owner'] ?? ''); $f = $o ? abs_path($o, clean_rel($l['file'])) : null;
+        if (!$f || !is_file($f)) continue;
+        $e = strtoupper(pathinfo($f, PATHINFO_EXTENSION));
+        $l['url'] = '?app=' . $k; $l['dl'] = 1; $l['ext'] = $e;
+        $n0 = trim((string)($l['note'] ?? ''));
+        $l['note'] = ($n0 !== '' ? "$n0, " : '') . "$e file, " . $size(fsize($f));
+    }
+    $apps[] = $l;
+}
 $canUp = !$inItem && $found === null && $target !== null && !empty($c['upload']) && $c['hash'] !== '';
 $crumbs = []; $acc = '';
 foreach ($sub === '' ? [] : explode('/', $sub) as $part) { $acc = $acc === '' ? $part : "$acc/$part"; $crumbs[] = [$part, $acc]; }
@@ -254,11 +273,11 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
 
 <?php if ($apps): ?>
   <section aria-labelledby="h-apps">
-    <h2 id="h-apps">Apps</h2><p class="sub">Install on your Android phone. Allow installs from your browser if it asks.</p>
+    <h2 id="h-apps">Apps and downloads</h2><p class="sub">Tap to download. On Android, allow installs from your browser if it asks; on Windows, run the downloaded file.</p>
     <div class="apps">
-    <?php foreach ($apps as $a): $apk = !empty($a['app']) || preg_match('/\.apk(\?|$)/i', $a['url']); ?>
-      <a class="app" href="<?= $h($a['url']) ?>" target="_blank" rel="noopener noreferrer">
-        <span class="ai"><?= !empty($a['app']) ? '<img src="logo.png" alt="">' : ($apk ? 'APK' : 'LINK') ?></span>
+    <?php foreach ($apps as $a): $apk = !empty($a['app']) || !empty($a['dl']) || preg_match('/\.(apk|exe|msi|zip)(\?|$)/i', $a['url']); ?>
+      <a class="app" href="<?= $h($a['url']) ?>"<?= !empty($a['dl']) ? ' download' : ' target="_blank" rel="noopener noreferrer"' ?>>
+        <span class="ai"><?= !empty($a['app']) ? '<img src="logo.png" alt="">' : $h(!empty($a['ext']) ? mb_substr($a['ext'], 0, 4) : ($apk ? 'APK' : 'LINK')) ?></span>
         <span class="tx"><b><?= $h($a['title']) ?></b><small><?= $h($a['note'] ?? '') ?></small></span>
         <span class="act"><?= $apk ? 'Download' : 'Open' ?></span></a>
     <?php endforeach; ?></div>

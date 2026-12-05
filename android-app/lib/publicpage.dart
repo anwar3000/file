@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,25 +56,67 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
   Future<void> _editLink(int i) async {
     final l = i >= 0 ? links[i] : <String, String>{};
     final t = TextEditingController(text: l['title'] ?? ''), u = TextEditingController(text: l['url'] ?? ''), n = TextEditingController(text: l['note'] ?? '');
-    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
-      title: Text(i >= 0 ? 'Edit link' : 'Add app or link'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: t, decoration: const InputDecoration(labelText: 'Name, e.g. NEXORA app')),
-        TextField(controller: u, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'Link (https://…, .apk = Download button)')),
-        TextField(controller: n, decoration: const InputDecoration(labelText: 'Short note (optional)')),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('OK')),
-      ],
-    ));
-    if (ok != true || t.text.trim().isEmpty || !RegExp(r'^https?://').hasMatch(u.text.trim())) {
-      if (ok == true && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Needs a name and a link starting with http:// or https://')));
+    String file = l['file'] ?? '', owner = l['owner'] ?? '';
+    String? upMsg;
+    double? upP;
+    var uploading = false;
+    final ok = await showDialog<bool>(context: context, barrierDismissible: false, builder: (c) => StatefulBuilder(builder: (c, ss) {
+      // upload an APK / EXE / any installer from this phone; it is kept on Pi Cloud and downloaded from the public page
+      Future<void> pickUpload() async {
+        final r = await FilePicker.platform.pickFiles();
+        final f = r?.files.firstOrNull;
+        if (f?.path == null) return;
+        final drive = (path.text.trim().isEmpty ? 'Main' : path.text.trim()).split('/').first;
+        final folder = '$drive/Public apps';
+        ss(() { uploading = true; upP = 0; upMsg = 'Uploading ${f!.name}…'; });
+        try {
+          try { await Api.I.post('mkdir', {'path': drive, 'name': 'Public apps'}); } catch (_) {}
+          final saved = await Api.I.upload(File(f!.path!), folder, onProgress: (a, b) => ss(() => upP = b > 0 ? a / b : null));
+          file = '$folder/$saved'; owner = '';
+          if (t.text.trim().isEmpty) t.text = saved.replaceAll(RegExp(r'\.[^.]+$'), '');
+          u.clear();
+          ss(() { uploading = false; upP = null; upMsg = 'Uploaded: $saved (${fmtSize(f.size)})'; });
+        } catch (e) {
+          ss(() { uploading = false; upP = null; upMsg = 'Upload failed: $e'; });
+        }
+      }
+
+      return AlertDialog(
+        title: Text(i >= 0 ? 'Edit app or link' : 'Add app or link'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(controller: t, decoration: const InputDecoration(labelText: 'Name, e.g. NEXORA app')),
+          const SizedBox(height: 12),
+          // either a file kept on Pi Cloud …
+          OutlinedButton.icon(
+            onPressed: uploading ? null : pickUpload,
+            icon: const Icon(Icons.upload_file_rounded),
+            label: Text(file.isEmpty ? 'Upload a file (APK, EXE …)' : 'Replace the file'),
+          ),
+          if (upP != null || uploading) Padding(padding: const EdgeInsets.only(top: 6), child: LinearProgressIndicator(value: upP)),
+          if (upMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(upMsg!, style: const TextStyle(fontSize: 12.5))),
+          if (file.isNotEmpty && upMsg == null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('File: /$file', style: const TextStyle(fontSize: 12.5))),
+          // … or a web link
+          if (file.isEmpty) ...[
+            const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('or', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))),
+            TextField(controller: u, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'Web link (https://…)')),
+          ],
+          TextField(controller: n, decoration: const InputDecoration(labelText: 'Short note (optional), e.g. for Windows')),
+        ])),
+        actions: [
+          TextButton(onPressed: uploading ? null : () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: uploading ? null : () => Navigator.pop(c, true), child: const Text('OK')),
+        ],
+      );
+    }));
+    if (ok != true) return;
+    if (t.text.trim().isEmpty || (file.isEmpty && !RegExp(r'^https?://').hasMatch(u.text.trim()))) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Needs a name, and a file or a link starting with https://')));
       return;
     }
-    final v = {'title': t.text.trim(), 'url': u.text.trim(), 'note': n.text.trim()};
+    final v = <String, String>{'title': t.text.trim(), 'note': n.text.trim(), if (file.isNotEmpty) 'file': file, if (file.isNotEmpty && owner.isNotEmpty) 'owner': owner, if (file.isEmpty) 'url': u.text.trim()};
     setState(() { if (i >= 0) { links[i] = v; } else { links.add(v); } });
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tap Save to publish')));
+    await _save(); // publish straight away
   }
 
   Future<void> _removeLink(int i) async {
@@ -150,12 +195,12 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
                 SwitchListTile(value: showApp, onChanged: (v) => setState(() => showApp = v), title: const Text('Pi Cloud app (always the newest APK)'), dense: true),
                 for (var i = 0; i < links.length; i++)
                   Card(child: ListTile(
-                    dense: true, leading: const Icon(Icons.link_rounded),
-                    title: Text(links[i]['title'] ?? ''), subtitle: Text(links[i]['url'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    dense: true, leading: Icon((links[i]['file'] ?? '').isNotEmpty ? Icons.install_mobile_rounded : Icons.link_rounded),
+                    title: Text(links[i]['title'] ?? ''), subtitle: Text((links[i]['file'] ?? '').isNotEmpty ? '/${links[i]['file']}' : (links[i]['url'] ?? ''), maxLines: 1, overflow: TextOverflow.ellipsis),
                     onTap: () => _editLink(i),
                     trailing: IconButton(icon: const Icon(Icons.remove_circle_outline), onPressed: () => _removeLink(i)),
                   )),
-                Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => _editLink(-1), icon: const Icon(Icons.add_link_rounded), label: const Text('Add app or link'))),
+                Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => _editLink(-1), icon: const Icon(Icons.add_link_rounded), label: const Text('Add app, installer or link'))),
                 const SizedBox(height: 8),
                 FilledButton.icon(onPressed: busy ? null : _save, icon: const Icon(Icons.save_rounded), label: const Text('Save')),
               ],
