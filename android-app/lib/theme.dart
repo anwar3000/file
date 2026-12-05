@@ -178,3 +178,15 @@ class Screen {
   static bool wide(BuildContext c) => MediaQuery.sizeOf(c).width >= 600;
   static bool extraWide(BuildContext c) => MediaQuery.sizeOf(c).width >= 840;
 }
+
+/// a segmented-button choice that never wraps: icon + text on one line, shrunk if the screen is narrow
+ButtonSegment<T> seg1<T>(T value, String text, {IconData? icon}) => ButtonSegment<T>(
+      value: value,
+      label: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
+          Text(text, maxLines: 1, softWrap: false),
+        ]),
+      ),
+    );

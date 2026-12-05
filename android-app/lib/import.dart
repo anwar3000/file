@@ -1794,9 +1794,9 @@ class _ImportScreenState extends State<ImportScreen> {
       _step(3, 'How'),
       SizedBox(width: double.infinity, child: SegmentedButton<bool>(
         showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: false, icon: Icon(Icons.arrow_forward_rounded), label: Text('One way')),
-          ButtonSegment(value: true, icon: Icon(Icons.sync_alt_rounded), label: Text('Both ways')),
+        segments: [
+          seg1(false, 'One way', icon: Icons.arrow_forward_rounded),
+          seg1(true, 'Both ways', icon: Icons.sync_alt_rounded),
         ],
         selected: {d2dBoth},
         onSelectionChanged: _busyAny ? null : (v) async { setState(() => d2dBoth = v.first); (await SharedPreferences.getInstance()).setBool('d2d_both_$from', d2dBoth); },

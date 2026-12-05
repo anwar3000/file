@@ -208,12 +208,12 @@ class _PhotosPageState extends State<PhotosPage> {
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: SegmentedButton<String>(
                   showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: const [
-                    ButtonSegment(value: 'image', icon: Icon(Icons.photo_rounded), label: Text('Photos')),
-                    ButtonSegment(value: 'video', icon: Icon(Icons.videocam_rounded), label: Text('Videos')),
-                    ButtonSegment(value: '360', icon: Icon(Icons.threesixty_rounded), label: Text('360')),
-                    ButtonSegment(value: 'albums', icon: Icon(Icons.photo_album_rounded), label: Text('Albums')),
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact, padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4))),
+                  segments: [
+                    seg1('image', 'Photos', icon: Icons.photo_rounded),
+                    seg1('video', 'Videos', icon: Icons.videocam_rounded),
+                    seg1('360', '360', icon: Icons.threesixty_rounded),
+                    seg1('albums', 'Albums', icon: Icons.photo_album_rounded),
                   ],
                   selected: {kind},
                   onSelectionChanged: (v) { kind = v.first; _reload(); },

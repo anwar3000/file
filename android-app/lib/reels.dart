@@ -740,10 +740,10 @@ class _ReelEditorState extends State<ReelEditor> {
             _section('Look'),
             SegmentedButton<String>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: '9:16', label: Text('Reel 9:16'), icon: Icon(Icons.crop_portrait_rounded)),
-                ButtonSegment(value: '1:1', label: Text('1:1'), icon: Icon(Icons.crop_square_rounded)),
-                ButtonSegment(value: '16:9', label: Text('16:9'), icon: Icon(Icons.crop_landscape_rounded)),
+              segments: [
+                seg1('9:16', 'Reel 9:16', icon: Icons.crop_portrait_rounded),
+                seg1('1:1', '1:1', icon: Icons.crop_square_rounded),
+                seg1('16:9', '16:9', icon: Icons.crop_landscape_rounded),
               ],
               selected: {fmt},
               onSelectionChanged: (v) => _set(() => r['format'] = v.first),
