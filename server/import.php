@@ -57,6 +57,8 @@ $walk = function ($d) use (&$walk, &$list, $all, $keepHidden) {
     }
 };
 $roots = [];
+$renamedTo = [];   // list index → new name (two different files had the same name)
+$rootOf = [];   // d2d: source folder → its Pi Cloud name (for the log and for renamed files)
 foreach ($srcNames as $n) {
     if ($layout === 'out') {
         $a = resolve($u, clean_rel($n));
@@ -73,6 +75,7 @@ foreach ($srcNames as $n) {
         if ($a === null || !file_exists($a)) $end('Not found: ' . $n);
         $from = count($list);
         if (is_dir($a)) { $src = $a; $walk($a); } else { $src = dirname($a); $list[] = $a; }
+        $rootOf[$src] = $n;
         for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
         continue;
     }
@@ -91,6 +94,10 @@ foreach ($srcNames as $n) {
 }
 $job['files'] = count($list);
 foreach ($list as $p) $job['bytes'] += fsize($p);
+if ($layout === 'd2d' && $destRoot !== null) {
+    $free = @disk_free_space($destRoot);
+    if ($free !== false && $job['bytes'] > $free + 1048576) $end('Not enough space: needs ' . round($job['bytes'] / 1e9, 1) . ' GB, free ' . round($free / 1e9, 1) . ' GB');
+}
 $job['phase'] = 'Copying'; $save();
 
 // 2) copy, skipping anything Pi Cloud already has (same content anywhere, not counting the USB disk itself)
@@ -101,7 +108,7 @@ foreach ($list as $li => $p) {
     $size = fsize($p);
     $job['current'] = substr($p, strlen($src) + 1);
     $job['dir'] = $layout === 'out' ? 'down' : 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
-    $job['from'] = ($layout === 'd2d' ? rtrim($srcName, '/') : basename($src)) . '/' . $job['current'];
+    $job['from'] = ($layout === 'd2d' ? ($rootOf[$src] ?? basename($src)) : basename($src)) . '/' . $job['current'];
     $relHere = substr($p, strlen($src) + 1);
     $mt = (int)@filemtime($p);
     if ($plain) {
@@ -121,7 +128,12 @@ foreach ($list as $li => $p) {
     }
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $job['to'] = rtrim($target, '/') . '/' . substr($dst, strlen($destRoot) + 1);
-    if (file_exists($dst)) $dst = unique_path($dst);
+    if (file_exists($dst)) {
+        $dst = unique_path($dst);
+        // two different files with the same name: both kept; remember the new name so albums / shares can follow
+        $renamedTo[$li] = substr($dst, strlen($destRoot) + 1);
+        if ($layout === 'd2d') @file_put_contents(imp_dir() . '/renamed.jsonl', json_encode([$rootOf[$src] ?? '', $relHere, substr($dst, strlen($destRoot) + 1)]) . "\n", FILE_APPEND);
+    }
     $tmp = "$dst.picloud-part";
     $skippedNow = false;
     $c0 = job_ctl(imp_dir(), $job, $save);
@@ -161,7 +173,7 @@ if (($layout === 'drive' || $layout === 'd2d') && !$job['errors']) {
     $miss = 0; $checked = 0; $bad = [];
     foreach ($list as $li => $p) {
         $relHere = substr($p, strlen($roots[$li]) + 1);
-        $d = "$destRoot/$relHere";
+        $d = "$destRoot/" . ($renamedTo[$li] ?? $relHere);
         $checked++;
         if (!is_file($d) || fsize($d) !== fsize($p)) { $miss++; if (count($bad) < 20) $bad[] = $relHere; }
         if ($checked % 500 === 0) { $job['phase'] = "Checking every file… $checked / " . count($list); $save(); }

@@ -1403,7 +1403,7 @@ function usb_info($u, $usbName) {
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
 function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false, $layout = 'camera', array $folders = [], $dedupe = true) {
-    $layout = in_array($layout, ['same', 'out', 'drive', 'd2d'], true) ? $layout : 'camera';
+    $layout = in_array($layout, ['same', 'out', 'drive', 'd2d', 'merge'], true) ? $layout : 'camera';
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
@@ -1425,6 +1425,29 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
                   'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
         $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
              . escapeshellarg($n) . ' ' . escapeshellarg($target) . ' 1 drive ' . escapeshellarg('') . ' 0';
+        $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+        $j = imp_job(); $j['pid'] = $pid; imp_save($j);
+        return;
+    }
+    if ($layout === 'merge') {
+        // MERGE DRIVES (admin): every picked drive's folders go straight into one drive, same folder names, merged
+        $to = $target; $td = null; $all = stored_drives(); $srcs = [];
+        foreach ($all as $d) if ($d['name'] === $to) $td = $d;
+        if (!$td || drive_unmounted($td)) fail('Pick the big drive (connected)');
+        $ta = realpath($td['path']);
+        foreach ($names as $n) {
+            $sd = null; foreach ($all as $d) if ($d['name'] === $n) $sd = $d;
+            if (!$sd || $n === $to) fail('Not a Pi Cloud drive: ' . $n);
+            if (drive_unmounted($sd)) fail('"' . $n . '" is not connected');
+            $sa = realpath($sd['path']);
+            if (!$sa || strpos($ta . '/', $sa . '/') === 0 || strpos($sa . '/', $ta . '/') === 0) fail('"' . $n . '" and "' . $to . '" are on the same folder');
+            $srcs[] = $n;
+        }
+        if (!$srcs) fail('Pick the drives to merge');
+        foreach (['stop', 'pause', 'skipfile', 'renamed.jsonl'] as $f) @unlink(imp_dir() . "/$f");
+        imp_save(['user' => $u['name'], 'src' => implode(' + ', $srcs), 'dest' => $to, 'all' => true, 'layout' => 'merge', 'sources' => $srcs, 'mergeInto' => $to, 'started' => time(),
+                  'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+        $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . implode(' ', array_map('escapeshellarg', [$u['name'], implode("\n", $srcs), $to, '1', 'd2d', '', '0', '0']));
         $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
         $j = imp_job(); $j['pid'] = $pid; imp_save($j);
         return;
@@ -2109,5 +2132,32 @@ function pub_free_name($dir, $name) {
     $i = 1; $base = pathinfo($name, PATHINFO_FILENAME); $ext = pathinfo($name, PATHINFO_EXTENSION);
     $n = $name;
     while (file_exists("$dir/$n")) { $i++; $n = $base . " ($i)" . ($ext !== '' ? ".$ext" : ''); }
+    return $n;
+}
+
+/** after a merge: every saved Pi Cloud path "<old drive>/x" becomes "<new>/x" (renamed files: their new name) — albums, shares, public page, TV, sync, imports, users */
+function merge_rewrite_paths(array $map, array $renamed) {
+    $fix = function ($v) use (&$fix, $map, $renamed) {
+        if (is_array($v)) { $o = []; foreach ($v as $k => $x) { $k2 = is_string($k) ? $fix($k) : $k; $o[$k2] = $fix($x); } return $o; }
+        if (!is_string($v) || $v === '') return $v;
+        if (isset($renamed[$v])) return $renamed[$v];
+        foreach ($map as $old => $new) {
+            if ($v === $old) return $new;
+            if (strpos($v, $old . '/') === 0) return $new . substr($v, strlen($old));
+        }
+        return $v;
+    };
+    $n = 0;
+    foreach (['albums.json', 'album_view.json', 'shares.json', 'public.json', 'tv.json', 'sync/disks.json', 'sync/queue.json', 'import/devices.json', 'users.json'] as $f) {
+        if (!is_file(SYS_DIR . '/' . $f)) continue;
+        $d = load_json($f);
+        $d2 = $fix($d);
+        if ($d2 !== $d) { @copy(SYS_DIR . '/' . $f, SYS_DIR . '/' . $f . '.before-merge'); save_json($f, $d2); $n++; }
+    }
+    // users allowed on some drives only: the list must not name a drive twice
+    $users = load_users(); $ch = false;
+    foreach ($users as &$x) if (isset($x['drives']) && is_array($x['drives'])) { $y = array_values(array_unique($x['drives'])); if ($y !== $x['drives']) { $x['drives'] = $y; $ch = true; } }
+    unset($x);
+    if ($ch) save_json('users.json', $users);
     return $n;
 }

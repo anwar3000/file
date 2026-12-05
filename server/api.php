@@ -562,6 +562,55 @@ try {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
         imp_start($u, param('from'), param('to'), true, false, false, false, 'd2d', [], param('both') === '1' ? 'both' : '0');
         json_out(['ok' => true]);
+    case 'merge_start':
+        // MERGE DRIVES (admin): sources[] → one drive, same folder names
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $src = $_POST['sources'] ?? null;
+        if ($src === null) { $b = json_decode(file_get_contents('php://input'), true); $src = $b['sources'] ?? []; }
+        imp_start($u, implode("\n", array_map('strval', (array)$src)), param('to'), true, false, false, false, 'merge');
+        json_out(['ok' => true]);
+    case 'merge_switch':
+        // after a checked merge: the big drive becomes "Main" (or keeps its name), the merged drives are retired, saved paths follow, old disks released
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        if (param('confirm') !== 'MERGE') fail('Type MERGE to confirm');
+        $j = imp_job();
+        if (($j['layout'] ?? '') !== 'merge' || empty($j['finished']) || empty($j['verified']['ok'])) fail('Merge and check first — the last check did not pass');
+        $into = $j['mergeInto']; $srcs = $j['sources'];
+        $newName = in_array('Main', $srcs, true) ? 'Main' : $into;        // Big1 takes over the name "Main"
+        $drives = stored_drives(); $big = null; $keep = []; $retired = [];
+        foreach ($drives as $d) {
+            if ($d['name'] === $into) { $big = $d; continue; }
+            if (in_array($d['name'], $srcs, true)) { $retired[] = $d; continue; }
+            $keep[] = $d;
+        }
+        if (!$big) fail('Drive not found: ' . $into);
+        $main = null; foreach ($retired as $d) if ($d['name'] === 'Main') $main = $d;
+        $big['name'] = $newName;
+        if ($main) { $big['backup'] = !empty($main['backup']) || !empty($big['backup']); $big['mergedFrom'] = $main['path']; }
+        $big['mergedAt'] = time();
+        array_unshift($keep, $big);
+        save_drives($keep);
+        $done = load_json('import/merged.json'); $done[] = ['at' => time(), 'into' => $big['path'], 'name' => $newName, 'retired' => $retired];
+        save_json('import/merged.json', $done);
+        // saved paths follow the files
+        $map = []; foreach ($srcs as $s) $map[$s] = $newName; if ($into !== $newName) $map[$into] = $newName;
+        uksort($map, function ($a, $b) { return strlen($b) - strlen($a); });
+        $ren = [];
+        foreach (@file(imp_dir() . '/renamed.jsonl', FILE_IGNORE_NEW_LINES) ?: [] as $l) { $r = json_decode($l, true); if ($r && $r[0] !== '') $ren[$r[0] . '/' . $r[1]] = $newName . '/' . $r[2]; }
+        $files = merge_rewrite_paths($map, $ren);
+        // release the old disks (the NVMe "Main" folder is kept as it is — a spare copy)
+        $notes = [];
+        foreach ($retired as $d) {
+            if (!preg_match('#^/(mnt|media)/#', $d['path'])) continue;
+            list($rc, $out) = root_run('picloud-automount', ['release', $d['path']], 120);
+            $notes[] = $rc === 0 ? trim($out) : 'Not released: ' . $d['path'] . ' — ' . trim($out);
+        }
+        // fingerprints / thumbnails catch up in the background
+        shell_exec('setsid nohup nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/fpscan.php') . ' > /dev/null 2>&1 < /dev/null &');
+        hist_add(['user' => $u['name'], 'kind' => 'copy', 'label' => 'Merged ' . implode(' + ', $srcs) . ' into ' . $newName, 'ok' => 1]);
+        json_out(['ok' => true, 'name' => $newName, 'path' => $big['path'], 'retired' => array_column($retired, 'name'), 'renamed' => count($ren), 'files' => $files, 'notes' => $notes]);
     case 'drive_move':
         // MOVE A DRIVE (admin): copy drive "from" into "<to>/<from>" on another drive, then every file is checked
         $u = require_admin();

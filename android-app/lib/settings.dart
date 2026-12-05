@@ -7,6 +7,7 @@ import 'conn.dart';
 import 'duplicates.dart';
 import 'gdrive.dart';
 import 'jellyfin.dart';
+import 'mergedrives.dart';
 import 'movedrive.dart';
 import 'publicpage.dart';
 import 'main.dart' show signOut;
@@ -204,6 +205,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (admin)
             _tile(Icons.album_rounded, const [Color(0xFFF97316), Color(0xFFEA580C)], 'Disks & format', 'Every disk plugged into the server · format new ones',
                 () => _go(const DisksScreen())),
+          if (admin)
+            _tile(Icons.merge_rounded, const [Color(0xFFF59E0B), Color(0xFFEF4444)], 'Merge drives', 'All drives into one big drive · same folder names · checked',
+                () => _go(const MergeDrivesScreen())),
           if (admin)
             _tile(Icons.drive_file_move_rounded, const [Color(0xFF22C55E), Color(0xFF16A34A)], 'Move a drive', 'Copy an old drive onto a bigger disk, check it, switch over',
                 () => _go(const MoveDriveScreen())),
