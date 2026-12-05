@@ -36,7 +36,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.61';
+const appVersion = '1.9.62';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -364,6 +364,16 @@ class FilesPageState extends State<FilesPage> {
   List<CloudItem> items = [];
   bool loading = true;
   bool? gridChoice;
+  int tileSize = 1; // tiles: 0 small · 1 medium · 2 large (remembered)
+  static const _tileW = [96.0, 150.0, 240.0];
+
+  Future<void> _setView(String v) async {
+    final p = await SharedPreferences.getInstance();
+    setState(() {
+      if (v == 'list') { gridChoice = false; } else { gridChoice = true; tileSize = int.parse(v); }
+    });
+    p.setInt('tile_size', tileSize);
+  }
   String? error;
   String query = '';
   bool searching = false;
@@ -394,6 +404,7 @@ class FilesPageState extends State<FilesPage> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((p) { final t = p.getInt('tile_size'); if (t != null && mounted) setState(() => tileSize = t.clamp(0, 2)); });
     _load();
     UploadCenter.I.onFolderChanged = (f) {
       if (f == path && mounted) _load(quiet: true);
@@ -832,16 +843,32 @@ class FilesPageState extends State<FilesPage> {
                 );
               },
             ),
-          if (path.isNotEmpty && Screen.wide(context))
-            IconButton(icon: Icon(grid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white), onPressed: () => setState(() => gridChoice = !grid)),
+          if (path.isNotEmpty)
+            // view: list, or tiles small / medium / large
+            PopupMenuButton<String>(
+              tooltip: 'View',
+              icon: Icon(grid ? (tileSize == 0 ? Icons.apps_rounded : tileSize == 1 ? Icons.grid_view_rounded : Icons.view_module_rounded) : Icons.view_list_rounded, color: Colors.white),
+              onSelected: _setView,
+              itemBuilder: (_) => [
+                for (final (v, ic, t) in const [
+                  ('list', Icons.view_list_rounded, 'List'),
+                  ('0', Icons.apps_rounded, 'Small tiles'),
+                  ('1', Icons.grid_view_rounded, 'Medium tiles'),
+                  ('2', Icons.view_module_rounded, 'Large tiles'),
+                ])
+                  CheckedPopupMenuItem(
+                    value: v,
+                    checked: v == 'list' ? !grid : grid && tileSize == int.parse(v),
+                    child: Row(children: [Icon(ic, size: 20), const SizedBox(width: 10), Text(t)]),
+                  ),
+              ],
+            ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
             onSelected: (v) {
-              if (v == 'grid') setState(() => gridChoice = !grid);
               if (v == 'dup') Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: path))).then((_) => _load());
             },
             itemBuilder: (_) => [
-              if (path.isNotEmpty && !Screen.wide(context)) PopupMenuItem(value: 'grid', child: Text(grid ? 'Show as list' : 'Show as grid')),
               PopupMenuItem(value: 'dup', child: Text(path.isEmpty ? 'Find duplicates (all drives)' : 'Find duplicates here')),
             ],
           ),
@@ -937,7 +964,7 @@ class FilesPageState extends State<FilesPage> {
         SliverPadding(
           padding: const EdgeInsets.all(6),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, mainAxisSpacing: 4, crossAxisSpacing: 4),
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: _tileW[tileSize], mainAxisSpacing: tileSize == 0 ? 3 : 6, crossAxisSpacing: tileSize == 0 ? 3 : 6),
             delegate: SliverChildBuilderDelegate((_, i) => _gridTile(items[i]), childCount: items.length),
           ),
         ),
@@ -969,15 +996,23 @@ class FilesPageState extends State<FilesPage> {
           Container(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
             child: it.thumb != null
-                ? _thumb(it, size: 130)
+                ? _thumb(it, size: tileSize == 2 ? 320 : tileSize == 1 ? 200 : 130)
                 : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 46),
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
-                    ),
+                    FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: [34.0, 52.0, 76.0][tileSize]),
+                    if (tileSize > 0 || it.isDir)
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(fontSize: [10.0, 12.0, 14.0][tileSize])),
+                      ),
                   ]),
           ),
+          // large tiles: the name on photos too
+          if (tileSize == 2 && it.thumb != null)
+            Positioned(left: 0, right: 0, bottom: 0, child: Container(
+              padding: const EdgeInsets.fromLTRB(8, 14, 8, 6),
+              decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black54])),
+              child: Text(it.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
+            )),
           if (it.kind == 'video') const Positioned(right: 4, bottom: 4, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
           if (sel) Container(color: Brand.blue.withOpacity(0.35), child: const Center(child: Icon(Icons.check_circle_rounded, color: Colors.white, size: 34))),
         ]),
