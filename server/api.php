@@ -14,7 +14,7 @@ try {
     switch ($action) {
 
     case 'info':
-        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => chunk_for_request()]);
+        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => chunk_for_request(), 'public' => !empty(pub_cfg()['on'])]);
 
     case 'login':
         $ip = client_ip();
@@ -296,6 +296,49 @@ try {
         save_json('shares.json', $shares);
         json_out(['token' => $tok, 'url' => 'share.php?s=' . $tok, 'share' => $shares[$tok]]);
 
+    case 'pub_get':
+        // public page settings (admin sees everything) + the items on it
+        $u = require_user();
+        $c = pub_cfg();
+        $items = [];
+        foreach ($c['items'] as $id => $it) $items[] = $it + ['id' => $id, 'mine' => $it['user'] === $u['name']];
+        $out = ['on' => !empty($c['on']), 'title' => $c['title'], 'items' => $items, 'url' => 'public.php'];
+        if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']), 'hasPass' => $c['hash'] !== ''];
+        json_out($out);
+    case 'pub_set':
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $c = pub_cfg();
+        $c['on'] = param('on') === '1' || param('on') === 'true';
+        $c['upload'] = param('upload') === '1' || param('upload') === 'true';
+        $t = trim(param('title')); if ($t !== '') $c['title'] = mb_substr($t, 0, 60);
+        $path = clean_rel(param('path', $c['path']));
+        if ($path !== $c['path'] || $c['owner'] === '') {
+            if ($path === '' || strpos($path, '/') === false) fail('Pick a folder inside a drive, e.g. Main/Public');
+            $f = abs_path($u, $path);
+            if (!is_dir($f) && !@mkdir($f, 0775, true)) fail('Cannot create ' . $path, 500);
+            $c['path'] = $path; $c['owner'] = $u['name'];
+        }
+        $pass = param('pass');
+        if ($pass !== '') { if (strlen($pass) < 6) fail('Passcode: at least 6 characters'); $c['hash'] = password_hash($pass, PASSWORD_DEFAULT); }
+        pub_save($c);
+        json_out(['ok' => true]);
+    case 'pub_add':
+        // show a file or folder on the public page (anyone can then see and download it)
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        if ($rel === '' || !file_exists(abs_path($u, $rel))) fail('Not found', 404);
+        $c = pub_cfg();
+        foreach ($c['items'] as $id => $it) if ($it['user'] === $u['name'] && $it['path'] === $rel) json_out(['ok' => true, 'id' => $id]);
+        $id = b64url(random_bytes(9));
+        $c['items'][$id] = ['user' => $u['name'], 'path' => $rel, 'name' => basename($rel), 'added' => time()];
+        pub_save($c);
+        json_out(['ok' => true, 'id' => $id, 'on' => !empty($c['on'])]);
+    case 'pub_remove':
+        $u = require_user();
+        $id = param('id'); $c = pub_cfg();
+        if (isset($c['items'][$id]) && ($c['items'][$id]['user'] === $u['name'] || !empty($u['admin']))) { unset($c['items'][$id]); pub_save($c); }
+        json_out(['ok' => true]);
     case 'share_list':
         $u = require_user();
         $out = [];

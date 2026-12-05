@@ -2046,3 +2046,45 @@ function recap($u, $days = 7) {
             'errors' => array_slice(array_reverse($errors), 0, 8), 'errorCount' => count($errors), 'lastBackup' => $lastBackup,
             'recent' => add_urls($u, $items), 'uptime' => (int)floatval(read_file_trim('/proc/uptime')), 'host' => gethostname()];
 }
+
+// ---------- PUBLIC PAGE: one open folder + items staff chose to show, no login (public.php) ----------
+function pub_cfg() {
+    $c = load_json('public.json');
+    return $c + ['on' => false, 'title' => 'Pi Cloud', 'owner' => '', 'path' => '', 'upload' => true, 'hash' => '', 'items' => []];
+}
+function pub_save($c) { save_json('public.json', $c); }
+/** absolute folder of the open public folder (created if missing), or null */
+function pub_root($c) {
+    if (empty($c['on']) || $c['path'] === '' || !($o = user_record($c['owner']))) return null;
+    $p = abs_path($o, clean_rel($c['path']));
+    if (!is_dir($p) && !@mkdir($p, 0775, true)) return null;
+    return is_dir($p) ? $p : null;
+}
+/** absolute path of a shared item (+ sub path inside a shared folder), or null */
+function pub_item_path($c, $id, $sub = '') {
+    if (empty($c['on']) || !isset($c['items'][$id])) return null;
+    $it = $c['items'][$id];
+    if (!($u = user_record($it['user']))) return null;
+    $base = abs_path($u, clean_rel($it['path']));
+    if (!file_exists($base)) return null;
+    $sub = clean_rel($sub);
+    if ($sub !== '' && !is_dir($base)) return null;
+    return $sub === '' ? $base : $base . '/' . $sub;
+}
+/** the passcode guard for public uploads (shares the login lock-out: too many wrong tries = 15 min wait) */
+function pub_check_pass($c, $pass) {
+    $ip = client_ip();
+    if (login_fails($ip) >= MAX_LOGIN_FAILS) return 'Too many wrong passcodes. Try again in 15 minutes.';
+    if (empty($c['upload']) || $c['hash'] === '') return 'Uploading is switched off';
+    if (!password_verify((string)$pass, $c['hash'])) { add_login_fail($ip); return 'Wrong passcode'; }
+    return '';
+}
+/** a free file name in $dir ("photo.jpg" → "photo (2).jpg") */
+function pub_free_name($dir, $name) {
+    $name = trim(str_replace(['/', '\\', "\0"], '_', $name), " .");
+    if ($name === '' || $name[0] === '.') $name = 'file' . $name;
+    $i = 1; $base = pathinfo($name, PATHINFO_FILENAME); $ext = pathinfo($name, PATHINFO_EXTENSION);
+    $n = $name;
+    while (file_exists("$dir/$n")) { $i++; $n = $base . " ($i)" . ($ext !== '' ? ".$ext" : ''); }
+    return $n;
+}

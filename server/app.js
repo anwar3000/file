@@ -329,8 +329,9 @@ async function share(path) {
     const j = await api('share_create', { path });
     const url = new URL(j.url, location.href).href;
     await dialog(`<h3>Share link</h3><p class="muted">Anyone with this link can view and download.</p><input id="shUrl" value="${esc(url)}" readonly>
-      <div class="acts"><button class="btn" data-v="no">Close</button><button class="btn primary" id="shCopy">Copy</button></div>`,
-      { init: () => { $('#shCopy').onclick = () => { copyText(url); toast('Link copied'); }; } });
+      <div class="acts"><button class="btn" id="shPub">Show on public page</button><button class="btn" data-v="no">Close</button><button class="btn primary" id="shCopy">Copy</button></div>`,
+      { init: () => { $('#shCopy').onclick = () => { copyText(url); toast('Link copied'); };
+        $('#shPub').onclick = async () => { try { const r = await api('pub_add', { path }); toast(r.on ? 'On the public page — anyone with the address can see it' : 'Added — the public page is switched off (Settings)'); } catch (e) { toast(e.message); } }; } });
   } catch (e) { toast(e.message); }
 }
 function copyText(t) {
@@ -978,7 +979,9 @@ function updateGDProgress(st) {
     ${st.errors && st.errors.length ? '<div class="small" style="color:var(--danger);margin-top:6px">' + st.errors.map(esc).join('<br>') + '</div>' : ''}</div>`;
 }
 
-if (token) start(); else showLogin();
+if (token) start();
+else if (/[?&]login\b/.test(location.search)) showLogin();
+else api('info', null, 'GET').then(j => { if (j.public) location.replace('public.php'); else showLogin(); }).catch(showLogin);
 
 
 // ================= Sidebar: drives + live CPU / RAM =================

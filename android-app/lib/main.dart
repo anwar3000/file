@@ -35,7 +35,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.44';
+const appVersion = '1.9.45';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -592,6 +592,14 @@ class FilesPageState extends State<FilesPage> {
                 onTap: () { Navigator.pop(c); Albums.addTo(context, [it.path]); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
             ListTile(leading: const Icon(Icons.link_rounded), title: const Text('Copy share link'), onTap: () { Navigator.pop(c); _share(it.path); }),
+            ListTile(leading: const Icon(Icons.public_rounded), title: const Text('Show on public page'), subtitle: const Text('Anyone with the address can see and download it'),
+                onTap: () async {
+                  Navigator.pop(c);
+                  try {
+                    final r = await Api.I.post('pub_add', {'path': it.path});
+                    if (mounted) toast(context, r['on'] == true ? 'On the public page' : 'Added — switch the public page on in Settings');
+                  } catch (e) { if (mounted) toast(context, '$e'); }
+                }),
             if (it.isDir) ListTile(leading: const Icon(Icons.content_copy_rounded), title: const Text('Find duplicates in this folder'),
                 onTap: () { Navigator.pop(c); Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: it.path))).then((_) => _load()); }),
             ListTile(leading: const Icon(Icons.edit_rounded), title: const Text('Rename'), onTap: () { Navigator.pop(c); _rename(it); }),
