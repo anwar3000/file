@@ -1398,11 +1398,34 @@ function usb_info($u, $usbName) {
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
 function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false, $layout = 'camera', array $folders = [], $dedupe = true) {
-    $layout = $layout === 'same' ? 'same' : 'camera';
+    $layout = in_array($layout, ['same', 'out'], true) ? $layout : 'camera';
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
     $names = array_values(array_filter(explode("\n", $usbName), 'strlen'));
+    if ($layout === 'out') {
+        // copy OUT: Pi Cloud folders / files → a USB disk
+        foreach ($names as $i => $n) {
+            $n = $names[$i] = clean_rel($n);
+            list($sd) = split_rel($n);
+            $a = resolve($u, $n);
+            if ($a === null || !file_exists($a) || !empty($drives[$sd]['usb'])) fail('Not found on Pi Cloud: ' . $n, 404);
+        }
+        if (!$names) fail('Pick what to copy');
+        list($dn) = split_rel($target);
+        if ($dn === '' || empty($drives[$dn]['usb'])) fail('Pick the USB disk to copy to');
+        if (drive_unmounted($drives[$dn])) fail('That disk is not mounted any more');
+        $abs = resolve($u, $target);
+        if ($abs === null || (!is_dir($abs) && !@mkdir($abs, 0775, true))) fail('Cannot write to ' . $target, 500);
+        foreach (['stop', 'pause', 'skipfile'] as $f) @unlink(imp_dir() . "/$f");
+        imp_save(['user' => $u['name'], 'src' => 'Pi Cloud (' . count($names) . ' picked)', 'dest' => $target, 'all' => true, 'layout' => 'out', 'started' => time(),
+                  'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+        $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
+             . escapeshellarg(implode("\n", $names)) . ' ' . escapeshellarg($target) . ' 1 out ' . escapeshellarg('') . ' 0';
+        $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+        $j = imp_job(); $j['pid'] = $pid; imp_save($j);
+        return;
+    }
     foreach ($names as $n) if (empty($drives[$n]['usb'])) fail('USB disk not found (unplugged?): ' . $n, 404);
     if (!$names) fail('Pick what to copy from');
     $usbName = $names[0];

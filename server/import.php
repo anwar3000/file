@@ -11,7 +11,7 @@ $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
 $job = imp_job();
 $log = function ($file, $size, $res) use (&$job) {
-    $job['recent'][] = [time(), 'up', $file, $size, $res];
+    $job['recent'][] = [time(), ($job['layout'] ?? '') === 'out' ? 'down' : 'up', $file, $size, $res];
     if (count($job['recent']) > 40) $job['recent'] = array_slice($job['recent'], -40);
 };
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
@@ -26,7 +26,9 @@ $destRoot = $u ? resolve($u, $target) : null;
 // several parts of one device (e.g. a camera's own memory + its SD card) come as one list: "name1\nname2"
 $srcNames = array_values(array_filter(explode("\n", $srcName), 'strlen'));
 if (!$u || !$srcNames || $destRoot === null) $end('USB disk or folder not found');
-foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
+// "out": the sources are Pi Cloud folders / files, the target is a USB disk
+if ($layout !== 'out') foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
+if ($layout === 'out') $dedupe = '0';
 if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);
 $stopFile = imp_dir() . '/stop';
 
@@ -43,6 +45,15 @@ $walk = function ($d) use (&$walk, &$list, $all) {
 };
 $roots = [];
 foreach ($srcNames as $n) {
+    if ($layout === 'out') {
+        $a = resolve($u, clean_rel($n));
+        if ($a === null || !file_exists($a)) continue;
+        $src = dirname($a);                       // keep the folder's own name on the disk
+        $from = count($list);
+        if (is_dir($a)) $walk($a); else $list[] = $a;
+        for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
+        continue;
+    }
     $src = rtrim($drives[$n]['path'], '/');
     $from = count($list);
     if ($only) {
@@ -66,11 +77,11 @@ foreach ($list as $li => $p) {
     if (is_file($stopFile)) { @unlink($stopFile); $end('Stopped'); }
     $size = fsize($p);
     $job['current'] = substr($p, strlen($src) + 1);
-    $job['dir'] = 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
+    $job['dir'] = $layout === 'out' ? 'down' : 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
     $job['from'] = basename($src) . '/' . $job['current'];
     $relHere = substr($p, strlen($src) + 1);
     $mt = (int)@filemtime($p);
-    if ($layout === 'same') {
+    if ($layout === 'same' || $layout === 'out') {
         // a plain copy: the same folders as on the disk
         $dst = "$destRoot/$relHere";
         $dir = dirname($dst);
@@ -79,7 +90,7 @@ foreach ($list as $li => $p) {
     $fp = $dedupe === '1' ? file_fp($p) : '';
     $have = $fp ? array_filter(fp_get($fp), function ($a) { return strpos($a, rtrim(AUTO_MOUNT_DIR, '/') . '/') !== 0; }) : [];
     if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log($relHere, $size, 'already on Pi Cloud'); continue; }
-    if ($layout !== 'same') {
+    if ($layout === 'camera') {
         $k = imp_kind($p);
         $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
         $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());

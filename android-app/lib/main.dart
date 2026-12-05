@@ -35,7 +35,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.40';
+const appVersion = '1.9.41';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -340,6 +340,27 @@ class FilesPageState extends State<FilesPage> {
   bool searching = false;
   int _homeTick = 0; // bumps on refresh so the home dashboard reloads
   final selected = <String>{};
+  Map<String, int> dirSizes = {}; // folder name → bytes (added up on the server in the background)
+  int _sizeGen = 0;
+
+  /// sizes of the folders shown: asked once, then again a few times while the server is still adding up
+  Future<void> _sizes() async {
+    final g = ++_sizeGen;
+    final at = path;
+    dirSizes = {};
+    if (at.isEmpty || query.isNotEmpty || !items.any((i) => i.isDir)) return;
+    for (var k = 0; k < 20; k++) {
+      try {
+        final j = await Api.I.get('dir_sizes', {'path': at});
+        if (!mounted || g != _sizeGen || path != at) return;
+        setState(() => dirSizes = {for (final e in (j['sizes'] as Map).entries) '${e.key}': (e.value as num).toInt()});
+        if (j['pending'] != true) return;
+      } catch (_) {
+        return;
+      }
+      await Future.delayed(Duration(seconds: k < 5 ? 2 : 6));
+    }
+  }
 
   @override
   void initState() {
@@ -366,6 +387,7 @@ class FilesPageState extends State<FilesPage> {
       final l = query.isEmpty ? await Api.I.list(path) : await Api.I.search(path, query);
       if (!mounted) return;
       setState(() { items = l; if (path.isEmpty) _homeTick++; selected.removeWhere((p) => !l.any((i) => i.path == p)); });
+      _sizes();
     } on ApiError catch (e) {
       if (e.status == 401 && mounted) return signOut(context);
       if (mounted) setState(() => error = e.message);
@@ -416,7 +438,7 @@ class FilesPageState extends State<FilesPage> {
       title: Row(children: [FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 34), const SizedBox(width: 10),
         Expanded(child: Text(it.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)))]),
       content: FutureBuilder<Map<String, dynamic>>(
-        future: Api.I.get('info', {'path': it.path}, const Duration(seconds: 60)),
+        future: Api.I.get('item_info', {'path': it.path}, const Duration(seconds: 90)),
         builder: (_, s) {
           if (s.hasError) return Text('${s.error}');
           if (!s.hasData) {
@@ -424,8 +446,9 @@ class FilesPageState extends State<FilesPage> {
               Text(it.isDir ? 'Adding up folder size…' : 'Loading…')]);
           }
           final j = s.data!;
+          if (j['size'] == null) return const Text('This server is older — update it to see the details.');
           final size = (j['size'] as num);
-          final d = DateTime.fromMillisecondsSinceEpoch(((j['mtime'] as num).toInt()) * 1000);
+          final d = DateTime.fromMillisecondsSinceEpoch(((j['mtime'] as num? ?? 0).toInt()) * 1000);
           Widget row(String k, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(width: 96, child: Text(k, style: TextStyle(color: Theme.of(context).hintColor))),
                 Expanded(child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -553,7 +576,8 @@ class FilesPageState extends State<FilesPage> {
             ListTile(
               leading: FileTypeIcon(name: it.name, type: it.type, kind: it.kind, size: 40),
               title: Text(it.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(it.isDir ? 'Folder' : fmtSize(it.size)),
+              subtitle: Text('${it.isDir ? (dirSizes[it.name] != null ? 'Folder · ${fmtSize(dirSizes[it.name]!)}' : 'Folder') : fmtSize(it.size)}\n📍 /${it.path}',
+                  maxLines: 3, overflow: TextOverflow.ellipsis),
             ),
             const Divider(),
             ListTile(leading: const Icon(Icons.info_outline_rounded), title: const Text('Info'), subtitle: const Text('Size, contents, date, location'),
@@ -927,7 +951,8 @@ class FilesPageState extends State<FilesPage> {
   Widget _row(CloudItem it) {
     final d = DateTime.fromMillisecondsSinceEpoch(it.mtime * 1000);
     final sel = selected.contains(it.path);
-    final sub = '${it.isDir ? 'Folder' : fmtSize(it.size)} · ${d.day}/${d.month}/${d.year}${query.isNotEmpty ? ' · /${it.path}' : ''}';
+    final ds = it.isDir ? dirSizes[it.name] : null;
+    final sub = '${it.isDir ? (ds != null ? 'Folder · ${fmtSize(ds)}' : 'Folder') : fmtSize(it.size)} · ${d.day}/${d.month}/${d.year}${query.isNotEmpty ? ' · /${it.path}' : ''}';
     return Card(
       color: sel ? Theme.of(context).colorScheme.primaryContainer : null,
       child: ListTile(

@@ -379,7 +379,7 @@ try {
         $target = param('target') !== '' ? param('target') : param('dest');
         $names = param_list('names');   // several parts of one device at once
         imp_start($u, $names ? implode("\n", $names) : param('name'), $target, param('all') === '1', param('remember') !== '0', param('auto') === '1', false,
-            param('layout') === 'same' ? 'same' : 'camera', param_list('folders'), param('dedupe') !== '0');
+            in_array(param('layout'), ['same', 'out'], true) ? param('layout') : 'camera', param_list('folders'), param('dedupe') !== '0');
         json_out(['ok' => true]);
     case 'usb_info':
         $u = require_user();
@@ -452,6 +452,27 @@ try {
         $cmd = 'nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/places.php') . ' ' . escapeshellarg($u['name']);
         shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null &');
         json_out(['ok' => true]);
+    case 'dir_sizes':
+        // sizes of the folders inside a folder, added up in the background (du, low priority) and kept for an hour
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $abs = $rel === '' ? null : abs_path($u, $rel);
+        if ($abs === null || !is_dir($abs)) json_out(['sizes' => (object)[], 'pending' => false]);
+        $d = SYS_DIR . '/dirsize'; if (!is_dir($d)) @mkdir($d, 0770, true);
+        $key = "$d/" . sha1($abs);
+        $have = is_file("$key.txt") ? json_decode((string)file_get_contents("$key.txt"), true) : null;
+        $fresh = is_array($have) && ($have['t'] ?? 0) > time() - 3600 && ($have['m'] ?? 0) == @filemtime($abs);
+        $running = is_file("$key.pid") && pid_alive((int)file_get_contents("$key.pid"));
+        if (!$fresh && !$running) {
+            $sh = 'nice -n 15 ionice -c3 timeout 900 du -b --max-depth=1 ' . escapeshellarg($abs) . ' > ' . escapeshellarg("$key.du") . ' 2>/dev/null;'
+                . ' php -r ' . escapeshellarg('$o=[];foreach(@file($argv[1])?:[] as $l){$x=explode("\t",rtrim($l),2);if(count($x)==2&&$x[1]!==$argv[2])$o[basename($x[1])]=(int)$x[0];}'
+                . 'file_put_contents($argv[3],json_encode(["t"=>time(),"m"=>@filemtime($argv[2]),"s"=>$o]));@unlink($argv[1]);@unlink($argv[4]);')
+                . ' ' . escapeshellarg("$key.du") . ' ' . escapeshellarg($abs) . ' ' . escapeshellarg("$key.txt") . ' ' . escapeshellarg("$key.pid");
+            $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($sh) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+            @file_put_contents("$key.pid", $pid);
+            $running = true;
+        }
+        json_out(['sizes' => (object)($have['s'] ?? []), 'pending' => !$fresh && $running]);
     case 'mirror_info':
         $u = require_user();
         json_out(mirror_info($u, param('name'), param('dest')) + ['status' => mirror_status()]);
@@ -1398,7 +1419,8 @@ try {
         json_out(['ok' => true]); // imported files are kept
 
     // ================= File / folder info =================
-    case 'info':
+    case 'item_info':
+        // details of one file / folder (size, contents, place on disk). (The first 'info' above is the app check.)
         $u = require_user();
         $rel = clean_rel(param('path'));
         $p = abs_path($u, $rel);
