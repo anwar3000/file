@@ -87,7 +87,8 @@ class _ActivityBarState extends State<ActivityBar> {
       builder: (context, _) {
         // this phone's own uploads already show in the upload strip below — don't show them twice
         final it = Activity.I.items.where((a) => !(Transfer.I.active && a['kind'] == 'upload' && a['mine'] == true)).toList();
-        if (it.isEmpty) return const SizedBox.shrink();
+        // a copy / import / sync already shows big at the top (CopyBanner) — not twice
+        if (it.isEmpty || Activity.I.now.isNotEmpty) return const SizedBox.shrink();
         final a = it.first;
         final p = (a['total'] ?? 0) > 0 ? ((a['done'] as num) / (a['total'] as num)).clamp(0.0, 1.0).toDouble() : null;
         return Padding(

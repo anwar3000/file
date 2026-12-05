@@ -882,7 +882,8 @@ class _ImportScreenState extends State<ImportScreen> {
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
-          if (s != null) _flow(s, job),
+          ..._jobCards(),
+          if (s != null) _flow(s, _mine(s) ? job : null),
           _shortcuts(),
           _step(1, s == null || s.startsWith('d:') ? 'Copy from'
               : role == 'out' ? 'Copy TO this device (from Pi Cloud)'
@@ -1082,7 +1083,6 @@ class _ImportScreenState extends State<ImportScreen> {
             ],
           ]),
         ]),
-        _nowPanel(onPhone, job),
         if (status.isNotEmpty && onPhone && !running) ...[
           const SizedBox(height: 10),
           Text(status, maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 12)),
@@ -1094,7 +1094,8 @@ class _ImportScreenState extends State<ImportScreen> {
   String _eta(num secs) => secs <= 0 ? '' : secs < 90 ? '~${secs.round()} s left' : secs < 5400 ? '~${(secs / 60).round()} min left' : '~${(secs / 3600).toStringAsFixed(1)} h left';
 
   /// "what exactly is happening": direction, the file, from → to, this file's and the whole job's progress
-  Widget _nowPanel(bool onPhone, Map<String, dynamic>? impJob) {
+  Widget _nowPanel(bool onPhone, Map<String, dynamic>? impJob, {String? only}) {
+    final sync = only != null ? only == 'sync' : role == 'backup';
     String? dir, from, to, head, phase;
     int size = 0, fileDone = -1, files = 0, doneN = 0, bytes = 0, doneB = 0, speed = 0, youSkipped = 0, elapsedSrv = 0;
     bool paused = false;
@@ -1116,7 +1117,7 @@ class _ImportScreenState extends State<ImportScreen> {
       doneB = phoneBytes;
     } else {
       Map<String, dynamic>? j;
-      if (role == 'backup') {
+      if (sync) {
         final q = mq;
         if (q?['running'] != true) return const SizedBox.shrink();
         j = (q?['job'] as Map?)?.cast<String, dynamic>();
@@ -1127,14 +1128,14 @@ class _ImportScreenState extends State<ImportScreen> {
       }
       if (j == null) return const SizedBox.shrink();
       final ph = '${j['phase'] ?? ''}';
-      if ((j['file'] ?? '') != '' && ph == 'Copying' || (role != 'backup' && (j['file'] ?? '') != '')) {
+      if ((j['file'] ?? '') != '' && ph == 'Copying' || (!sync && (j['file'] ?? '') != '')) {
         dir = '${j['dir'] ?? 'up'}'; from = '${j['from'] ?? ''}'; to = '${j['to'] ?? ''}';
         size = ((j['curSize'] ?? 0) as num).toInt();
         fileDone = (((j['doneBytes'] ?? 0) as num) - ((j['curStart'] ?? 0) as num)).toInt().clamp(0, size);
       } else {
         phase = ph == 'Comparing…' ? 'Comparing the HDD and Pi Cloud: listing the files on both sides…' : ph;
       }
-      kind = role == 'backup' ? 'sync' : 'import';
+      kind = sync ? 'sync' : 'import';
       paused = j['paused'] == 1 || j['paused'] == true;
       youSkipped = ((j['skippedByYou'] ?? 0) as num).toInt();
       files = ((j['files'] ?? 0) as num).toInt(); doneN = ((j['done'] ?? 0) as num).toInt();
@@ -1420,6 +1421,158 @@ class _ImportScreenState extends State<ImportScreen> {
             style: TextStyle(fontSize: 12, color: Colors.grey)),
       ],
     ];
+  }
+
+  // ---------- running copies: one card each, folded; tap to see everything ----------
+  final Set<String> _open = {};
+  final Set<String> _gone = {}; // finished cards closed with ✕
+
+  /// is the server job about the source picked below?
+  bool _mine(String s) {
+    final j = srvJob;
+    if (j == null) return false;
+    final lay = '${j['layout'] ?? ''}';
+    if (s.startsWith('d:')) return lay == 'd2d' && (j['src'] == s.substring(2) || j['dest'] == s.substring(2));
+    if (s.startsWith('g:')) {
+      final names = (groups[s.substring(2)] ?? const <CloudItem>[]).map((p) => p.name).toSet();
+      final parts = '${j['src'] ?? ''}'.split(' + ').toSet();
+      return !['d2d', 'merge', 'drive'].contains(lay) && (names.intersection(parts).isNotEmpty || names.any((n) => '${j['dest'] ?? ''}'.startsWith(n)));
+    }
+    return false;
+  }
+
+  String _jobTitle(Map<String, dynamic> j) {
+    final lay = '${j['layout'] ?? ''}';
+    final into = '${j['mergeInto'] ?? j['moveTo'] ?? j['dest'] ?? ''}'.split('/').first;
+    switch (lay) {
+      case 'merge': return 'Merge drives';
+      case 'drive': return 'Move a drive';
+      case 'd2d': return j['both'] == 1 || j['both'] == true ? 'Drive ⇄ drive (both ways)' : 'Drive → drive';
+      case 'out': return 'Copy out';
+      case 'same': return 'Copy in';
+      default: return 'Camera import${into.isEmpty ? '' : ''}';
+    }
+  }
+
+  List<Widget> _jobCards() {
+    final out = <Widget>[];
+    // the server copy / merge / import
+    final j = srvJob;
+    if (j != null && (j['running'] == true || ((j['finished'] ?? 0) != 0 && DateTime.now().millisecondsSinceEpoch ~/ 1000 - ((j['finished'] ?? 0) as num) < 1800))) {
+      final key = 'srv${j['started']}';
+      if (!_gone.contains(key)) {
+        final lay = '${j['layout'] ?? ''}';
+        final from = '${j['src'] ?? ''}', to = '${j['mergeInto'] ?? j['dest'] ?? ''}';
+        out.add(_jobCard(
+          key: key, running: j['running'] == true, paused: j['paused'] == 1 || j['paused'] == true,
+          kind: _jobTitle(j),
+          fromIcon: lay == 'merge' ? Icons.dns_rounded : lay == 'out' ? Icons.cloud_rounded : lay == 'd2d' || lay == 'drive' ? Icons.storage_rounded : Icons.usb_rounded,
+          fromColor: lay == 'out' ? Brand.blue : _orange,
+          toIcon: lay == 'out' ? Icons.usb_rounded : Icons.storage_rounded, toColor: lay == 'out' ? _orange : Brand.blue,
+          both: j['both'] == 1 || j['both'] == true,
+          title: '${from.isEmpty ? '…' : from} → ${to.split('/').first}',
+          done: ((j['doneBytes'] ?? 0) as num).toDouble(), total: ((j['bytes'] ?? 0) as num).toDouble(),
+          speed: ((j['speed'] ?? 0) as num).toDouble(), eta: ((j['eta'] ?? 0) as num).toDouble(),
+          filesLine: '${j['done'] ?? 0} of ${j['files'] ?? 0} files · copied ${j['copied'] ?? 0} · already there ${j['skipped'] ?? 0}${(j['errors'] ?? 0) != 0 ? ' · errors ${j['errors']}' : ''}',
+          result: j['running'] == true ? null : '${j['phase'] ?? 'Finished'}',
+          body: _nowPanel(false, j, only: 'import'),
+        ));
+      }
+    }
+    // the HDD ⇄ Pi Cloud sync
+    final q = mq;
+    if (q?['running'] == true) {
+      final sj = (q?['job'] as Map?)?.cast<String, dynamic>() ?? const {};
+      out.add(_jobCard(
+        key: 'sync', running: true, paused: sj['paused'] == 1 || sj['paused'] == true, kind: 'Sync — kept the same',
+        fromIcon: Icons.save_rounded, fromColor: _green, toIcon: Icons.cloud_rounded, toColor: Brand.blue, both: true,
+        title: 'Folder ${(q?['index'] ?? 0) + 1} of ${(q?['items'] as List?)?.length ?? 0}: ${q?['current'] ?? ''}',
+        done: ((sj['doneBytes'] ?? 0) as num).toDouble(), total: ((sj['bytes'] ?? 0) as num).toDouble(),
+        speed: ((sj['speed'] ?? 0) as num).toDouble(), eta: ((sj['eta'] ?? 0) as num).toDouble(),
+        filesLine: '${sj['done'] ?? 0} of ${sj['files'] ?? 0} files',
+        body: _nowPanel(false, null, only: 'sync'),
+      ));
+    }
+    // the copy this phone is doing itself
+    if (running && src != null) {
+      final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
+      final sp = secs > 0 ? phoneBytes / secs : 0.0;
+      out.add(_jobCard(
+        key: 'phone', running: true, paused: pausedPhone, kind: 'On this phone',
+        fromIcon: _devIcon(_srcName(src!)), fromColor: _orange,
+        toIcon: dests.length > 1 ? Icons.copy_all_rounded : dests.contains('cloud') ? Icons.cloud_upload_rounded : Icons.usb_rounded, toColor: Brand.blue,
+        reverse: role == 'out', both: role == 'backup',
+        title: '${_srcName(src!)} → ${dests.map((d) => d == 'cloud' ? 'Pi Cloud' : d == 'phone' ? 'Phone' : (vols.where((v) => 'p:${v.path}' == d).firstOrNull?.name ?? 'drive')).join(' + ')}',
+        done: phoneBytes.toDouble(), total: 0, speed: sp.toDouble(), eta: 0,
+        filesLine: '${role == 'backup' || role == 'out' ? downDone : done} of ${role == 'backup' || role == 'out' ? downTotal : total} files',
+        body: _nowPanel(true, null),
+      ));
+    }
+    if (out.isNotEmpty) out.insert(0, const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 6), child: Text('Running now', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15))));
+    return out;
+  }
+
+  Widget _jobCard({
+    required String key, required bool running, bool paused = false, required String kind,
+    required IconData fromIcon, required Color fromColor, required IconData toIcon, required Color toColor, bool both = false, bool reverse = false,
+    required String title, required double done, required double total, required double speed, required double eta,
+    required String filesLine, String? result, required Widget body,
+  }) {
+    final open = _open.contains(key);
+    final p = total > 0 ? (done / total).clamp(0.0, 1.0) : null;
+    final cs = Theme.of(context).colorScheme;
+    final ok = result != null && !result.toLowerCase().contains('stop') && !result.toLowerCase().contains('differ') && !result.toLowerCase().contains('not ');
+    Widget dot(IconData ic, Color c) => Container(width: 40, height: 40, decoration: BoxDecoration(color: c, shape: BoxShape.circle), child: Icon(ic, color: Colors.white, size: 21));
+    final line = result ?? [
+      if (paused) 'Paused',
+      if (p != null) '${(p * 100).floor()}%',
+      if (speed > 0) '${fmtSize(speed.round())}/s',
+      if (eta > 0) _eta(eta).replaceAll('~', ''),
+    ].join(' · ');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        InkWell(
+          onTap: () => setState(() => open ? _open.remove(key) : _open.add(key)),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 6, 10),
+            child: Column(children: [
+              Row(children: [
+                // the picture: from → to
+                dot(fromIcon, fromColor),
+                SizedBox(width: 46, child: _Arrow(moving: running && !paused, both: both, reverse: reverse)),
+                dot(toIcon, toColor),
+                const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(kind.toUpperCase(), style: TextStyle(fontSize: 10.5, letterSpacing: .6, fontWeight: FontWeight.w800, color: cs.primary)),
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: result == null ? cs.onSurfaceVariant : ok ? Colors.green : cs.error, fontWeight: result == null ? null : FontWeight.w700)),
+                ])),
+                if (!running)
+                  IconButton(tooltip: 'Close', icon: const Icon(Icons.close_rounded, size: 20), onPressed: () => setState(() => _gone.add(key)))
+                else
+                  Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+              ]),
+              if (running) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(value: p, minHeight: 6, borderRadius: BorderRadius.circular(4), color: paused ? Colors.amber : Brand.blue),
+                const SizedBox(height: 4),
+                Align(alignment: Alignment.centerLeft, child: Text(filesLine, style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant))),
+              ],
+            ]),
+          ),
+        ),
+        if (open && running)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF16213E), Color(0xFF1E3A5F)])),
+            child: body,
+          ),
+      ]),
+    );
   }
 
   // ---------- one-tap shortcuts ----------
@@ -1805,24 +1958,17 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Widget _serverRun(Map<String, dynamic>? j, {String startLabel = 'Start import on the server', VoidCallback? onStart, bool useDefault = true}) {
     final running = j?['running'] == true;
-    final files = ((j?['files'] ?? 0) as num).toInt(), dn = ((j?['done'] ?? 0) as num).toInt();
-    final bytes = ((j?['bytes'] ?? 0) as num).toInt(), db = ((j?['doneBytes'] ?? 0) as num).toInt();
+    final mine = src != null && _mine(src!);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (j != null && (running || (j['finished'] ?? 0) != 0)) ...[
-        Text(running ? 'Copying on the server: $dn of $files files' : '${j['phase'] ?? ''} · ${j['copied'] ?? 0} copied · ${j['skipped'] ?? 0} already on Pi Cloud',
-            style: const TextStyle(fontSize: 13)),
-        const SizedBox(height: 4),
-        if (running) ...[
-          LinearProgressIndicator(value: bytes > 0 ? db / bytes : null, minHeight: 7, color: Brand.blue, borderRadius: BorderRadius.circular(4)),
-          const SizedBox(height: 3),
-          const SizedBox(height: 6),
-          XferStats(done: db, total: bytes, elapsed: (j['elapsed'] ?? 0) as num, left: (j['eta'] ?? 0) as num, speed: (j['speed'] ?? 0) as num, dark: false),
-          if ((j['current'] ?? '') != '') Text('${j['current']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-        ],
-        const SizedBox(height: 10),
-      ],
       if (running)
-        OutlinedButton.icon(onPressed: () async { await Api.I.get('usb_import_stop'); _tick(); }, icon: const Icon(Icons.stop_rounded), label: const Text('Stop'))
+        Card(
+          color: Brand.blue.withOpacity(.12),
+          child: ListTile(
+            leading: const Icon(Icons.arrow_upward_rounded, color: Brand.blue),
+            title: Text(mine ? 'Copying now — see the card at the top' : 'Another copy is running (card at the top)'),
+            subtitle: Text(mine ? 'Tap the card to see the file, pause, skip or stop.' : 'Start this one when it has finished — one server copy at a time.'),
+          ),
+        )
       else
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: _orange, padding: const EdgeInsets.symmetric(vertical: 15)),

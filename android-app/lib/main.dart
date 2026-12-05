@@ -36,7 +36,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.53';
+const appVersion = '1.9.54';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -178,7 +178,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int tab = 0;
   final filesKey = GlobalKey<FilesPageState>();
-  String railMode = 'auto'; // big screen side menu: auto (slim, names on very wide) · slim · full (with names) · hidden
+  String railMode = 'full'; // big screen side menu: full (with names) or hidden — one menu, open or closed
 
   Future<void> _setRail(String m) async {
     setState(() => railMode = m);
@@ -190,7 +190,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    SharedPreferences.getInstance().then((p) { final m = p.getString('rail_mode'); if (m != null && mounted) setState(() => railMode = m); });
+    SharedPreferences.getInstance().then((p) { if (p.getString('rail_mode') == 'hidden' && mounted) setState(() => railMode = 'hidden'); });
     // Home Wi-Fi? use the direct address; re-check whenever the network changes
     Api.I.detectLocal();
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
@@ -302,10 +302,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     // Inner (big) screen: the side menu as a slim rail (full menu with names on very wide screens)
     // side menu: open / closed is your choice (saved) — the buttons under the menu, or the small tab on the left edge when it is hidden
-    final full = railMode == 'full' || (railMode == 'auto' && Screen.extraWide(context));
     final cs = Theme.of(context).colorScheme;
-    Widget railBtn(IconData ic, String tip, VoidCallback on) => IconButton(
-        tooltip: tip, onPressed: on, icon: Icon(ic, size: 20), visualDensity: VisualDensity.compact, color: cs.onSurfaceVariant);
     if (railMode == 'hidden') {
       return Scaffold(
         key: homeShellKey,
@@ -322,7 +319,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               borderRadius: const BorderRadius.horizontal(right: Radius.circular(14)),
               child: InkWell(
                 borderRadius: const BorderRadius.horizontal(right: Radius.circular(14)),
-                onTap: () => _setRail('slim'),
+                onTap: () => _setRail('full'),
                 onLongPress: () => homeShellKey.currentState?.openDrawer(),
                 child: Padding(padding: const EdgeInsets.fromLTRB(4, 14, 6, 14), child: Icon(Icons.chevron_right_rounded, color: cs.onSecondaryContainer)),
               ),
@@ -335,16 +332,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       key: homeShellKey,
       drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
       body: Row(children: [
-        SafeArea(right: false, child: SizedBox(width: full ? 260 : 80, child: Column(children: [
-          Expanded(child: _nav(compact: !full)),
+        SafeArea(right: false, child: SizedBox(width: 260, child: Column(children: [
+          Expanded(child: _nav(compact: false)),
           const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Wrap(alignment: WrapAlignment.center, children: [
-              railBtn(Icons.chevron_left_rounded, 'Hide the side menu', () => _setRail('hidden')),
-              railBtn(full ? Icons.view_sidebar_outlined : Icons.view_sidebar_rounded, full ? 'Slim menu (icons)' : 'Wide menu (with names)', () => _setRail(full ? 'slim' : 'full')),
-            ]),
-          ),
+          Align(alignment: Alignment.centerRight, child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
+            child: TextButton.icon(
+              onPressed: () => _setRail('hidden'),
+              icon: const Icon(Icons.chevron_left_rounded, size: 20),
+              label: const Text('Hide menu'),
+              style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
+            ),
+          )),
         ]))),
         const VerticalDivider(width: 1),
         Expanded(child: OfflineFrame(child: body)),
