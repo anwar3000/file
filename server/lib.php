@@ -2050,7 +2050,12 @@ function recap($u, $days = 7) {
 // ---------- PUBLIC PAGE: one open folder + items staff chose to show, no login (public.php) ----------
 function pub_cfg() {
     $c = load_json('public.json');
-    return $c + ['on' => false, 'title' => 'Pi Cloud', 'owner' => '', 'path' => '', 'upload' => true, 'hash' => '', 'items' => []];
+    return $c + ['on' => false, 'title' => 'Pi Cloud', 'owner' => '', 'path' => '', 'upload' => true, 'hash' => '', 'items' => [],
+                 'url' => '', 'links' => [], 'showApp' => true];
+}
+/** true when this request came in on the public port (8088 vhost sets PICLOUD_PUBLIC) */
+function pub_port() {
+    return ($_SERVER['PICLOUD_PUBLIC'] ?? getenv('PICLOUD_PUBLIC')) === '1';
 }
 function pub_save($c) { save_json('public.json', $c); }
 /** absolute folder of the open public folder (created if missing), or null */

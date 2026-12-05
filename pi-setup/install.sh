@@ -23,6 +23,7 @@ php -m | grep -qi '^gd$' || echo "WARNING: php-gd not installed: run  sudo apt i
 command -v ffmpeg >/dev/null || echo "WARNING: ffmpeg not installed: run  sudo apt install -y ffmpeg"
 systemctl restart apache2 2>/dev/null || true
 a2enmod headers >/dev/null || true
+a2enmod rewrite >/dev/null || true
 # Newer Ubuntu runs Apache with /proc hidden (ProcSubset=pid): the dashboard then shows no CPU / RAM / uptime
 for svc in apache2 $(systemctl list-unit-files 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}' | sed 's/.service$//'); do
   mkdir -p /etc/systemd/system/$svc.service.d
@@ -180,5 +181,6 @@ IP=$(hostname -I | awk '{print $1}')
 echo
 echo "Done. Open http://$IP:4046 on your network (browsers block port 4045)."
 echo "Cloudflare Tunnel: add a public hostname (e.g. cloud.llct.ae) -> http://localhost:4046 (4045 works too)"
+echo "Public page (no sign-in): http://$IP:8088 — Cloudflare: add e.g. share.thepetals.cc -> http://localhost:8088"
 echo "Add users later:  sudo -u www-data php $WEB/users.php add <name> <password> [own-folder]"
 echo "Add another folder / disk:  sudo bash $HERE/add-drive.sh \"USB Disk\" /mnt/usb/picloud"

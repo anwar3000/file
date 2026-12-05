@@ -979,9 +979,7 @@ function updateGDProgress(st) {
     ${st.errors && st.errors.length ? '<div class="small" style="color:var(--danger);margin-top:6px">' + st.errors.map(esc).join('<br>') + '</div>' : ''}</div>`;
 }
 
-if (token) start();
-else if (/[?&]login\b/.test(location.search)) showLogin();
-else api('info', null, 'GET').then(j => { if (j.public) location.replace('public.php'); else showLogin(); }).catch(showLogin);
+if (token) start(); else showLogin();
 
 
 // ================= Sidebar: drives + live CPU / RAM =================

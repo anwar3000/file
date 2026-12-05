@@ -35,7 +35,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.45';
+const appVersion = '1.9.46';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

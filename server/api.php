@@ -14,7 +14,7 @@ try {
     switch ($action) {
 
     case 'info':
-        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => chunk_for_request(), 'public' => !empty(pub_cfg()['on'])]);
+        json_out(['app' => APP_NAME, 'version' => APP_VERSION, 'chunk' => chunk_for_request()]);
 
     case 'login':
         $ip = client_ip();
@@ -302,7 +302,7 @@ try {
         $c = pub_cfg();
         $items = [];
         foreach ($c['items'] as $id => $it) $items[] = $it + ['id' => $id, 'mine' => $it['user'] === $u['name']];
-        $out = ['on' => !empty($c['on']), 'title' => $c['title'], 'items' => $items, 'url' => 'public.php'];
+        $out = ['on' => !empty($c['on']), 'title' => $c['title'], 'items' => $items, 'url' => $c['url'], 'links' => $c['links'], 'showApp' => !empty($c['showApp'])];
         if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']), 'hasPass' => $c['hash'] !== ''];
         json_out($out);
     case 'pub_set':
@@ -318,6 +318,19 @@ try {
             $f = abs_path($u, $path);
             if (!is_dir($f) && !@mkdir($f, 0775, true)) fail('Cannot create ' . $path, 500);
             $c['path'] = $path; $c['owner'] = $u['name'];
+        }
+        $url = trim(param('url', $c['url']));
+        if ($url !== '' && !preg_match('#^https?://[^\s"<>]+$#i', $url)) fail('Public address must start with http:// or https://');
+        $c['url'] = rtrim($url, '/');
+        $c['showApp'] = param('showApp', '1') !== '0';
+        $links = json_decode(param('links', ''), true);
+        if (is_array($links)) {
+            $c['links'] = [];
+            foreach (array_slice($links, 0, 30) as $l) {
+                $t = trim((string)($l['title'] ?? '')); $lu = trim((string)($l['url'] ?? ''));
+                if ($t === '' || !preg_match('#^https?://[^\s"<>]+$#i', $lu)) continue;
+                $c['links'][] = ['title' => mb_substr($t, 0, 60), 'url' => $lu, 'note' => mb_substr(trim((string)($l['note'] ?? '')), 0, 120)];
+            }
         }
         $pass = param('pass');
         if ($pass !== '') { if (strlen($pass) < 6) fail('Passcode: at least 6 characters'); $c['hash'] = password_hash($pass, PASSWORD_DEFAULT); }
