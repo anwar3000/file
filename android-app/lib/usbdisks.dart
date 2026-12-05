@@ -293,7 +293,8 @@ class _DisksScreenState extends State<DisksScreen> {
     if (ok != true || !mounted) return;
     try {
       _toast(context, 'Formatting… this can take a minute');
-      final r = await Api.I.post('disk_format', {'dev': dev, 'fs': fs, 'label': label.text.trim(), 'confirm': typed.text.trim()});
+      // a big disk can take minutes; wait for it (and never send this twice)
+      final r = await Api.I.post('disk_format', {'dev': dev, 'fs': fs, 'label': label.text.trim(), 'confirm': typed.text.trim()}, const Duration(minutes: 15));
       if (mounted) _toast(context, 'Formatted. It now shows as a USB drive${r['mount'] != null ? ' (${r['mount']})' : ''} — tap "Keep as drive" to make it permanent.');
     } catch (e) {
       if (mounted) _toast(context, '$e');

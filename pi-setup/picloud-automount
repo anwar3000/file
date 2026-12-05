@@ -107,16 +107,24 @@ print(json.dumps(out))' "$root" ;;
     k="$2"; fs="$3"; label=$(echo "$4" | tr -cd 'A-Za-z0-9_-' | cut -c1-11); [ -n "$label" ] || label=PiCloud
     case "$fs" in ext4|exfat) ;; *) echo "use ext4 or exfat"; exit 2;; esac
     valid_dev "$k" || exit 1
-    for p in $(lsblk -rno NAME "/dev/$k"); do for m in $(findmnt -rno TARGET -S "/dev/$p"); do umount "$m" || { echo "disk is busy"; exit 1; }; done; done
+    # unmount; if something is still reading it (thumbnails, folder sizes, media server…) stop those first
+    for p in $(lsblk -rno NAME "/dev/$k"); do for m in $(findmnt -rno TARGET -S "/dev/$p"); do
+      case "$m" in /|/boot*|/srv/picloud|/srv/picloud/*) echo "refusing: $m is a system / Pi Cloud data mount"; exit 1;; esac
+      sync; umount "$m" 2>/dev/null || { fuser -km "$m" >/dev/null 2>&1; sleep 2; umount "$m" 2>/dev/null; } || umount -l "$m" || { echo "disk is busy: $m"; exit 1; }
+    done; done
     cleanup
     if [ "$(lsblk -dno TYPE "/dev/$k")" = disk ]; then
       wipefs -a "/dev/$k" >/dev/null
-      echo 'type=83' | sfdisk -q --label gpt "/dev/$k" || { echo "partitioning failed"; exit 1; }
+      # GPT: one Linux partition over the whole disk (works past 2 TB)
+      echo 'type=L' | sfdisk -q --label gpt "/dev/$k" 2>/tmp/picloud-sfdisk.err \
+        || echo 'type=0FC63DAF-8483-4772-8E79-3D69D8477DE4' | sfdisk -q --label gpt "/dev/$k" 2>>/tmp/picloud-sfdisk.err \
+        || { echo "partitioning failed: $(tail -1 /tmp/picloud-sfdisk.err)"; exit 1; }
       partprobe "/dev/$k" 2>/dev/null; udevadm settle; sleep 1
       part=$(lsblk -rno NAME,TYPE "/dev/$k" | awk '$2=="part"{print $1; exit}')
     else part="$k"; wipefs -a "/dev/$part" >/dev/null; fi
     [ -b "/dev/$part" ] || { echo "no partition"; exit 1; }
-    if [ "$fs" = ext4 ]; then mkfs.ext4 -q -F -L "$label" -m 0 "/dev/$part"; else mkfs.exfat -L "$label" "/dev/$part" >/dev/null; fi || { echo "format failed"; exit 1; }
+    if [ "$fs" = ext4 ]; then mkfs.ext4 -q -F -L "$label" -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "/dev/$part" 2>/tmp/picloud-mkfs.err
+    else mkfs.exfat -L "$label" "/dev/$part" >/dev/null 2>/tmp/picloud-mkfs.err; fi || { echo "format failed: $(tail -1 /tmp/picloud-mkfs.err)"; exit 1; }
     udevadm settle; log "formatted /dev/$part as $fs ($label)"
     add "$part"
     m=$(findmnt -rno TARGET -S "/dev/$part" | head -1)

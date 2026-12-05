@@ -900,8 +900,8 @@ try {
         $dev = param('dev'); $fs = param('fs') === 'exfat' ? 'exfat' : 'ext4';
         if (!preg_match('/^[a-z0-9]+$/', $dev)) fail('Bad disk name');
         if (param('confirm') !== $dev) fail('Type the disk name to confirm');
-        @set_time_limit(600);
-        list($rc, $out) = root_run('picloud-automount', ['format', $dev, $fs, param('label')], 600); $o = explode("\n", trim($out));
+        @set_time_limit(900); @ignore_user_abort(true);
+        list($rc, $out) = root_run('picloud-automount', ['format', $dev, $fs, param('label')], 880); $o = explode("\n", trim($out));
         if ($rc !== 0) fail('Format failed: ' . trim(implode(' ', $o)), 500);
         json_out(['ok' => true, 'mount' => trim((string)end($o))]);
 

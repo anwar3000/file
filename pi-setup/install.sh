@@ -91,7 +91,7 @@ chmod 750 "$DATA/system"
 # Folder helper so drives can be added from the app (only /mnt, /media, /srv, /data, /home/<user>/...)
 install -m 755 -o root -g root "$HERE/picloud-prepare" /usr/local/bin/picloud-prepare
 # Disks plugged in later: mounted automatically under /media/picloud, shown in the app (orange), import / keep / format
-apt-get install -y acl exfatprogs fdisk >/dev/null 2>&1 || apt-get install -y acl exfat-utils >/dev/null 2>&1 || true
+apt-get install -y acl exfatprogs fdisk psmisc >/dev/null 2>&1 || apt-get install -y acl exfat-utils >/dev/null 2>&1 || true
 install -m 755 -o root -g root "$HERE/picloud-automount" /usr/local/bin/picloud-automount
 install -m 755 -o root -g root "$HERE/picloud-net" /usr/local/bin/picloud-net
 # Root helper queue: lets the (sandboxed) web server ask for disk / network actions without sudo
