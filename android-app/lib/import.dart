@@ -882,7 +882,10 @@ class _ImportScreenState extends State<ImportScreen> {
         onRefresh: _refresh,
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 30), children: [
           if (s != null) _flow(s, job),
-          _step(1, 'Copy from'),
+          _step(1, s == null || s.startsWith('d:') ? 'Copy from'
+              : role == 'out' ? 'Copy TO this device (from Pi Cloud)'
+              : role == 'backup' ? 'Keep this device the same as Pi Cloud'
+              : 'Copy from'),
           if (vols.isEmpty && groups.isEmpty)
             Card(
               child: Padding(
@@ -989,7 +992,7 @@ class _ImportScreenState extends State<ImportScreen> {
     } else {
       final b = ((job?['bytes'] ?? 0) as num).toDouble(), db = ((job?['doneBytes'] ?? 0) as num).toDouble();
       targets.add((Icons.dns_rounded, Brand.blue, 'Pi Cloud', srvRunning || (job?['finished'] ?? 0) != 0 ? (b > 0 ? db / b : null) : null,
-          srvRunning ? '${job?['done'] ?? 0} / ${job?['files'] ?? 0}' : role == 'copy' ? cloudDrive : (srvTarget.split('/').firstOrNull ?? cloudDrive)));
+          srvRunning ? '${job?['done'] ?? 0} / ${job?['files'] ?? 0}' : role == 'out' ? 'copy from here' : role == 'copy' ? cloudDrive : (srvTarget.split('/').firstOrNull ?? cloudDrive)));
     }
     if (role == 'out' && onPhone) {
       targets.clear();
@@ -1049,7 +1052,7 @@ class _ImportScreenState extends State<ImportScreen> {
         Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           _tap(_pickSource, tile(s.startsWith('d:') ? Icons.storage_rounded : role == 'backup' ? Icons.save_rounded : (role == 'copy' || role == 'out') ? Icons.storage_rounded : _devIcon(name),
               s.startsWith('d:') ? Brand.blue : role == 'backup' ? _green : _orange,
-              role == 'camera' && !s.startsWith('d:') ? (dev.text.isNotEmpty ? dev.text : name) : name, s.startsWith('d:') ? 'Pi Cloud · tap to change' : onPhone ? 'On this phone' : 'On the server',
+              role == 'camera' && !s.startsWith('d:') ? (dev.text.isNotEmpty ? dev.text : name) : name, s.startsWith('d:') ? 'Pi Cloud · tap to change' : role == 'out' ? 'copy goes here' : onPhone ? 'On this phone' : 'On the server',
               p: busy ? 1 : 0,
               extra: peek.isEmpty
                   ? null
@@ -1598,7 +1601,7 @@ class _ImportScreenState extends State<ImportScreen> {
         child: Row(children: [
           CircleAvatar(radius: 11, backgroundColor: _orange, child: Text('$n', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800))),
           const SizedBox(width: 8),
-          Text(t, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          Flexible(child: Text(t, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
         ]),
       );
 
