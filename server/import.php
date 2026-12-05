@@ -5,7 +5,9 @@
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require __DIR__ . '/lib.php';
 @set_time_limit(0);
-list(, $user, $srcName, $target, $all, $layout, $onlyFolders, $dedupe) = $argv + [null, '', '', '', '0', 'camera', '', '1'];
+list(, $user, $srcName, $target, $all, $layout, $onlyFolders, $dedupe, $both) = $argv + [null, '', '', '', '0', 'camera', '', '1', '0'];
+$plain = in_array($layout, ['same', 'out', 'drive', 'd2d'], true);   // keep the same folders (no camera sorting)
+$keepHidden = $layout === 'drive' || $layout === 'd2d';
 $only = array_values(array_filter(explode("\n", (string)$onlyFolders), 'strlen'));   // top folders to copy (empty = all)
 $u = user_record($user);
 $drives = $u ? user_drives($u) : [];
@@ -15,11 +17,20 @@ $log = function ($file, $size, $res) use (&$job) {
     if (count($job['recent']) > 40) $job['recent'] = array_slice($job['recent'], -40);
 };
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
-$end = function ($msg) use (&$job, $save) {
+$end = function ($msg) use (&$job, $save, $both) {
     $job['phase'] = $msg; $job['finished'] = time(); $save();
     hist_add(['user' => $job['user'] ?? '', 'kind' => 'import', 'label' => 'Import ' . ($job['src'] ?? '') . ' → ' . ($job['dest'] ?? ''),
               'files' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'secs' => max(1, time() - (int)($job['started'] ?? time())),
               'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0, 'error' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? null : $msg]);
+    // "both ways": after A → B finished cleanly, copy B → A in the same job (nothing is ever deleted)
+    if ($both === '1' && strpos($msg, 'Finished') === 0 && empty($job['errors'])) {
+        $j2 = ['user' => $job['user'], 'src' => $job['dest'], 'dest' => $job['src'], 'all' => true, 'layout' => 'd2d', 'both' => 1, 'pass' => 2, 'started' => time(),
+               'phase' => 'Now the other way: counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0,
+               'firstPass' => ['copied' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'msg' => $msg], 'recent' => $job['recent'] ?? []];
+        $keep = imp_job(); if (isset($keep['pid'])) $j2['pid'] = $keep['pid'];
+        imp_save($j2);
+        passthru('php ' . escapeshellarg(__FILE__) . ' ' . implode(' ', array_map('escapeshellarg', [$job['user'], $job['dest'], $job['src'], '1', 'd2d', '', '0', '0'])));
+    }
     exit;
 };
 $destRoot = $u ? resolve($u, $target) : null;
@@ -27,18 +38,18 @@ $destRoot = $u ? resolve($u, $target) : null;
 $srcNames = array_values(array_filter(explode("\n", $srcName), 'strlen'));
 if (!$u || !$srcNames || $destRoot === null) $end('USB disk or folder not found');
 // "out": the sources are Pi Cloud folders / files, the target is a USB disk
-if ($layout !== 'out' && $layout !== 'drive') foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
-if ($layout === 'out' || $layout === 'drive') $dedupe = '0';   // "drive": moving a whole Pi Cloud drive onto another disk — copy every file
+if (!in_array($layout, ['out', 'drive', 'd2d'], true)) foreach ($srcNames as $n) if (empty($drives[$n]['usb'])) $end('USB disk not found: ' . $n);
+if (in_array($layout, ['out', 'drive', 'd2d'], true)) $dedupe = '0';   // "drive": moving a whole Pi Cloud drive onto another disk — copy every file
 if (!is_dir($destRoot)) @mkdir($destRoot, 0775, true);
 $stopFile = imp_dir() . '/stop';
 
 // 1) list the files to copy
 $list = [];
-$walk = function ($d) use (&$walk, &$list, $all, $layout) {
+$walk = function ($d) use (&$walk, &$list, $all, $keepHidden) {
     foreach (@scandir($d) ?: [] as $f) {
         if ($f === '.' || $f === '..' || $f === 'System Volume Information' || $f === '$RECYCLE.BIN' || $f === 'lost+found') continue;
         // a whole-drive move keeps hidden files too (except Pi Cloud's own work files and part-copies)
-        if ($f[0] === '.' && ($layout !== 'drive' || strpos($f, '.picloud') === 0 || substr($f, -14) === '.picloud-part' || in_array($f, ['.Trashes', '.Trash-1000', '.Spotlight-V100', '.fseventsd'], true))) continue;
+        if ($f[0] === '.' && (!$keepHidden || strpos($f, '.picloud') === 0 || substr($f, -14) === '.picloud-part' || in_array($f, ['.Trashes', '.Trash-1000', '.Spotlight-V100', '.fseventsd'], true))) continue;
         $p = "$d/$f";
         if (is_link($p)) continue;
         if (is_dir($p)) { $walk($p); continue; }
@@ -53,6 +64,15 @@ foreach ($srcNames as $n) {
         $src = dirname($a);                       // keep the folder's own name on the disk
         $from = count($list);
         if (is_dir($a)) $walk($a); else $list[] = $a;
+        for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
+        continue;
+    }
+    if ($layout === 'd2d') {
+        // drive → drive: the folder's CONTENTS go into the target folder, same structure
+        $a = resolve($u, clean_rel($n));
+        if ($a === null || !file_exists($a)) $end('Not found: ' . $n);
+        $from = count($list);
+        if (is_dir($a)) { $src = $a; $walk($a); } else { $src = dirname($a); $list[] = $a; }
         for ($i = $from; $i < count($list); $i++) $roots[$i] = $src;
         continue;
     }
@@ -81,10 +101,10 @@ foreach ($list as $li => $p) {
     $size = fsize($p);
     $job['current'] = substr($p, strlen($src) + 1);
     $job['dir'] = $layout === 'out' ? 'down' : 'up'; $job['file'] = $job['current']; $job['curSize'] = $size; $job['curStart'] = $job['doneBytes'];
-    $job['from'] = basename($src) . '/' . $job['current'];
+    $job['from'] = ($layout === 'd2d' ? rtrim($srcName, '/') : basename($src)) . '/' . $job['current'];
     $relHere = substr($p, strlen($src) + 1);
     $mt = (int)@filemtime($p);
-    if ($layout === 'same' || $layout === 'out' || $layout === 'drive') {
+    if ($plain) {
         // a plain copy: the same folders as on the disk
         $dst = "$destRoot/$relHere";
         $dir = dirname($dst);
@@ -135,7 +155,7 @@ foreach ($list as $li => $p) {
     if (time() - $last >= 2) { $last = time(); $save(); }
 }
 $job['current'] = '';
-if ($layout === 'drive' && !$job['errors']) {
+if (($layout === 'drive' || $layout === 'd2d') && !$job['errors']) {
     // check: every file of the old drive is on the new disk, same size (hidden Pi Cloud work files excepted)
     $job['phase'] = 'Checking every file…'; $job['file'] = ''; $save();
     $miss = 0; $checked = 0; $bad = [];

@@ -1403,7 +1403,7 @@ function usb_info($u, $usbName) {
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
 function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false, $foreground = false, $layout = 'camera', array $folders = [], $dedupe = true) {
-    $layout = in_array($layout, ['same', 'out', 'drive'], true) ? $layout : 'camera';
+    $layout = in_array($layout, ['same', 'out', 'drive', 'd2d'], true) ? $layout : 'camera';
     $j = imp_job();
     if (!empty($j['pid']) && pid_alive($j['pid']) && empty($j['finished'])) fail('An import is already running');
     $drives = user_drives($u);
@@ -1425,6 +1425,24 @@ function imp_start($u, $usbName, $target, $all, $remember = true, $auto = false,
                   'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
         $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . escapeshellarg($u['name']) . ' '
              . escapeshellarg($n) . ' ' . escapeshellarg($target) . ' 1 drive ' . escapeshellarg('') . ' 0';
+        $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
+        $j = imp_job(); $j['pid'] = $pid; imp_save($j);
+        return;
+    }
+    if ($layout === 'd2d') {
+        // DRIVE → DRIVE (or folder → folder) on the server: one way, or both ways (nothing is ever deleted)
+        $from = clean_rel($names[0] ?? ''); $to = clean_rel($target);
+        $a = $from === '' ? null : resolve($u, $from); $b = $to === '' ? null : resolve($u, $to);
+        if (!$a || !file_exists($a)) fail('Pick what to copy');
+        if (!$b) fail('Pick where it goes');
+        if (!is_dir($b) && !@mkdir($b, 0775, true)) fail('Cannot write to ' . $to, 500);
+        $ra = realpath($a); $rb = realpath($b);
+        if ($ra === $rb || strpos($rb . '/', $ra . '/') === 0 || (is_dir($ra) && strpos($ra . '/', $rb . '/') === 0)) fail('One folder is inside the other — pick two separate places');
+        $both = $dedupe === 'both' && is_dir($ra);
+        foreach (['stop', 'pause', 'skipfile'] as $f) @unlink(imp_dir() . "/$f");
+        imp_save(['user' => $u['name'], 'src' => $from, 'dest' => $to, 'all' => true, 'layout' => 'd2d', 'both' => $both ? 1 : 0, 'pass' => 1, 'started' => time(),
+                  'phase' => 'Counting files…', 'files' => 0, 'bytes' => 0, 'done' => 0, 'doneBytes' => 0, 'copied' => 0, 'skipped' => 0, 'errors' => 0, 'finished' => 0]);
+        $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/import.php') . ' ' . implode(' ', array_map('escapeshellarg', [$u['name'], $from, $to, '1', 'd2d', '', '0', $both ? '1' : '0']));
         $pid = (int)trim((string)shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null & echo $!'));
         $j = imp_job(); $j['pid'] = $pid; imp_save($j);
         return;

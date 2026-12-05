@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'drivebrowser.dart';
 import 'localdrive.dart';
+import 'main.dart' show FolderPicker;
 import 'theme.dart';
 import 'uploads.dart';
 import 'xferstats.dart';
@@ -63,6 +64,11 @@ class _ImportScreenState extends State<ImportScreen> {
   String srvTarget = '';
   // what the selected device is: 'camera' (copy photos off it) or 'backup' (a drive kept the same as Pi Cloud)
   String role = 'camera';
+  // drive → drive on the server (src 'd:<Drive/folder>'): where to, and one way or both ways
+  String d2dTo = '';
+  bool d2dBoth = false;
+  bool remembered = false; // the choices came from last time
+  Set<String> _seen = {};
   // backup drive on the server
   Map<String, dynamic>? mirror, preview, mq;
   final mirrorSel = <String>{};
@@ -122,7 +128,16 @@ class _ImportScreenState extends State<ImportScreen> {
       }
       // pick a source: a card on the phone (the smaller one = the card, the bigger = the drive), else a server disk
       final have = [...v.map((x) => 'p:${x.path}'), ...groups.keys.map((k) => 'g:$k')];
-      if (src == null || !have.contains(src)) {
+      // something NEW was plugged in: show it straight away (with what it did last time)
+      final fresh = have.where((h) => !_seen.contains(h)).toList();
+      if (_seen.isNotEmpty && fresh.isNotEmpty && !running && srvJob?['running'] != true) {
+        src = fresh.first; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = [];
+        if (src!.startsWith('g:')) _selectGroup(src!.substring(2));
+      }
+      _seen = have.toSet();
+      if (src != null && src!.startsWith('d:')) {
+        // a Pi Cloud drive / folder is the source: nothing to check here
+      } else if (src == null || !have.contains(src)) {
         final cards = [...v]..sort((a, b) => a.total.compareTo(b.total));
         src = null;
         if (cards.isNotEmpty) { src = 'p:${cards.first.path}'; } else if (groups.isNotEmpty) { _selectGroup(groups.keys.first); }
@@ -140,6 +155,16 @@ class _ImportScreenState extends State<ImportScreen> {
     final s = src;
     if (s == null) return;
     final p = await SharedPreferences.getInstance();
+    if (s.startsWith('d:')) {
+      d2dTo = p.getString('d2d_to_${s.substring(2)}') ?? d2dTo;
+      d2dBoth = p.getBool('d2d_both_${s.substring(2)}') ?? false;
+      remembered = p.containsKey('d2d_to_${s.substring(2)}');
+      if (mounted) setState(() => role = 'd2d');
+      return;
+    }
+    final cd = p.getString('cdrv_${_roleKey(s)}');
+    if (cd != null && cloud.any((d) => d.name == cd)) cloudDrive = cd;
+    remembered = p.containsKey(_roleKey(s));
     if (s.startsWith('p:')) {
       final path = s.substring(2);
       if (dests.isEmpty) {
@@ -178,8 +203,8 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _tick() async {
     if (!mounted) return;
     if (!TickerMode.of(context) && !running && srvJob?['running'] != true) return; // tab not shown
-    if (src != null && src!.startsWith('g:') || (srvJob?['running'] == true)) {
-      if (role == 'backup') {
+    if (src != null && (src!.startsWith('g:') || src!.startsWith('d:')) || (srvJob?['running'] == true)) {
+      if (role == 'backup' && !src!.startsWith('d:')) {
         try { final j = await Api.I.get('mirror_status'); if (mounted) setState(() => mq = j); } catch (_) {}
       } else {
         try { final j = await Api.I.get('usb_import_status'); if (mounted) setState(() => srvJob = j); } catch (_) {}
@@ -192,7 +217,7 @@ class _ImportScreenState extends State<ImportScreen> {
     }
   }
 
-  String _roleKey(String s) => s.startsWith('p:') ? 'role_p_${s.substring(2)}' : 'role_g_${_groupName(s.substring(2))}';
+  String _roleKey(String s) => s.startsWith('d:') ? 'role_d_${s.substring(2)}' : s.startsWith('p:') ? 'role_p_${s.substring(2)}' : 'role_g_${_groupName(s.substring(2))}';
   String? get _srvName => srvParts.isNotEmpty ? srvParts.first : null;
 
   Future<void> _loadRole() async {
@@ -223,6 +248,7 @@ class _ImportScreenState extends State<ImportScreen> {
     if (s == null) return;
     (await SharedPreferences.getInstance()).setString(_roleKey(s), r);
     setState(() { role = r; preview = null; });
+    _saveDrive();
     if (r == 'backup') await _loadBackup();
     if (r == 'copy') await _loadCopy();
   }
@@ -871,11 +897,17 @@ class _ImportScreenState extends State<ImportScreen> {
             ),
           for (final v in vols) _source('p:${v.path}', Icons.sd_card_rounded, v.name, 'On this phone · ${fmtSize(v.total - v.free)} used of ${fmtSize(v.total)}'),
           for (final e in groups.entries) _serverDevice(e.key, e.value),
-          if (s != null) _roleRow(),
-          if (s != null && role == 'backup') ..._backupUi(onPhone),
-          if (s != null && role == 'copy') ..._copyUi(onPhone, job),
-          if (s != null && role == 'out') ..._outUi(onPhone, job),
-          if (s != null && role == 'camera') ...[
+          if (cloud.isNotEmpty) ...[
+            const Padding(padding: EdgeInsets.fromLTRB(6, 8, 6, 4), child: Text('Pi Cloud drives — copy or sync drive to drive', style: TextStyle(fontSize: 12.5, color: Colors.grey))),
+            if (s != null && s.startsWith('d:') && s.substring(2).contains('/')) _source(s, Icons.folder_rounded, s.substring(2).split('/').last, 'Folder on Pi Cloud · /${s.substring(2)}'),
+            for (final d in cloud) _source('d:${d.name}', Icons.storage_rounded, d.name, 'Pi Cloud drive · ${fmtSize(d.total - d.free)} used · ${fmtSize(d.free)} free'),
+          ],
+          if (s != null && s.startsWith('d:')) ..._d2dUi(job),
+          if (s != null && !s.startsWith('d:')) _roleRow(),
+          if (s != null && !s.startsWith('d:') && role == 'backup') ..._backupUi(onPhone),
+          if (s != null && !s.startsWith('d:') && role == 'copy') ..._copyUi(onPhone, job),
+          if (s != null && !s.startsWith('d:') && role == 'out') ..._outUi(onPhone, job),
+          if (s != null && !s.startsWith('d:') && role == 'camera') ...[
             _step(2, 'Copy to'),
             if (onPhone) ...[
               for (final v in vols.where((x) => 'p:${x.path}' != s))
@@ -922,7 +954,7 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   // ---------- the picture on top: device → arrow → where it goes, with progress ----------
-  String _srcName(String s) => s.startsWith('p:')
+  String _srcName(String s) => s.startsWith('d:') ? s.substring(2).split('/').last : s.startsWith('p:')
       ? (vols.where((x) => 'p:${x.path}' == s).firstOrNull?.name ?? 'Card')
       : _groupName(s.substring(2));
 
@@ -968,7 +1000,14 @@ class _ImportScreenState extends State<ImportScreen> {
       final upDone = ups.where((u) => u.done || u.failed).length;
       targets.add((Icons.cloud_upload_rounded, Brand.blue, 'Pi Cloud', ups.isEmpty ? null : upDone / ups.length, ups.isEmpty ? cloudDrive : '$upDone / ${ups.length}'));
     }
-    if (role == 'backup') {
+    if (s.startsWith('d:')) {
+      targets.clear();
+      final b = ((job?['bytes'] ?? 0) as num).toDouble(), db = ((job?['doneBytes'] ?? 0) as num).toDouble();
+      targets.add((Icons.storage_rounded, Brand.blue, d2dTo.isEmpty ? 'Where to?' : d2dTo.split('/').last,
+          srvRunning || (job?['finished'] ?? 0) != 0 ? (b > 0 ? db / b : null) : null,
+          srvRunning ? '${job?['done'] ?? 0} / ${job?['files'] ?? 0}' : d2dTo.isEmpty ? 'tap to pick' : '/$d2dTo'));
+    }
+    if (role == 'backup' && !s.startsWith('d:')) {
       targets.clear();
       final q = mq;
       final jb = (q?['job'] as Map?)?.cast<String, dynamic>();
@@ -1008,8 +1047,9 @@ class _ImportScreenState extends State<ImportScreen> {
       ),
       child: Column(children: [
         Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          tile(role == 'backup' ? Icons.save_rounded : (role == 'copy' || role == 'out') ? Icons.storage_rounded : _devIcon(name), role == 'backup' ? _green : _orange,
-              role == 'camera' ? (dev.text.isNotEmpty ? dev.text : name) : name, onPhone ? 'On this phone' : 'On the server',
+          _tap(_pickSource, tile(s.startsWith('d:') ? Icons.storage_rounded : role == 'backup' ? Icons.save_rounded : (role == 'copy' || role == 'out') ? Icons.storage_rounded : _devIcon(name),
+              s.startsWith('d:') ? Brand.blue : role == 'backup' ? _green : _orange,
+              role == 'camera' && !s.startsWith('d:') ? (dev.text.isNotEmpty ? dev.text : name) : name, s.startsWith('d:') ? 'Pi Cloud · tap to change' : onPhone ? 'On this phone' : 'On the server',
               p: busy ? 1 : 0,
               extra: peek.isEmpty
                   ? null
@@ -1017,20 +1057,23 @@ class _ImportScreenState extends State<ImportScreen> {
                       for (final m in peek)
                         Padding(padding: const EdgeInsets.symmetric(horizontal: 1.5),
                             child: ClipRRect(borderRadius: BorderRadius.circular(5), child: SizedBox(width: 32, height: 32, child: LocalThumb(m)))),
-                    ])),
+                    ]))),
           Expanded(
             child: Column(children: [
-              _Arrow(moving: busy, both: role == 'backup', reverse: role == 'out'),
-              const SizedBox(height: 4),
-              Text(role == 'backup' ? (busy ? 'syncing ⇄' : 'sync ⇄ same folders') : role == 'out' ? (busy ? '← copying' : '← copy out') : busy ? 'copying…' : targets.isEmpty ? 'pick where' : 'copy →',
-                  style: const TextStyle(color: Colors.white70, fontSize: 11)),
+              _tap(_cycleArrow, Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: _Arrow(moving: busy, both: s.startsWith('d:') ? d2dBoth : role == 'backup', reverse: !s.startsWith('d:') && role == 'out'),
+              )),
+              Text(_arrowLabel(s, busy), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600)),
+              if (!busy) const Text('tap arrow to change', style: TextStyle(color: Colors.white54, fontSize: 10)),
+              if (remembered && !busy) const Padding(padding: EdgeInsets.only(top: 4), child: Text('✓ same as last time', style: TextStyle(color: Color(0xFF86EFAC), fontSize: 10.5))),
             ]),
           ),
           Column(mainAxisSize: MainAxisSize.min, children: [
-            if (targets.isEmpty) tile(Icons.help_outline_rounded, Colors.grey, 'Where to?', 'pick below'),
+            if (targets.isEmpty) _tap(_pickTarget, tile(Icons.help_outline_rounded, Colors.grey, 'Where to?', 'tap to pick')),
             for (final (i, t) in targets.indexed) ...[
               if (i > 0) const SizedBox(height: 8),
-              tile(t.$1, t.$2, t.$3, t.$5, p: t.$4),
+              _tap(_pickTarget, tile(t.$1, t.$2, t.$3, t.$5, p: t.$4)),
             ],
           ]),
         ]),
@@ -1368,6 +1411,182 @@ class _ImportScreenState extends State<ImportScreen> {
     ];
   }
 
+  bool get _busyAny => running || srvJob?['running'] == true || (role == 'backup' && mq?['running'] == true);
+
+  Widget _tap(VoidCallback onTap, Widget child) => Material(
+        color: Colors.transparent,
+        child: InkWell(borderRadius: BorderRadius.circular(18), onTap: _busyAny ? null : onTap, child: child),
+      );
+
+  String _arrowLabel(String s, bool busy) {
+    if (s.startsWith('d:')) return d2dBoth ? (busy ? 'copying ⇄' : '⇄ both ways\nnew files only') : (busy ? 'copying →' : 'copy →');
+    switch (role) {
+      case 'backup': return busy ? 'syncing ⇄' : '⇄ sync\nsame folders';
+      case 'out': return busy ? '← copying' : '← copy out';
+      case 'copy': return busy ? 'copying →' : 'copy in →\nkeep folders';
+      default: return busy ? 'copying →' : 'backup photos →\nby month';
+    }
+  }
+
+  /// the arrow: → copy (camera / copy in) · ← copy out · ⇄ keep the same. For drive → drive: → one way · ⇄ both ways
+  Future<void> _cycleArrow() async {
+    final s = src;
+    if (s == null) return;
+    if (s.startsWith('d:')) {
+      setState(() => d2dBoth = !d2dBoth);
+      (await SharedPreferences.getInstance()).setBool('d2d_both_${s.substring(2)}', d2dBoth);
+      return;
+    }
+    final p = await SharedPreferences.getInstance();
+    final fwd = p.getString('fwd_${_roleKey(s)}') ?? 'camera'; // camera or copy: which "→" this device uses
+    if (role == 'camera' || role == 'copy') {
+      p.setString('fwd_${_roleKey(s)}', role);
+      await _setRole('out');
+    } else if (role == 'out') {
+      await _setRole('backup');
+    } else {
+      await _setRole(fwd);
+    }
+    _snack(_arrowLabel(s, false).replaceAll('\n', ' · '));
+  }
+
+  Future<void> _saveDrive() async {
+    final s = src;
+    if (s == null || s.startsWith('d:')) return;
+    (await SharedPreferences.getInstance()).setString('cdrv_${_roleKey(s)}', cloudDrive);
+  }
+
+  void _pickFrom(String id) {
+    Navigator.pop(context);
+    setState(() { src = id; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = []; remembered = false; });
+    if (id.startsWith('g:')) _selectGroup(id.substring(2));
+    _pickDefaults();
+  }
+
+  /// tap the left tile: every device on the phone / server, every Pi Cloud drive, or any folder
+  Future<void> _pickSource() async {
+    await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => SafeArea(
+      child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .75), child: ListView(shrinkWrap: true, children: [
+        const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Copy from', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+        for (final v in vols) ListTile(leading: const Icon(Icons.sd_card_rounded, color: _orange), title: Text(v.name), subtitle: const Text('On this phone'),
+            selected: src == 'p:${v.path}', onTap: () => _pickFrom('p:${v.path}')),
+        for (final e in groups.entries) ListTile(leading: const Icon(Icons.usb_rounded, color: _orange), title: Text(_groupName(e.key)), subtitle: const Text('Plugged into the server'),
+            selected: src == 'g:${e.key}', onTap: () => _pickFrom('g:${e.key}')),
+        for (final d in cloud) ListTile(leading: const Icon(Icons.storage_rounded, color: Brand.blue), title: Text(d.name), subtitle: Text('Pi Cloud drive · ${fmtSize(d.free)} free'),
+            selected: src == 'd:${d.name}', onTap: () => _pickFrom('d:${d.name}')),
+        ListTile(leading: const Icon(Icons.folder_open_rounded), title: const Text('A folder on Pi Cloud…'), onTap: () async {
+          Navigator.pop(c);
+          final f = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Copy from this folder'));
+          if (f != null && f.isNotEmpty && mounted) {
+            setState(() { src = 'd:$f'; remembered = false; });
+            _pickDefaults();
+          }
+        }),
+      ])),
+    ));
+  }
+
+  /// tap the right tile: where it goes
+  Future<void> _pickTarget() async {
+    final s = src;
+    if (s == null) return;
+    if (role == 'out' && !s.startsWith('d:')) { _snack('Copy out goes onto this device — pick what to copy below'); return; }
+    Future<void> folder() async {
+      final start = s.startsWith('d:') ? (d2dTo.isEmpty ? '' : d2dTo) : cloudDrive;
+      final f = await showDialog<String>(context: context, builder: (_) => FolderPicker(start: start, title: 'Copy into this folder'));
+      if (f == null || f.isEmpty || !mounted) return;
+      final p = await SharedPreferences.getInstance();
+      setState(() {
+        if (s.startsWith('d:')) {
+          d2dTo = f;
+          p.setString('d2d_to_${s.substring(2)}', f);
+        } else {
+          cloudDrive = f.split('/').first;
+          final rest = f.contains('/') ? f.substring(f.indexOf('/') + 1) : '';
+          if (role == 'copy') intoCtl.text = rest;
+          if (role == 'camera' && !s.startsWith('p:')) srvTarget = f;
+          if (role == 'camera' && s.startsWith('p:')) dests.add('cloud');
+        }
+      });
+      _saveDrive();
+      if (role == 'backup') _loadBackup();
+    }
+    if (s.startsWith('d:')) { await folder(); return; }
+    await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => StatefulBuilder(builder: (c, ss) => SafeArea(
+      child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .75), child: ListView(shrinkWrap: true, children: [
+        const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Copy to', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+        if (role == 'camera' && s.startsWith('p:')) ...[
+          for (final v in vols.where((x) => 'p:${x.path}' != s))
+            CheckboxListTile(secondary: const Icon(Icons.usb_rounded, color: _orange), title: Text(v.name), subtitle: Text('Drive on this phone · ${fmtSize(v.free)} free'),
+                value: dests.contains('p:${v.path}'), onChanged: v.readOnly ? null : (x) { setState(() => x == true ? dests.add('p:${v.path}') : dests.remove('p:${v.path}')); ss(() {}); }),
+          CheckboxListTile(secondary: const Icon(Icons.smartphone_rounded, color: _green), title: const Text('This phone'), subtitle: const Text('Keep a copy on the phone'),
+              value: dests.contains('phone'), onChanged: (x) { setState(() => x == true ? dests.add('phone') : dests.remove('phone')); ss(() {}); }),
+          CheckboxListTile(secondary: const Icon(Icons.cloud_upload_rounded, color: Brand.blue), title: const Text('Pi Cloud'), subtitle: Text(cloudOk ? 'Drive: $cloudDrive' : 'Not reachable now'),
+              value: dests.contains('cloud'), onChanged: !cloudOk ? null : (x) { setState(() => x == true ? dests.add('cloud') : dests.remove('cloud')); ss(() {}); }),
+          const Divider(),
+        ],
+        const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 4), child: Text('Pi Cloud drive', style: TextStyle(color: Colors.grey, fontSize: 12.5))),
+        for (final d in cloud)
+          RadioListTile<String>(value: d.name, groupValue: cloudDrive, title: Text(d.name), subtitle: Text('${fmtSize(d.free)} free'),
+              onChanged: (v) {
+                setState(() { cloudDrive = v ?? cloudDrive; preview = null; if (role == 'camera' && !s.startsWith('p:')) srvTarget = '$cloudDrive/Camera Import/$_device'; });
+                ss(() {}); _saveDrive(); if (role == 'backup') _loadBackup();
+              }),
+        if (role != 'backup')
+          ListTile(leading: const Icon(Icons.folder_open_rounded), title: const Text('A folder on Pi Cloud…'), onTap: () { Navigator.pop(c); folder(); }),
+        Padding(padding: const EdgeInsets.all(12), child: FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done'))),
+      ])),
+    )));
+  }
+
+  // ---------- drive → drive on the server ----------
+  List<Widget> _d2dUi(Map<String, dynamic>? job) {
+    final from = src!.substring(2);
+    return [
+      _step(2, 'Copy to'),
+      Card(child: ListTile(
+        leading: const Icon(Icons.storage_rounded, color: Brand.blue),
+        title: Text(d2dTo.isEmpty ? 'Pick a drive or folder' : d2dTo.split('/').last, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(d2dTo.isEmpty ? 'Tap to choose' : '/$d2dTo'),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: _busyAny ? null : _pickTarget,
+      )),
+      _step(3, 'How'),
+      SizedBox(width: double.infinity, child: SegmentedButton<bool>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: false, icon: Icon(Icons.arrow_forward_rounded), label: Text('One way')),
+          ButtonSegment(value: true, icon: Icon(Icons.sync_alt_rounded), label: Text('Both ways')),
+        ],
+        selected: {d2dBoth},
+        onSelectionChanged: _busyAny ? null : (v) async { setState(() => d2dBoth = v.first); (await SharedPreferences.getInstance()).setBool('d2d_both_$from', d2dBoth); },
+      )),
+      const SizedBox(height: 6),
+      Text(d2dBoth
+          ? '⇄ New files go both ways: what is only in /$from is copied to ${d2dTo.isEmpty ? 'the other side' : '/$d2dTo'}, then the other way. Same folders. Nothing is deleted or overwritten.'
+          : '→ Everything in /$from is copied into ${d2dTo.isEmpty ? 'the folder you pick' : '/$d2dTo'}, same folders. Files already there are skipped. Nothing is deleted.',
+          style: const TextStyle(fontSize: 12.5)),
+      const SizedBox(height: 4),
+      const Text('Every file is checked after copying. Pause, skip or stop any time.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+      const SizedBox(height: 12),
+      _serverRun(job, startLabel: d2dBoth ? 'Start — both ways' : 'Start copying', onStart: _runD2d, useDefault: false),
+    ];
+  }
+
+  Future<void> _runD2d() async {
+    final from = src!.substring(2);
+    if (d2dTo.isEmpty) { _pickTarget(); return; }
+    try {
+      await Api.I.post('d2d_start', {'from': from, 'to': d2dTo, 'both': d2dBoth ? '1' : '0'});
+      final p = await SharedPreferences.getInstance();
+      p.setString('d2d_to_$from', d2dTo);
+      _snack('Copying on the server — you can close the app');
+      _tick();
+    } on ApiError catch (e) {
+      _snack(e.message);
+    }
+  }
+
   Widget _step(int n, String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
         child: Row(children: [
@@ -1458,7 +1677,7 @@ class _ImportScreenState extends State<ImportScreen> {
           DropdownButton<String>(
             value: cloud.any((d) => d.name == cloudDrive) ? cloudDrive : null,
             items: [for (final d in cloud) DropdownMenuItem(value: d.name, child: Text('${d.name} · ${fmtSize(d.free)} free'))],
-            onChanged: running ? null : (v) { setState(() { cloudDrive = v ?? cloudDrive; preview = null; if (server) srvTarget = '$cloudDrive/Camera Import/$_device'; }); if (role == 'backup') _loadBackup(); },
+            onChanged: running ? null : (v) { setState(() { cloudDrive = v ?? cloudDrive; preview = null; if (server) srvTarget = '$cloudDrive/Camera Import/$_device'; }); _saveDrive(); if (role == 'backup') _loadBackup(); },
           ),
         ]),
       );

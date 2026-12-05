@@ -556,6 +556,12 @@ try {
         list($rc, $out) = root_run('picloud-smb', ['off', $u['name']], 60);
         if ($rc !== 0) fail('Could not turn it off: ' . trim($out), 500);
         json_out(['ok' => true]);
+    case 'd2d_start':
+        // drive → drive / folder → folder on the server; both=1 copies both ways (new files only, nothing deleted)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        imp_start($u, param('from'), param('to'), true, false, false, false, 'd2d', [], param('both') === '1' ? 'both' : '0');
+        json_out(['ok' => true]);
     case 'drive_move':
         // MOVE A DRIVE (admin): copy drive "from" into "<to>/<from>" on another drive, then every file is checked
         $u = require_admin();
