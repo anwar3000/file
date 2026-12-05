@@ -2205,25 +2205,32 @@ function transfer_advice(array $e, $temp = null) {
 function taken_dir() { $d = SYS_DIR . '/taken'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
 function taken_file($base) { return taken_dir() . '/' . md5(realpath($base) ?: $base) . '.json'; }
 /** the real "date taken" of one file: camera EXIF date, video recording date, the date in the file name, else the file time */
-function taken_of($abs, $rel, $mtime, $slow = true) {
+function taken_of($abs, $rel, $mtime, $slow = true, &$dev = null) {
+    $dev = media_device_from_path($rel);
     $e = strtolower(pathinfo($abs, PATHINFO_EXTENSION));
     if (in_array($e, ['jpg', 'jpeg', 'insp', 'tif', 'tiff', 'dng', 'jpe'], true) && function_exists('exif_read_data')) {
         $x = @exif_read_data($abs, 'EXIF');
+        $mk = trim((string)($x['Make'] ?? '')); $md = trim((string)($x['Model'] ?? ''));
+        if ($md !== '') $dev = device_name($mk, $md);
         foreach (['DateTimeOriginal', 'DateTimeDigitized', 'DateTime'] as $k) {
             if (!empty($x[$k]) && preg_match('/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/', $x[$k], $m) && $m[1] > 1980)
                 return mktime((int)$m[4], (int)$m[5], (int)$m[6], (int)$m[2], (int)$m[3], (int)$m[1]);
         }
     }
     $fromName = media_date($rel, $mtime);
-    if ($fromName !== $mtime) return $fromName;
     if ($slow && in_array($e, ['mp4', 'mov', 'm4v', '3gp', 'insv', 'heic', 'heif', 'mts', 'avi', 'mkv', 'lrv'], true)) {
-        $o = (string)@shell_exec('ffprobe -v error -show_entries format_tags=creation_time,com.apple.quicktime.creationdate -of default=nw=1:nk=1 ' . escapeshellarg($abs) . ' 2>/dev/null');
+        $o = (string)@shell_exec('ffprobe -v error -show_entries format_tags=creation_time,com.apple.quicktime.creationdate,com.apple.quicktime.make,com.apple.quicktime.model,com.android.manufacturer,com.android.model,make,model -of default=nw=1 ' . escapeshellarg($abs) . ' 2>/dev/null');
+        $tg = []; foreach (explode("\n", $o) as $l) if (($q = strpos($l, '=')) !== false) $tg[strtolower(preg_replace('/^TAG:/', '', substr($l, 0, $q)))] = trim(substr($l, $q + 1));
+        $md = $tg['com.apple.quicktime.model'] ?? $tg['com.android.model'] ?? $tg['model'] ?? '';
+        if ($md !== '') $dev = device_name($tg['com.apple.quicktime.make'] ?? $tg['com.android.manufacturer'] ?? $tg['make'] ?? '', $md);
+        elseif (in_array($e, ['insv', 'lrv'], true)) $dev = $dev ?: 'Insta360';
+        if ($fromName !== $mtime) return $fromName;
         if (preg_match('/(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)/', $o, $m) && $m[1] > 1980) {
             $t = strtotime("$m[1]-$m[2]-$m[3] $m[4]:$m[5]:$m[6] UTC");
             if ($t && $t > 315532800) return $t;
         }
     }
-    return $mtime;
+    return $fromName;
 }
 /** sort key for the Photos page; known dates come from the index, new files get a quick look (EXIF / name), videos are filled in by taken.php */
 function taken_lookup(array &$idx, $abs, $rel, $mtime, $size, &$dirty, &$budget) {
@@ -2231,8 +2238,8 @@ function taken_lookup(array &$idx, $abs, $rel, $mtime, $size, &$dirty, &$budget)
     if (isset($idx[$k]) && $idx[$k][0] === $mtime && $idx[$k][1] === $size) return $idx[$k][2];
     if ($budget > 0) {
         $budget--;
-        $t = taken_of($abs, $rel, $mtime, false);
-        $idx[$k] = [$mtime, $size, $t, $t === $mtime ? 0 : 1];   // 0 = not sure yet (videos: taken.php looks deeper)
+        $t = taken_of($abs, $rel, $mtime, false, $dev);
+        $idx[$k] = [$mtime, $size, $t, $t === $mtime ? 0 : 1, $dev];   // 0 = not sure yet (videos: taken.php looks deeper)
         $dirty = true;
         return $t;
     }
@@ -2284,4 +2291,25 @@ function file_meta($abs, $rel) {
     if ($bt > 0) $out['created'] = $bt;
     if ($gps) { $out['gps'] = $gps; $n = geo_name($gps[0], $gps[1]); if ($n) $out['place'] = implode(', ', array_values(array_unique(array_filter($n)))); }
     return $out;
+}
+
+/** "samsung" + "SM-F966B" → "Samsung Galaxy Z Fold7"; "Google" + "Pixel 8 Pro" → "Pixel 8 Pro" */
+function device_name($make, $model) {
+    $make = trim($make); $model = trim($model);
+    static $sam = ['SM-F966' => 'Galaxy Z Fold7', 'SM-F956' => 'Galaxy Z Fold6', 'SM-F946' => 'Galaxy Z Fold5', 'SM-F936' => 'Galaxy Z Fold4', 'SM-F926' => 'Galaxy Z Fold3',
+        'SM-F766' => 'Galaxy Z Flip7', 'SM-F741' => 'Galaxy Z Flip6', 'SM-F731' => 'Galaxy Z Flip5', 'SM-S938' => 'Galaxy S25 Ultra', 'SM-S936' => 'Galaxy S25+', 'SM-S931' => 'Galaxy S25',
+        'SM-S928' => 'Galaxy S24 Ultra', 'SM-S926' => 'Galaxy S24+', 'SM-S921' => 'Galaxy S24', 'SM-S918' => 'Galaxy S23 Ultra', 'SM-S911' => 'Galaxy S23', 'SM-S908' => 'Galaxy S22 Ultra',
+        'SM-A556' => 'Galaxy A55', 'SM-A546' => 'Galaxy A54', 'SM-A536' => 'Galaxy A53', 'SM-X' => 'Galaxy Tab'];
+    if (stripos($make, 'samsung') === 0 || stripos($model, 'SM-') === 0) {
+        foreach ($sam as $k => $v) if (stripos($model, $k) === 0) return "Samsung $v";
+        return 'Samsung ' . $model;
+    }
+    if (stripos($model, 'iPhone') === 0 || stripos($model, 'iPad') === 0) return $model;
+    if ($make === '' || stripos($model, $make) === 0) return $model;
+    if (stripos($make, 'Google') === 0) return $model;
+    return ucfirst(strtolower($make)) === 'Dji' || stripos($make, 'DJI') === 0 ? 'DJI ' . preg_replace('/^DJI\s*/i', '', $model) : "$make $model";
+}
+/** backups are kept as "Camera Backup/<phone>/…" and imports as "Camera Import/<camera>/…": the folder names the device */
+function media_device_from_path($rel) {
+    return preg_match('#(?:^|/)(?:Camera Backup|Camera Import)/([^/]+)/#i', $rel, $m) ? $m[1] : '';
 }

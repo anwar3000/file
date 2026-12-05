@@ -21,6 +21,8 @@ class CloudItem {
   final int size, mtime;
   /// photos: when it was shot (camera / video date); else the file time
   final int taken;
+  /// photos: the phone / camera that took it
+  final String? device;
   final String? kind, thumb;
   final int free, total;
   final bool backup, ok, sd;
@@ -41,6 +43,7 @@ class CloudItem {
         size = ((j['size'] ?? 0) as num).toInt(),
         mtime = ((j['mtime'] ?? 0) as num).toInt(),
         taken = ((j['taken'] ?? j['mtime'] ?? 0) as num).toInt(),
+        device = j['device'] is String ? j['device'] as String : null,
         kind = j['kind'],
         thumb = j['thumb'];
   bool get isDir => type != 'file';

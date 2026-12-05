@@ -17,9 +17,9 @@ foreach (stored_drives() as $d) {
         $rel = substr($f->getPathname(), strlen($base));
         if (strpos($rel, '/.') !== false) continue;
         $mt = $f->getMTime(); $sz = $f->getSize(); $seen[$rel] = 1;
-        if (isset($idx[$rel]) && $idx[$rel][0] === $mt && $idx[$rel][1] === $sz && !empty($idx[$rel][3])) continue;
-        $t = taken_of($f->getPathname(), $rel, $mt, true);
-        $idx[$rel] = [$mt, $sz, $t, 1];
+        if (isset($idx[$rel]) && $idx[$rel][0] === $mt && $idx[$rel][1] === $sz && !empty($idx[$rel][3]) && array_key_exists(4, $idx[$rel])) continue;
+        $t = taken_of($f->getPathname(), $rel, $mt, true, $dev);
+        $idx[$rel] = [$mt, $sz, $t, 1, $dev];
         if (++$n % 500 === 0) @file_put_contents($file, json_encode($idx), LOCK_EX);
     }
     foreach (array_keys($idx) as $k) if (!isset($seen[$k])) unset($idx[$k]);   // gone

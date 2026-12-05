@@ -25,10 +25,19 @@ class PhotosPage extends StatefulWidget {
   State<PhotosPage> createState() => _PhotosPageState();
 }
 
+IconData _devIcon(String d) {
+  final l = d.toLowerCase();
+  if (l.contains('dji') || l.contains('osmo') || l.contains('gopro') || l.contains('insta360') || l.contains('canon') || l.contains('nikon') || l.contains('sony')) return Icons.videocam_rounded;
+  if (l == 'unknown') return Icons.help_outline_rounded;
+  return Icons.smartphone_rounded;
+}
+
 class _PhotosPageState extends State<PhotosPage> {
   final List<CloudItem> items = [];
   int total = 0;
   bool loading = false, allDrives = false;
+  String device = '';                    // '' = every phone / camera
+  Map<String, int> devices = {};         // phone / camera → number of photos
   String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos, '360' = 360° photos & videos, 'albums' = Albums
   // search: words in any order — folder / album / camera names, dates (aug 2026, 2026-08, last month), photos / videos
   bool searching = false;
@@ -70,9 +79,8 @@ class _PhotosPageState extends State<PhotosPage> {
   Future<void> _reload() async {
     sel.clear();
     if (kind == 'albums' && query.isEmpty) { setState(() {}); return; }
-    final d = await BackupService.I.targetDrive();
-    // a search looks through every drive
-    scope = allDrives || query.isNotEmpty ? '' : (d == null ? '' : '$d/Camera Backup');
+    // "Camera backup" = every phone's backup and every camera import, on every drive; a search looks through everything
+    scope = allDrives || query.isNotEmpty ? '' : '*backups';
     items.clear();
     total = 0;
     await _more(fresh: true);
@@ -89,12 +97,14 @@ class _PhotosPageState extends State<PhotosPage> {
         'path': scope ?? '',
         'kind': kind == 'albums' ? '' : kind,
         if (query.isNotEmpty) 'q': query,
+        if (device.isNotEmpty) 'device': device,
         'offset': '${items.length}',
         'limit': '150',
       }, const Duration(seconds: 90));
       if (g != _gen) return;
       total = (j['total'] as num).toInt();
       items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
+      if (fresh && j['devices'] is Map && device.isEmpty) devices = (j['devices'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
     } on ApiError catch (e) {
       error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
     } catch (e) {
@@ -447,6 +457,26 @@ class _PhotosPageState extends State<PhotosPage> {
               const SizedBox(width: 8),
               ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
             ]),
+            // which phone or camera took it
+            if (devices.length > 1 || device.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+                    visualDensity: VisualDensity.compact, avatar: const Icon(Icons.devices_rounded, size: 16),
+                    label: const Text('All devices'), selected: device.isEmpty,
+                    onSelected: (_) { device = ''; _reload(); })),
+                  for (final e in devices.entries)
+                    Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(_devIcon(e.key), size: 16),
+                      label: Text('${e.key} · ${e.value}'),
+                      selected: device == e.key,
+                      onSelected: (_) { device = device == e.key ? '' : e.key; _reload(); })),
+                ]),
+              ),
+            ],
           ]);
         },
       ),
@@ -487,7 +517,10 @@ class _MediaViewerState extends State<MediaViewer> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(it.name, style: const TextStyle(fontSize: 15)),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(it.name, style: const TextStyle(fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(_takenLine(it), style: const TextStyle(fontSize: 12, color: Colors.white70), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ]),
         actions: [
           IconButton(icon: const Icon(Icons.info_outline_rounded), tooltip: 'Info: date, camera, place', onPressed: () => showFileInfo(context, it)),
           IconButton(icon: const Icon(Icons.share_rounded), tooltip: 'Share to an app (edit, send…)', onPressed: () => ShareFiles.share(context, [it])),
@@ -744,4 +777,12 @@ Future<bool> confirmDeleteMedia(BuildContext context, List<CloudItem> list) asyn
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     return false;
   }
+}
+
+/// "29 Nov 2026, 14:44 · Samsung Galaxy Z Fold7"
+String _takenLine(CloudItem it) {
+  final d = DateTime.fromMillisecondsSinceEpoch(it.taken * 1000);
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final t = '${d.day} ${m[d.month - 1]} ${d.year}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  return (it.device ?? '').isEmpty || it.device == 'Unknown' ? t : '$t · ${it.device}';
 }

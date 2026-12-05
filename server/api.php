@@ -1310,7 +1310,15 @@ try {
         $want = param('kind'); // '' = all, 'image' = photos only, 'video' = videos only
         $search = media_search_parse($u, param('q')); // null = no search
         $roots = [];
-        if ($rel === '') { foreach (user_drives($u) as $dn => $d) $roots[$dn] = drive_root($u, $d); }
+        $devWant = param('device'); $devCount = [];
+        if ($rel === '*backups') {
+            // every phone's backup and every camera import, on every drive
+            foreach (user_drives($u) as $dn => $d) {
+                if (drive_unmounted($d)) continue;
+                foreach (['Camera Backup', 'Camera Import'] as $f) { $a = drive_root($u, $d) . "/$f"; if (is_dir($a)) $roots["$dn/$f"] = $a; }
+            }
+            $rel = '';
+        } elseif ($rel === '') { foreach (user_drives($u) as $dn => $d) if (!drive_unmounted($d)) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
         $all = [];
         $ud = user_drives($u); $idxs = []; $dirty = []; $budget = 400; $unsure = 0;
@@ -1330,11 +1338,17 @@ try {
                 if ($want === '360' ? !$is360 : (($want !== '' && $mk !== $want) || ($want !== '' && $is360))) continue;
                 if ($search !== null && !media_search_match($search, $baseRel . substr($f->getPathname(), strlen($base)), $mk, $f->getMTime())) continue;
                 $pn = $f->getPathname(); $mt = $f->getMTime();
+                $dev = '';
                 if ($dp !== null && strpos($pn, $dp) === 0) {
-                    $tk = taken_lookup($idxs[$dp], $pn, substr($pn, strlen($dp)), $mt, $f->getSize(), $dirty[$dp], $budget);
-                    if (empty($idxs[$dp][substr($pn, strlen($dp))][3])) $unsure++;
+                    $ir = substr($pn, strlen($dp));
+                    $tk = taken_lookup($idxs[$dp], $pn, $ir, $mt, $f->getSize(), $dirty[$dp], $budget);
+                    if (empty($idxs[$dp][$ir][3]) || !array_key_exists(4, $idxs[$dp][$ir])) $unsure++;
+                    $dev = (string)($idxs[$dp][$ir][4] ?? media_device_from_path($ir));
                 } else $tk = media_date($pn, $mt);
-                $all[] = [$tk, $pn, $baseRel, $base];
+                if ($dev === '') $dev = 'Unknown';
+                $devCount[$dev] = ($devCount[$dev] ?? 0) + 1;
+                if ($devWant !== '' && $dev !== $devWant) continue;
+                $all[] = [$tk, $pn, $baseRel, $base, $dev];
                 if (count($all) >= 200000) break 2;
             }
         }
@@ -1348,9 +1362,10 @@ try {
         $page = [];
         foreach (array_slice($all, $offset, $limit) as $x) {
             $r = $x[2] . substr($x[1], strlen($x[3]));
-            $page[] = item_info($x[1], basename($x[1]), dirname($r)) + ['taken' => $x[0]];
+            $page[] = item_info($x[1], basename($x[1]), dirname($r)) + ['taken' => $x[0], 'device' => $x[4]];
         }
-        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page)]);
+        arsort($devCount);
+        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page), 'devices' => $devCount]);
 
     case 'organize_backup':
         // Camera Backup/<phone>/<YYYY-MM>/file  ->  Camera Backup/<phone>/<Photos|Videos>/<YYYY-MM>/file
