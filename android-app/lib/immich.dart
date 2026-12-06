@@ -41,6 +41,79 @@ class _ImmichScreenState extends State<ImmichScreen> {
     if (mounted) setState(() => busy = false);
   }
 
+  /// Link: paste an Immich API key once → Pi Cloud makes the "Pi Cloud" library with the BIG1 folders and scans it
+  Future<void> _link() async {
+    final ctl = TextEditingController();
+    final key = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Link Pi Cloud with Immich'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('In Immich (web, signed in as the admin): click your picture top-right → Account Settings → API Keys → New API Key '
+              '(all permissions) → copy it and paste here. It is kept only on the server.'),
+          const SizedBox(height: 10),
+          TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(labelText: 'API key', border: OutlineInputBorder())),
+        ]),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('Link & add BIG1'))],
+      ),
+    );
+    if (key == null || key.isEmpty) return;
+    await _post({'do': 'link', 'key': key}, 'Linked — Immich is now reading your photo folders');
+  }
+
+  Future<void> _post(Map<String, dynamic> body, String ok) async {
+    setState(() => busy = true);
+    try {
+      final r = await Api.I.post('immich', body, const Duration(seconds: 90));
+      if (mounted) { setState(() { j = r; err = null; }); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok))); }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'), duration: const Duration(seconds: 8)));
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Widget _libCard(ColorScheme cs) {
+    final linked = j?['linked'] == true;
+    final st = (j?['libStats'] as Map?) ?? const {};
+    final paths = ((j?['libPaths'] as List?) ?? const []).map((e) => '$e').toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(linked ? Icons.link_rounded : Icons.link_off_rounded, color: linked ? Colors.green : Colors.orange),
+            const SizedBox(width: 8),
+            Expanded(child: Text(linked ? 'Pi Cloud library in Immich' : 'Your BIG1 photos are not in Immich yet',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+          ]),
+          const SizedBox(height: 6),
+          if (!linked) ...[
+            const Text('Immich only shows what the phone sent it until it is told about your Pi Cloud folders. '
+                'Link once and Pi Cloud adds the BIG1 photo folders for you (read-only) and starts the scan.'),
+            const SizedBox(height: 10),
+            FilledButton.icon(onPressed: busy || j?['state'] != 'running' ? null : _link, icon: const Icon(Icons.link_rounded), label: const Text('Link with Immich')),
+            if (j?['state'] != 'running') const Text('Start Immich first.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ] else ...[
+            if (st.isNotEmpty)
+              Text('${st['photos'] ?? 0} photos · ${st['videos'] ?? 0} videos found so far${(st['usage'] ?? 0) is num && (st['usage'] ?? 0) > 0 ? ' · ${fmtSize(st['usage'] as num)}' : ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (j?['libError'] != null) Text('${j!['libError']}', style: TextStyle(color: cs.error, fontSize: 12)),
+            const SizedBox(height: 4),
+            for (final p in paths) Text('• $p', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+            const SizedBox(height: 4),
+            const Text('The first scan of a big drive takes hours (faces and smart search after that). Immich also re-scans every night by itself.',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+            Wrap(spacing: 6, children: [
+              FilledButton.tonalIcon(onPressed: busy ? null : () => _post({'do': 'sync'}, 'Scanning again — new photos appear in Immich soon'),
+                  icon: const Icon(Icons.sync_rounded), label: const Text('Update folders & scan now')),
+              TextButton(onPressed: busy ? null : _link, child: const Text('New API key')),
+            ]),
+          ],
+        ]),
+      ),
+    );
+  }
+
   void _copy(String t) { Clipboard.setData(ClipboardData(text: t)); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copied: $t'))); }
 
   @override
@@ -106,9 +179,10 @@ class _ImmichScreenState extends State<ImmichScreen> {
               ]),
             ]),
           )),
+          if (inst) ...[const SizedBox(height: 8), _libCard(cs)],
           if (inst) ...[
             const SizedBox(height: 12),
-            Text('Set it up', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+            Text('Set it up (by hand)', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
             step('1', 'Open $url (at home) and create the admin account.'),
             step('2', 'Administration → External Libraries → Create library → Add path. Add each of these folders (tap to copy):',
                 Column(children: [
@@ -117,10 +191,11 @@ class _ImmichScreenState extends State<ImmichScreen> {
                         title: Text('${f['path']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
                         subtitle: Text('/${f['rel']}', style: const TextStyle(fontSize: 11.5)),
                         trailing: const Icon(Icons.copy_rounded, size: 18), onTap: () => _copy('${f['path']}')),
-                  const Text('These come from your photo-library drives (Photos → ⋮ → Photo folders → Drives). Added BIG2 later? Add its folders here too.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  const Text('These come from your photo-library drives (Settings → Photos & videos → Drives & folders). Added BIG2 later? Add its folders here too.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                   const Text('Then "Scan". The first scan of a big library (faces, smart search) runs for hours at low priority.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                 ])),
-            step('3', 'Phone: install the Immich app (Play Store) and enter $url — or your Cloudflare address outside home.'),
+            step('3', 'Phone: install the Immich app (Play Store) and enter $url — or your Cloudflare address outside home. '
+                'Leave its Backup OFF: Pi Cloud already backs up the phone to BIG1, Immich would keep a second copy.'),
             step('4', 'Outside home: Cloudflare → tunnel cloud.thepetals → Public hostname: photos.thepetals.cc → http://localhost:2283.'),
           ],
         ]),

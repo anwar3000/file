@@ -1618,8 +1618,28 @@ try {
             list($rc, $out) = root_run('picloud-immich', [$do], 300);
             if ($rc !== 0) fail(trim($out) ?: 'Could not ' . $do . ' Immich', 500);
         }
+        // link with an Immich API key (kept on the server only), then make / update the "Pi Cloud" library and scan it
+        if ($do === 'link' || $do === 'sync' || $do === 'unlink') {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+            try {
+                if ($do === 'unlink') { $c = immich_cfg(); unset($c['key']); immich_cfg_put($c); }
+                if ($do === 'link') {
+                    $key = trim((string)param('key'));
+                    if ($key === '') fail('Paste the API key from Immich');
+                    $me = immich_api('GET', '/users/me', null, $key);
+                    if (empty($me['isAdmin'])) fail('Make the key with the Immich admin account (the first account you made)');
+                    $c = immich_cfg(); $c['key'] = $key; $c['user'] = $me['email'] ?? ''; immich_cfg_put($c);
+                }
+                if ($do !== 'unlink') $res = immich_sync_library($u);
+            } catch (Exception $e) { fail($e->getMessage(), 502); }
+        }
         list(, $out) = root_run('picloud-immich', ['status'], 30);
         $j = json_decode(trim($out), true) ?: ['installed' => false];
+        $ic = immich_cfg();
+        $j['linked'] = !empty($ic['key']); $j['linkedAs'] = $ic['user'] ?? ''; $j['synced'] = $ic['synced'] ?? 0; $j['libPaths'] = $ic['paths'] ?? [];
+        if ($j['linked'] && !empty($ic['lib'])) {
+            try { $st = immich_api('GET', '/libraries/' . $ic['lib'] . '/statistics'); $j['libStats'] = $st; } catch (Exception $e) { $j['libError'] = $e->getMessage(); }
+        }
         $paths = [];
         foreach (photo_roots($u) as $rel => $abs) $paths[] = ['rel' => $rel, 'path' => realpath($abs) ?: $abs];
         $j['folders'] = $paths;
@@ -1882,6 +1902,8 @@ try {
             if ($rm !== '') $l = array_values(array_filter($l, function ($x) use ($rm) { return $x !== $rm; }));
             photo_folders_put($u, $l);
             if (param('setDrives') === '1') photo_drives_put($u, array_values(array_filter(array_map('strval', param_list('drives')))));
+            // Immich linked: its "Pi Cloud" library follows the same drives / folders
+            if (!empty($u['admin']) && !empty(immich_cfg()['key'])) { try { immich_sync_library($u); } catch (Exception $e) {} }
         }
         $dr = [];
         foreach (user_drives($u) as $dn => $d) if (empty($d['usb'])) $dr[] = ['name' => $dn, 'mounted' => !drive_unmounted($d)];

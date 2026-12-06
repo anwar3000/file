@@ -2494,3 +2494,45 @@ function props_history($u, $rel) {
     }
     return $out;
 }
+
+// ================= Immich: link with an API key, then Pi Cloud makes / updates the "Pi Cloud" external library itself =================
+function immich_cfg() { $c = load_json('immich.json'); return is_array($c) ? $c : []; }
+function immich_cfg_put(array $c) { save_json('immich.json', $c); @chmod(SYS_DIR . '/immich.json', 0600); }
+function immich_api($method, $path, $body = null, $key = null) {
+    $key = $key ?? (immich_cfg()['key'] ?? '');
+    if ($key === '') throw new Exception('Immich is not linked yet');
+    $ch = curl_init('http://127.0.0.1:2283/api' . $path);
+    $h = ['x-api-key: ' . $key, 'Accept: application/json'];
+    if ($body !== null) { $h[] = 'Content-Type: application/json'; curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body)); }
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $h, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_CONNECTTIMEOUT => 5]);
+    $out = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
+    if ($out === false || $code === 0) throw new Exception('Immich is not answering (is it running?) ' . $err);
+    $j = json_decode((string)$out, true);
+    if ($code >= 400) throw new Exception('Immich said: ' . (is_array($j) ? ($j['message'] ?? $out) : $out) . " ($code)");
+    return is_array($j) ? $j : [];
+}
+/** the photo-library folders (BIG1 …), without folders inside other folders (Immich would show them twice) */
+function immich_paths($u) {
+    $ps = [];
+    foreach (photo_roots($u) as $abs) { $r = realpath($abs); if ($r && is_dir($r)) $ps[] = $r; }
+    $ps = array_values(array_unique($ps)); sort($ps);
+    $out = [];
+    foreach ($ps as $p) { $in = false; foreach ($out as $q) if (strpos($p . '/', $q . '/') === 0) $in = true; if (!$in) $out[] = $p; }
+    return $out;
+}
+/** make or update the "Pi Cloud" library in Immich with these folders, then scan it */
+function immich_sync_library($u) {
+    $c = immich_cfg();
+    $me = immich_api('GET', '/users/me');
+    $paths = immich_paths($u);
+    if (!$paths) throw new Exception('No photo folders — pick the photo drives first (Settings → Photos & videos → Drives & folders)');
+    $excl = ['**/Duplicates (review)/**', '**/@eaDir/**', '**/.*/**', '**/#recycle/**', '**/*.picloud-part'];
+    $lib = null;
+    foreach (immich_api('GET', '/libraries') as $l) if (($l['id'] ?? '') === ($c['lib'] ?? '') || ($l['name'] ?? '') === 'Pi Cloud') { $lib = $l; break; }
+    if ($lib) $lib = immich_api('PUT', '/libraries/' . $lib['id'], ['name' => 'Pi Cloud', 'importPaths' => $paths, 'exclusionPatterns' => $excl]);
+    else $lib = immich_api('POST', '/libraries', ['ownerId' => $me['id'], 'name' => 'Pi Cloud', 'importPaths' => $paths, 'exclusionPatterns' => $excl]);
+    $c['lib'] = $lib['id']; $c['paths'] = $paths; $c['synced'] = time();
+    immich_cfg_put($c);
+    immich_api('POST', '/libraries/' . $lib['id'] . '/scan', new stdClass());
+    return ['id' => $lib['id'], 'paths' => $paths];
+}
