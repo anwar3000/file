@@ -36,7 +36,7 @@ class _OrganizeScreenState extends State<OrganizeScreen> {
       final all = (await Api.I.list('')).where((d) => d.isDrive && d.kind != 'usb' && d.ok).toList();
       setState(() {
         drives = all;
-        drive ??= all.any((d) => d.name == 'Main') ? 'Main' : (all.toList()..sort((a, b) => b.free.compareTo(a.free))).firstOrNull?.name;
+        drive ??= (all.where((d) => d.backup).firstOrNull ?? (all.toList()..sort((a, b) => b.free.compareTo(a.free))).firstOrNull)?.name;   // the backup drive (e.g. BIG1)
       });
     } catch (e) { setState(() => err = '$e'); }
   }
