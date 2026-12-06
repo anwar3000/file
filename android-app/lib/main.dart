@@ -28,6 +28,7 @@ import 'sharefiles.dart';
 import 'update.dart';
 import 'offline.dart';
 import 'activity.dart';
+import 'photonav.dart';
 import 'photos.dart';
 import 'places.dart';
 import 'server.dart';
@@ -39,7 +40,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.71';
+const appVersion = '1.9.72';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -259,11 +260,37 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ),
       );
 
+  /// big screen on the Photos tab: the left side becomes the Photos browser (search, places, dates, phones, albums)
+  Widget _photoSide() {
+    final cs = Theme.of(context).colorScheme;
+    return PhotoNavPanel(
+      top: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        child: Row(children: [
+          IconButton(tooltip: 'Full menu', icon: const Icon(Icons.menu_rounded), onPressed: () => homeShellKey.currentState?.openDrawer()),
+          for (var i = 0; i < _dest.length; i++)
+            Expanded(
+              child: IconButton(
+                tooltip: _dest[i].$3,
+                isSelected: tab == i,
+                color: tab == i ? Brand.gold : cs.onSurfaceVariant,
+                icon: Icon(tab == i ? _dest[i].$2 : _dest[i].$1, size: 22),
+                onPressed: () => _onTab(i),
+              ),
+            ),
+          IconButton(tooltip: 'Hide side menu', icon: const Icon(Icons.chevron_left_rounded), onPressed: () => _setRail('hidden')),
+        ]),
+      ),
+    );
+  }
+
   Widget _drawer() => Drawer(width: 300, child: SafeArea(child: _nav(compact: false, inDrawer: true)));
 
   @override
   Widget build(BuildContext context) {
     final wide = Screen.wide(context);
+    final photoSide = wide && railMode != 'hidden' && tab == 1;
+    if (PhotoNav.side.value != photoSide) WidgetsBinding.instance.addPostFrameCallback((_) => PhotoNav.side.value = photoSide);
     final pages = [FilesPage(key: filesKey), const PhotosPage(), const ReelsPage(), const TvScreen(), const ImportScreen()]; // Server is in Settings now
     final stack = IndexedStack(index: tab, children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == tab, child: pages[i])]);
     final body = Column(children: [
@@ -330,7 +357,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       key: homeShellKey,
       drawer: _drawer(), // the full menu, slides over from the left (Menu button / long-press)
       body: Row(children: [
-        SafeArea(right: false, child: SizedBox(width: 260, child: _nav(compact: false))),
+        SafeArea(right: false, child: SizedBox(width: 260, child: photoSide ? _photoSide() : _nav(compact: false))),
         const VerticalDivider(width: 1),
         Expanded(child: OfflineFrame(child: body)),
       ]),

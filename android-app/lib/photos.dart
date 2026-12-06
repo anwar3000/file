@@ -9,6 +9,7 @@ import 'main.dart' show FolderPicker;
 import 'fileinfo.dart';
 import 'albums.dart';
 import 'organize.dart';
+import 'photonav.dart';
 import 'backup.dart';
 import 'conn.dart';
 import 'netimg.dart';
@@ -68,11 +69,23 @@ class _PhotosPageState extends State<PhotosPage> {
     _reload();
     _loadPlaces();
     UploadCenter.I.addListener(_onUploads);
+    PhotoNav.I.addListener(_onNav);
+  }
+
+  // the Photos browser (left side / Browse sheet) picked a place, date or phone → show only those
+  String _navWas = '';
+  void _onNav() {
+    final k = PhotoNav.I.params().toString();
+    if (k == _navWas) return;
+    _navWas = k;
+    if (kind == 'albums') kind = 'image';
+    _reload();
   }
 
   @override
   void dispose() {
     UploadCenter.I.removeListener(_onUploads);
+    PhotoNav.I.removeListener(_onNav);
     super.dispose();
   }
 
@@ -100,14 +113,17 @@ class _PhotosPageState extends State<PhotosPage> {
     final g = _gen;
     setState(() { loading = true; error = null; });
     try {
+      final nav = PhotoNav.I.params();
       final j = await Api.I.get('media', {
         'path': scope ?? '',
+        if (fresh) 'facets': '1',
         'kind': kind == 'albums' ? '' : kind,
         if (query.isNotEmpty) 'q': query,
         if (device.isNotEmpty) 'device': device,
         if (query.isEmpty) 'cat': cat,
-        if (_from != null) 'from': '${_from!.millisecondsSinceEpoch ~/ 1000}',
-        if (_to != null) 'to': '${_to!.millisecondsSinceEpoch ~/ 1000}',
+        if (_from != null && !nav.containsKey('from')) 'from': '${_from!.millisecondsSinceEpoch ~/ 1000}',
+        if (_to != null && !nav.containsKey('to')) 'to': '${_to!.millisecondsSinceEpoch ~/ 1000}',
+        ...nav,
         'offset': '${items.length}',
         'limit': '150',
       }, const Duration(seconds: 90));
@@ -115,6 +131,7 @@ class _PhotosPageState extends State<PhotosPage> {
       total = (j['total'] as num).toInt();
       items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
       if (fresh && j['devices'] is Map && device.isEmpty) devices = (j['devices'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
+      if (fresh && j['facets'] is Map) PhotoNav.I.setFacets((j['facets'] as Map).cast<String, dynamic>(), j['aka'] is Map ? j['aka'] as Map : null);
       if (fresh && j['cats'] is Map) cats = (j['cats'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
     } on ApiError catch (e) {
       error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
@@ -504,6 +521,18 @@ class _PhotosPageState extends State<PhotosPage> {
                   if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; _reload(); }
                 },
               ),
+              // phone / side menu hidden: the Photos browser as a sheet
+              ValueListenableBuilder<bool>(
+                valueListenable: PhotoNav.side,
+                builder: (_, side, __) => side
+                    ? const SizedBox.shrink()
+                    : IconButton(
+                        tooltip: 'Browse: places, dates, phones, albums',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.account_tree_rounded, color: Colors.white),
+                        onPressed: () => showPhotoNav(context),
+                      ),
+              ),
               IconButton(
                 tooltip: 'Filter: taken with, when, where',
                 visualDensity: VisualDensity.compact,
@@ -644,6 +673,25 @@ class _PhotosPageState extends State<PhotosPage> {
                       ),
                 ]),
               ),
+            // picked in the Photos browser (left side / Browse)
+            ListenableBuilder(
+              listenable: PhotoNav.I,
+              builder: (_, __) => !PhotoNav.I.any
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: InputChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.account_tree_rounded, size: 16),
+                          label: Text(PhotoNav.I.label),
+                          onPressed: () => showPhotoNav(context),
+                          onDeleted: PhotoNav.I.clear,
+                        ),
+                      ),
+                    ),
+            ),
             // filters in use: tap ✕ to clear one
             if (_nFilters > 0) ...[
               const SizedBox(height: 6),

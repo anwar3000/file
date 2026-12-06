@@ -1346,6 +1346,11 @@ try {
         $devWant = param('device'); $devCount = [];
         $catWant = param('cat'); $catCount = ['camera' => 0, 'screenshot' => 0, 'received' => 0, 'other' => 0];
         $from = (int)param('from'); $to = (int)param('to');   // date taken range (unix seconds), 0 = open
+        $brandWant = param('brand');                            // Apple, Samsung … (every model)
+        $placeWant = mb_strtolower(param('place'));             // a town, state or country
+        $wantFacets = param('facets') === '1' && $offset === 0;
+        $fac = ['years' => [], 'devices' => [], 'places' => []];
+        $plc = ($placeWant !== '' || $wantFacets) ? places_load($u) : [];
         if ($rel === '*backups') {
             // the photo library: every phone's backup, camera imports, phone folders found on the drives, folders added to Photos
             $roots = photo_roots($u);
@@ -1379,8 +1384,32 @@ try {
                     $dev = (string)($idxs[$dp][$ir][4] ?? media_device_from_path($ir));
                 } else $tk = media_date($pn, $mt);
                 if ($dev === '') $dev = 'Unknown';
+                $rrel = $baseRel . substr($pn, strlen($base));
+                $cat = media_category($rrel, $dev);
+                if ($wantFacets && ($catWant === '' || $cat === $catWant)) {
+                    // the side browser: year → month → day, brand → model, country → state → town (before the date / phone / place filters)
+                    $y = date('Y', $tk); $mo = date('Y-m', $tk); $dy = date('Y-m-d', $tk);
+                    $fac['years'][$y]['n'] = ($fac['years'][$y]['n'] ?? 0) + 1;
+                    $fac['years'][$y]['m'][$mo]['n'] = ($fac['years'][$y]['m'][$mo]['n'] ?? 0) + 1;
+                    $fac['years'][$y]['m'][$mo]['d'][$dy] = ($fac['years'][$y]['m'][$mo]['d'][$dy] ?? 0) + 1;
+                    $br = device_brand($dev);
+                    $fac['devices'][$br]['n'] = ($fac['devices'][$br]['n'] ?? 0) + 1;
+                    $fac['devices'][$br]['m'][$dev] = ($fac['devices'][$br]['m'][$dev] ?? 0) + 1;
+                    $px = $plc[$rrel] ?? null;
+                    if ($px && count($px) >= 6) $px = array_map(function ($v) { return is_string($v) ? trim($v) : $v; }, $px);
+                    if ($px && count($px) >= 6 && $px[5] !== '') {
+                        $fac['places'][$px[5]]['n'] = ($fac['places'][$px[5]]['n'] ?? 0) + 1;
+                        $st = $px[4] !== '' ? $px[4] : $px[5];
+                        $fac['places'][$px[5]]['s'][$st]['n'] = ($fac['places'][$px[5]]['s'][$st]['n'] ?? 0) + 1;
+                        if ($px[3] !== '') $fac['places'][$px[5]]['s'][$st]['t'][$px[3]] = ($fac['places'][$px[5]]['s'][$st]['t'][$px[3]] ?? 0) + 1;
+                    }
+                }
                 if (($from && $tk < $from) || ($to && $tk > $to)) continue;
-                $cat = media_category($baseRel . substr($pn, strlen($base)), $dev);
+                if ($placeWant !== '') {
+                    $px = $plc[$rrel] ?? null;
+                    if (!$px || count($px) < 6 || !in_array($placeWant, [mb_strtolower(trim($px[3])), mb_strtolower(trim($px[4])), mb_strtolower(trim($px[5]))], true)) continue;
+                }
+                if ($brandWant !== '' && device_brand($dev) !== $brandWant) continue;
                 $catCount[$cat]++;
                 if ($catWant !== '' && $cat !== $catWant) continue;
                 $devCount[$dev] = ($devCount[$dev] ?? 0) + 1;
@@ -1402,7 +1431,19 @@ try {
             $page[] = item_info($x[1], basename($x[1]), dirname($r)) + ['taken' => $x[0], 'device' => $x[4]];
         }
         arsort($devCount);
-        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page), 'devices' => $devCount, 'cats' => $catCount]);
+        $out = ['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page), 'devices' => $devCount, 'cats' => $catCount];
+        if ($wantFacets) {
+            krsort($fac['years']);
+            foreach ($fac['years'] as &$yy) { krsort($yy['m']); foreach ($yy['m'] as &$mm) krsort($mm['d']); unset($mm); } unset($yy);
+            uasort($fac['devices'], function ($a, $b) { return $b['n'] <=> $a['n']; });
+            foreach ($fac['devices'] as &$bb) arsort($bb['m']); unset($bb);
+            uasort($fac['places'], function ($a, $b) { return $b['n'] <=> $a['n']; });
+            $towns = [];
+            foreach ($fac['places'] as &$cc) { uasort($cc['s'], function ($a, $b) { return $b['n'] <=> $a['n']; }); foreach ($cc['s'] as &$ss) { arsort($ss['t']); foreach ($ss['t'] as $t => $_) $towns[] = $t; } unset($ss); } unset($cc);
+            $out['facets'] = $fac;
+            $out['aka'] = (object)array_filter(geo_aka(array_values(array_unique($towns))));   // other names, so "Trivandrum" finds Thiruvananthapuram
+        }
+        json_out($out);
 
     case 'organize_backup':
         // Camera Backup/<phone>/<YYYY-MM>/file  ->  Camera Backup/<phone>/<Photos|Videos>/<YYYY-MM>/file

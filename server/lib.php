@@ -2401,3 +2401,39 @@ function org_spawn($u, $mode, $drive = '') {
     $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/organize.php') . ' ' . implode(' ', array_map('escapeshellarg', [$u['name'], $mode, $drive]));
     shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null &');
 }
+
+/** "iPhone 13" → Apple, "Pixel 8 Pro" → Google, "Samsung Galaxy Z Fold7" → Samsung, "DJI Osmo" → DJI */
+function device_brand($dev) {
+    if ($dev === '' || $dev === 'Unknown') return 'Unknown';
+    $l = strtolower($dev);
+    foreach (['iphone' => 'Apple', 'ipad' => 'Apple', 'apple' => 'Apple', 'pixel' => 'Google', 'galaxy' => 'Samsung', 'samsung' => 'Samsung', 'fold' => 'Samsung',
+              'flip' => 'Samsung', 'sm-' => 'Samsung', 'redmi' => 'Xiaomi', 'xiaomi' => 'Xiaomi', 'poco' => 'Xiaomi', 'dji' => 'DJI', 'osmo' => 'DJI', 'mavic' => 'DJI',
+              'gopro' => 'GoPro', 'insta360' => 'Insta360', 'oneplus' => 'OnePlus', 'oppo' => 'Oppo', 'vivo' => 'Vivo', 'realme' => 'Realme', 'huawei' => 'Huawei',
+              'honor' => 'Honor', 'nokia' => 'Nokia', 'motorola' => 'Motorola', 'sony' => 'Sony', 'canon' => 'Canon', 'nikon' => 'Nikon', 'fujifilm' => 'Fujifilm',
+              'nothing' => 'Nothing'] as $k => $b) if (strpos($l, $k) !== false) return $b;
+    return 'Other';
+}
+/** other names of the cities your photos were taken in (Trivandrum = Thiruvananthapuram, Bombay = Mumbai …), from GeoNames */
+function geo_aka(array $names) {
+    $cf = SYS_DIR . '/geo/aka.json';
+    $c = is_file($cf) ? (json_decode((string)file_get_contents($cf), true) ?: []) : [];
+    $miss = array_values(array_filter($names, function ($n) use ($c) { return $n !== '' && !array_key_exists($n, $c); }));
+    if ($miss) {
+        $want = array_flip($miss);
+        foreach ($miss as $n) $c[$n] = [];
+        $h = @fopen(SYS_DIR . '/geo/cities.txt', 'r');
+        while ($h && ($l = fgets($h)) !== false) {
+            $x = explode("\t", $l, 5);
+            if (!isset($want[$x[1] ?? ''])) continue;
+            foreach (explode(',', $x[3] ?? '') as $a) {
+                $a = trim($a);
+                if ($a === '' || $a === $x[1] || !preg_match('/^[A-Za-z][A-Za-z .\'-]{2,30}$/', $a)) continue;
+                if (!in_array($a, $c[$x[1]], true) && count($c[$x[1]]) < 8) $c[$x[1]][] = $a;
+            }
+        }
+        if ($h) fclose($h);
+        @file_put_contents($cf, json_encode($c));
+    }
+    $out = []; foreach ($names as $n) $out[$n] = $c[$n] ?? [];
+    return $out;
+}
