@@ -98,7 +98,7 @@ class _PropsScreenState extends State<PropsScreen> {
 
   Future<void> _comparePhone() async {
     final root = phone!;
-    setState(() { local = null; localPhase = 'Reading /${widget.path} from Pi Cloud…'; toCopy = []; });
+    setState(() { local = null; localPhase = 'Getting the file list of /${widget.path} from Pi Cloud (big folders: up to a minute)…'; toCopy = []; });
     try {
       final txt = await Api.I.getText('name_sizes', {'path': widget.path});
       final cloud = <String>{};

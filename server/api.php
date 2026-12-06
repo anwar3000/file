@@ -1779,11 +1779,17 @@ try {
     case 'name_sizes':
         // every file in a folder as "lowercase name|size" lines — the phone compares a drive plugged into it with this
         $u = require_user();
-        $p = abs_path($u, clean_rel(param('path')));
+        $rel = clean_rel(param('path'));
+        $p = abs_path($u, $rel);
         if (!is_dir($p)) fail('Not a folder', 404);
         @set_time_limit(600);
-        proc_nice(10);
         header('Content-Type: text/plain; charset=utf-8');
+        header('X-Accel-Buffering: no');
+        // counted lately (Properties)? that list is sent straight away
+        $cached = props_file($rel, '') . '.names';
+        if (is_file($cached) && time() - filemtime($cached) < 6 * 3600 && param('fresh') !== '1') { readfile($cached); exit; }
+        while (ob_get_level()) ob_end_flush();
+        proc_nice(10);
         $stack = [$p]; $buf = '';
         while ($stack) {
             $d = array_pop($stack);
@@ -1793,7 +1799,7 @@ try {
                 if (is_link($x)) continue;
                 if (is_dir($x)) { $stack[] = $x; continue; }
                 $buf .= mb_strtolower($f) . '|' . @filesize($x) . "\n";
-                if (strlen($buf) > 65536) { echo $buf; $buf = ''; }
+                if (strlen($buf) > 65536) { echo $buf; $buf = ''; flush(); }
             }
         }
         echo $buf;

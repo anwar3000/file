@@ -32,9 +32,12 @@ $walk = function ($dir, $each) use ($skipName) {
 };
 $save();
 $n = 0; $al = strlen($a);
-$walk($a, function ($p, $f) use (&$r, &$n, $save) {
+// the name + size list is kept too: a phone comparing its own drive with this folder gets it at once
+$names = @fopen($out . '.names.tmp', 'wb');
+$walk($a, function ($p, $f) use (&$r, &$n, $save, $names) {
     if ($f === null) { $r['folders']++; return; }
     $s = (float)@filesize($p); $m = (int)@filemtime($p);
+    if ($names) fwrite($names, mb_strtolower($f) . '|' . (int)$s . "\n");
     $r['files']++; $r['bytes'] += $s;
     $k = imp_kind($f);
     if ($k === 'image') { $r['photos']++; $r['pbytes'] += $s; } elseif ($k === 'video') { $r['videos']++; $r['vbytes'] += $s; } else { $r['others']++; $r['obytes'] += $s; }
@@ -43,6 +46,7 @@ $walk($a, function ($p, $f) use (&$r, &$n, $save) {
     if ($m > 0) { if (!$r['oldest'] || $m < $r['oldest']) $r['oldest'] = $m; if ($m > $r['newest']) $r['newest'] = $m; }
     if ((++$n % 3000) === 0) { $r['phase'] = 'Counting… ' . number_format($r['files']); $save(); }
 });
+if ($names) { fclose($names); @rename($out . '.names.tmp', props_file($rel, '') . '.names'); }
 arsort($r['types']); $r['types'] = array_slice($r['types'], 0, 12, true);
 if ($cmp !== '') {
     $b = resolve($u, $cmp);
