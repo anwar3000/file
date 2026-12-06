@@ -890,8 +890,41 @@ try {
         $u = require_user();
         $desc = trim(param('desc'));
         if ($desc === '') fail('Describe the reel');
-        $p = reel_plan($u, $desc, ['len' => param('len'), 'mood' => param('mood'), 'format' => param('format')]);
+        $opt = ['len' => param('len'), 'mood' => param('mood'), 'format' => param('format')];
+        $p = null; $why = '';
+        try { $p = reel_plan($u, $desc, $opt); } catch (Exception $e) { $why = $e->getMessage(); }
+        // with AI vision on: the AI reads the request and picks the moments; the word-matching plan is the fallback
+        if (ai_ready() && param('ai', '1') !== '0') {
+            if (!reel_load($u, 'index.json')) fail('Nothing studied yet: tap "Study my videos" first');
+            $base = $p ?: ['id' => '', 'title' => ucfirst(trim(mb_substr($desc, 0, 40))), 'desc' => $desc, 'format' => $opt['format'] ?: '9:16', 'mood' => 'normal',
+                'fit' => 'blur', 'fade' => true, 'clips' => [], 'music' => '', 'origVol' => 1.0, 'musicVol' => 0.0, 'titleText' => '', 'matched' => [], 'looked' => [], 'length' => (float)($opt['len'] ?: 30)];
+            try { $p = reel_plan_ai($u, $desc, $opt, $base); }
+            catch (Exception $e) { if ($p) $p['note'] = 'AI could not plan this one (' . $e->getMessage() . ') — picked by matching words instead.'; else fail('AI: ' . $e->getMessage()); }
+        }
+        if (!$p) fail($why ?: 'Nothing found');
         json_out(['reel' => reel_with_urls($u, $p)]);
+    case 'ai_get':
+        // AI vision settings (the key is never sent back, only whether it is set)
+        $u = require_user();
+        $c = ai_cfg();
+        json_out(['on' => !empty($c['on']), 'hasKey' => $c['key'] !== '', 'keyEnd' => $c['key'] !== '' ? substr($c['key'], -4) : '', 'vision' => $c['vision'], 'planner' => $c['planner'],
+                  'calls' => $c['calls'], 'in' => $c['in'], 'out' => $c['out'], 'admin' => !empty($u['admin'])]);
+    case 'ai_set':
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $c = load_json('ai.json');
+        $k = trim(param('key'));
+        if ($k !== '') { if (!preg_match('/^sk-[A-Za-z0-9_\-]{20,}$/', $k)) fail('That does not look like an Anthropic API key (it starts with sk-)'); $c['key'] = $k; }
+        if (param('forget') === '1') $c['key'] = '';
+        $c['on'] = param('on') === '1';
+        save_json('ai.json', $c);
+        @chmod(SYS_DIR . '/ai.json', 0600);
+        if ($k !== '' || param('test') === '1') {
+            try { $t = ai_call([['type' => 'text', 'text' => 'Reply with the single word OK.']], 'Be brief.', ai_cfg()['vision'], 10); }
+            catch (Exception $e) { fail('Saved, but the test failed: ' . $e->getMessage()); }
+        }
+        json_out(['ok' => true]);
+
     case 'reel_save':
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);

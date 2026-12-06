@@ -218,7 +218,7 @@ const REEL_STOP = ['a', 'an', 'the', 'and', 'or', 'of', 'my', 'me', 'make', 'cre
 function reel_plan($u, $desc, array $opt = []) {
     $idx = reel_load($u, 'index.json');
     $mine = reel_load($u, 'tags.json');
-    if (!$idx) fail('Nothing studied yet: tap "Study my videos" first');
+    if (!$idx) throw new Exception('Nothing studied yet: tap "Study my videos" first');
     $d = mb_strtolower($desc);
     // length
     $len = 30;
@@ -297,7 +297,7 @@ function reel_plan($u, $desc, array $opt = []) {
             }
         }
     }
-    if (!$cand) fail($want ? 'No studied videos match "' . implode(', ', $want) . '"' . ($from ? ' in that time' : '') . '. Try other words, or add tags to your videos.' : 'No videos found for that time');
+    if (!$cand) throw new Exception($want ? 'No studied videos match "' . implode(', ', $want) . '"' . ($from ? ' in that time' : '') . '. Try other words, or add tags to your videos.' : 'No videos found for that time');
     usort($cand, function ($a, $b) { return $b['score'] <=> $a['score']; });
     // pick: best first, at most 3 moments per video (spread), until the length is filled
     $per = []; $pick = []; $total = 0; $used = [];
@@ -379,4 +379,120 @@ function reel_out_dir($u) {
         if ($a !== null && (is_dir($a) || @mkdir($a, 0775, true))) return ["$dn/Reels", $a];
     }
     fail('No drive to save the reel on');
+}
+
+// ---------------------------------------------------------------- AI vision (optional, needs an Anthropic API key) ----
+function ai_cfg() { return load_json('ai.json') + ['key' => '', 'on' => false, 'vision' => 'claude-haiku-5-5', 'planner' => 'claude-sonnet-5-5', 'calls' => 0, 'in' => 0, 'out' => 0]; }
+function ai_ready() { $c = ai_cfg(); return !empty($c['on']) && $c['key'] !== ''; }
+/** one request to Claude; returns the text, or throws */
+function ai_call(array $content, $system, $model, $maxTokens = 1200) {
+    $c = ai_cfg();
+    if ($c['key'] === '') throw new Exception('No AI key');
+    $body = json_encode(['model' => $model, 'max_tokens' => $maxTokens, 'system' => $system, 'messages' => [['role' => 'user', 'content' => $content]]]);
+    $ch = curl_init('https://api.anthropic.com/v1/messages');
+    curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 120,
+        CURLOPT_HTTPHEADER => ['content-type: application/json', 'x-api-key: ' . $c['key'], 'anthropic-version: 2023-06-01']]);
+    $r = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
+    if ($r === false) throw new Exception('Cannot reach the AI service: ' . $err);
+    $j = json_decode($r, true);
+    if ($code !== 200) throw new Exception('AI service: ' . ($j['error']['message'] ?? "HTTP $code"));
+    // usage, so the cost can be shown
+    $c2 = load_json('ai.json'); $c2['calls'] = ($c2['calls'] ?? 0) + 1;
+    $c2['in'] = ($c2['in'] ?? 0) + (int)($j['usage']['input_tokens'] ?? 0); $c2['out'] = ($c2['out'] ?? 0) + (int)($j['usage']['output_tokens'] ?? 0);
+    save_json('ai.json', $c2);
+    $t = ''; foreach ($j['content'] ?? [] as $b) if (($b['type'] ?? '') === 'text') $t .= $b['text'];
+    return $t;
+}
+/** the first {...} in a reply */
+function ai_json($t) {
+    if (preg_match('/\{.*\}/s', $t, $m)) { $j = json_decode($m[0], true); if (is_array($j)) return $j; }
+    return null;
+}
+/** look at a video: up to 4 frames from its best moments → what is in it, tags, and how good each moment looks */
+function reel_ai_look($abs, array $v) {
+    $ff = ffmpeg_bin(); if ($ff === '' || empty($v['segs'])) return null;
+    $order = array_keys($v['segs']);
+    usort($order, function ($a, $b) use ($v) { return $v['segs'][$b]['q'] <=> $v['segs'][$a]['q']; });
+    $pick = array_slice($order, 0, 4); sort($pick);
+    $content = []; $tmp = sys_get_temp_dir() . '/reelai-' . getmypid();
+    foreach ($pick as $k => $i) {
+        $s = $v['segs'][$i]; $f = "$tmp-$k.jpg";
+        @shell_exec(escapeshellarg($ff) . ' -nostdin -loglevel error -threads 1 -ss ' . sprintf('%.2f', ($s['s'] + $s['e']) / 2) . ' -i ' . escapeshellarg($abs)
+            . ' -frames:v 1 -vf scale=512:-2 -q:v 5 -y ' . escapeshellarg($f) . ' 2>/dev/null');
+        if (!is_file($f)) continue;
+        $content[] = ['type' => 'text', 'text' => "Moment $i (" . round($s['s'], 1) . 's–' . round($s['e'], 1) . 's):'];
+        $content[] = ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => 'image/jpeg', 'data' => base64_encode((string)file_get_contents($f))]];
+        @unlink($f);
+    }
+    if (!$content) return null;
+    $content[] = ['type' => 'text', 'text' => 'These are frames from one video' . (!empty($v['make']) ? ' shot with ' . $v['make'] : '') . '. Reply with JSON only: '
+        . '{"summary":"one short sentence of what the video shows","tags":["up to 12 lowercase words: subjects, place type, activity, mood, e.g. car, drone, beach, sunset, city, food, family, road, mountains"],'
+        . '"moments":{"<moment number>":{"label":"2-5 words","good":0-10}}}. "good" = how nice the moment would look in a social-media reel (sharp, well lit, interesting).'];
+    try {
+        $j = ai_json(ai_call($content, 'You label video frames for a personal video library. Be concrete and brief. JSON only.', ai_cfg()['vision'], 500));
+    } catch (Exception $e) { return ['error' => $e->getMessage()]; }
+    if (!$j) return null;
+    $tags = array_values(array_unique(array_filter(array_map(function ($x) { return mb_strtolower(trim((string)$x)); }, (array)($j['tags'] ?? [])))));
+    return ['summary' => mb_substr((string)($j['summary'] ?? ''), 0, 200), 'tags' => array_slice($tags, 0, 12), 'moments' => (array)($j['moments'] ?? []), 'at' => time()];
+}
+/** put what the AI saw into the video's tags and moment scores */
+function reel_ai_apply(array &$v, array $ai) {
+    $v['ai'] = $ai;
+    if (!empty($ai['tags'])) $v['tags'] = array_values(array_unique(array_merge($v['tags'] ?? [], $ai['tags'])));
+    foreach ((array)($ai['moments'] ?? []) as $i => $m) {
+        if (!isset($v['segs'][(int)$i])) continue;
+        $g = max(0, min(10, (float)($m['good'] ?? 5)));
+        $v['segs'][(int)$i]['label'] = mb_substr((string)($m['label'] ?? ''), 0, 40);
+        $v['segs'][(int)$i]['q'] = round(($v['segs'][(int)$i]['q'] ?? 0.5) * 0.4 + $g / 10 * 1.2, 3);
+    }
+}
+
+/** describe the reel → the AI picks the videos and moments from what it knows about each one */
+function reel_plan_ai($u, $desc, array $opt, array $base) {
+    $idx = reel_load($u, 'index.json');
+    // the catalogue: recent videos first, AI-studied ones preferred; at most 260 lines
+    $list = [];
+    foreach ($idx as $rel => $v) $list[] = [$rel, $v['created'] ?: ($v['mtime'] ?? 0), $v];
+    usort($list, function ($a, $b) { return $b[1] <=> $a[1]; });
+    $words = reel_words($desc);
+    $score = function ($x) use ($words) { $t = implode(' ', array_merge($x[2]['tags'] ?? [], [$x[2]['ai']['summary'] ?? '', $x[0]])); $h = 0; foreach ($words as $w) if (mb_strlen($w) > 2 && stripos($t, $w) !== false) $h++; return $h; };
+    usort($list, function ($a, $b) use ($score) { return [$score($b), !empty($b[2]['ai']), $b[1]] <=> [$score($a), !empty($a[2]['ai']), $a[1]]; });
+    $list = array_slice($list, 0, 260);
+    $lines = []; $refs = [];
+    foreach ($list as $n => [$rel, $when, $v]) {
+        $refs[$n] = $rel;
+        $m = [];
+        foreach ($v['segs'] ?? [] as $i => $s) if ($s['e'] - $s['s'] >= 1) $m[] = $i . ':' . round($s['s'], 1) . '-' . round($s['e'], 1) . 's q' . round($s['q'] ?? 0, 2) . (!empty($s['label']) ? ' "' . $s['label'] . '"' : '');
+        $lines[] = "V$n | " . date('Y-m-d H:i', $when) . ' | ' . ($v['make'] ?: '?') . ' | ' . basename(dirname($rel)) . '/' . basename($rel)
+            . ' | ' . ($v['ai']['summary'] ?? '') . ' | tags: ' . implode(',', array_slice($v['tags'] ?? [], 0, 14)) . ' | moments: ' . implode('; ', array_slice($m, 0, 10));
+    }
+    $music = array_keys(reel_load($u, 'music.json'));
+    $prompt = "Today is " . date('Y-m-d') . ". Make a short video reel for this request:\n\"$desc\"\n\n"
+        . "Wanted length: about " . round($base['length'] ?: 30) . " s unless the request says otherwise. Format: " . (($opt['format'] ?? '') ?: $base['format']) . ".\n"
+        . "Videos (V<number> | date | camera | folder/file | what is in it | tags | moments = index:start-end q(quality 0-1.5) \"label\"):\n" . implode("\n", $lines)
+        . ($music ? "\n\nMusic files: " . implode(' | ', array_slice($music, 0, 60)) : '')
+        . "\n\nPick the moments that fit the request best (right subject, place, time; good quality), in a nice story order. Each pick: 1.2-5 s from inside one moment. "
+        . 'Reply JSON only: {"title":"short title","format":"9:16|1:1|16:9","mood":"fast|normal|calm","music":"exact music file path from the list or empty",'
+        . '"picks":[{"v":number,"m":moment index,"len":seconds}],"note":"one sentence: what you chose and why"}';
+    $j = ai_json(ai_call([['type' => 'text', 'text' => $prompt]], 'You are a video editor who makes reels from a personal video library. Follow the request exactly. JSON only.', ai_cfg()['planner'], 2500));
+    if (!$j || empty($j['picks'])) throw new Exception('The AI found nothing that fits');
+    $pick = []; $total = 0;
+    foreach ($j['picks'] as $p) {
+        $rel = $refs[(int)($p['v'] ?? -1)] ?? null; if ($rel === null) continue;
+        $v = $idx[$rel]; $s = $v['segs'][(int)($p['m'] ?? -1)] ?? null; if (!$s) continue;
+        $room = $s['e'] - $s['s'] - 0.2; if ($room < 0.8) continue;
+        $l = max(0.8, min((float)($p['len'] ?? 2.5), $room, 6));
+        $start = $s['s'] + 0.1 + max(0, ($room - $l) / 2);
+        $pick[] = ['rel' => $rel, 'start' => round($start, 2), 'len' => round($l, 2), 'th' => $s['th'] ?? '', 'when' => $v['created'] ?: ($v['mtime'] ?? 0), 'dur' => $v['dur'], 'label' => $s['label'] ?? ''];
+        $total += $l;
+    }
+    if (!$pick) throw new Exception('The AI picks did not match any video');
+    $fmt = in_array($j['format'] ?? '', ['9:16', '1:1', '16:9'], true) ? $j['format'] : $base['format'];
+    if (!empty($opt['format'])) $fmt = $opt['format'];
+    $mood = in_array($j['mood'] ?? '', ['fast', 'normal', 'calm'], true) ? $j['mood'] : $base['mood'];
+    $mus = in_array($j['music'] ?? '', $music, true) ? $j['music'] : $base['music'];
+    $title = trim((string)($j['title'] ?? '')) ?: $base['title'];
+    return array_merge($base, ['title' => $title, 'titleText' => $base['titleText'] ?: $title, 'format' => $fmt, 'mood' => $mood, 'fade' => $mood !== 'fast',
+        'clips' => $pick, 'music' => $mus, 'origVol' => $mus === '' ? 1.0 : 0.3, 'musicVol' => $mus !== '' ? 0.9 : 0.0,
+        'length' => round($total, 1), 'ai' => 1, 'note' => mb_substr((string)($j['note'] ?? ''), 0, 300)]);
 }

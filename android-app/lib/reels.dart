@@ -228,6 +228,7 @@ class _ReelsPageState extends State<ReelsPage> {
                   const Card(color: Color(0xFFFFF7ED), child: Padding(padding: EdgeInsets.all(12),
                       child: Text('The server needs ffmpeg: run  sudo bash pi-setup/install.sh', style: TextStyle(color: Color(0xFF9A3412))))),
                 _command(s),
+                _aiCard(),
                 _studyCard(s),
                 _reels(s),
               ],
@@ -340,6 +341,59 @@ class _ReelsPageState extends State<ReelsPage> {
       );
 
   // ---------- study ----------
+  // ---------- AI vision ----------
+  Map<String, dynamic>? ai;
+  Future<void> _aiLoad() async { try { final j = await Api.I.get('ai_get'); if (mounted) setState(() => ai = j); } catch (_) {} }
+
+  Future<void> _aiSetup() async {
+    final key = TextEditingController();
+    var on = ai?['on'] == true || ai?['hasKey'] != true;
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, ss) => AlertDialog(
+      title: const Text('AI vision'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('With AI vision, Pi Cloud looks at a few frames of every video (what is in it: car, drone, beach, people, food …, and which moments look best), '
+            'and an AI editor reads your description and picks the moments.\n\n'
+            'It needs your own Anthropic API key (console.anthropic.com → API keys). Only small preview frames and the video list are sent — never whole videos. '
+            'Anthropic charges a small amount per request (see console.anthropic.com for prices and usage).'),
+        const SizedBox(height: 12),
+        TextField(controller: key, obscureText: true, decoration: InputDecoration(
+            labelText: ai?['hasKey'] == true ? 'New key (ends …${ai?['keyEnd']}; empty = keep)' : 'API key (sk-ant-…)', border: const OutlineInputBorder(), isDense: true)),
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: on, onChanged: (v) => ss(() => on = v), title: const Text('Use AI vision')),
+      ])),
+      actions: [
+        if (ai?['hasKey'] == true) TextButton(onPressed: () async {
+          final sure = await showDialog<bool>(context: c, builder: (d) => AlertDialog(title: const Text('Remove the AI key?'), content: const Text('AI vision stops until you add a key again. What was already learned stays.'),
+              actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Remove'))]));
+          if (sure == true) { try { await Api.I.post('ai_set', {'forget': '1', 'on': '0'}); } catch (_) {} if (c.mounted) Navigator.pop(c, false); _aiLoad(); }
+        }, child: const Text('Remove key')),
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save & test')),
+      ],
+    )));
+    if (ok != true) return;
+    try {
+      await Api.I.post('ai_set', {'key': key.text.trim(), 'on': on ? '1' : '0', 'test': '1'}, const Duration(seconds: 60));
+      _snack(on ? 'AI vision is on — tap “Re-check for new videos” to let it look at your videos' : 'Saved');
+    } on ApiError catch (e) { _snack(e.message); } catch (e) { _snack('$e'); }
+    _aiLoad();
+  }
+
+  Widget _aiCard() {
+    if (ai == null) { _aiLoad(); return const SizedBox.shrink(); }
+    final on = ai!['on'] == true && ai!['hasKey'] == true;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        leading: Icon(Icons.auto_awesome_rounded, color: on ? Colors.amber : Colors.grey),
+        title: Text(on ? 'AI vision is on' : 'AI vision is off', style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text(on
+            ? 'Sees what is in your videos and picks the moments for your description · ${ai!['calls']} requests so far (see usage at console.anthropic.com)'
+            : 'Turn on to let AI see what is in your videos (car, drone, beach, people …) and edit the reel from your description.'),
+        trailing: ai!['admin'] == true ? TextButton(onPressed: _aiSetup, child: Text(on ? 'Settings' : 'Turn on')) : null,
+      ),
+    );
+  }
+
   Widget _studyCard(Map<String, dynamic> s) {
     final j = s['study'] is Map ? Map<String, dynamic>.from(s['study']) : <String, dynamic>{};
     final running = j['running'] == true;
@@ -726,7 +780,16 @@ class _ReelEditorState extends State<ReelEditor> {
                 padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                 child: Text('“${r['desc']}”', style: const TextStyle(fontStyle: FontStyle.italic, color: Colors.grey)),
               ),
-            if ((r['looked'] as List? ?? []).isNotEmpty)
+            if ((r['note'] ?? '') != '')
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(r['ai'] == 1 ? Icons.auto_awesome_rounded : Icons.info_outline_rounded, size: 16, color: Colors.amber),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('${r['note']}', style: const TextStyle(fontSize: 12.5))),
+                ]),
+              ),
+            if (r['ai'] != 1 && (r['looked'] as List? ?? []).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                 child: Text('Looked for: ${(r['looked'] as List).join(', ')}  ·  mood ${r['mood']}', style: const TextStyle(fontSize: 12, color: Colors.grey)),

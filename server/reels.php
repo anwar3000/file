@@ -25,12 +25,16 @@ if ($mode === 'study') {
     list($vids, $music) = reel_scan($u, $only);
     if (!$only) reel_save($u, 'music.json', $music);
     $idx = reel_load($u, 'index.json');
+    $ai = ai_ready(); $aiErr = '';
     if (!$only) foreach (array_keys($idx) as $r) if (!isset($vids[$r])) unset($idx[$r]); // gone
     // newest first, so recent trips are ready soonest
     $todo = [];
     foreach ($vids as $r => $a) {
         $st = @stat($a); if (!$st) continue;
-        if (isset($idx[$r]) && ($idx[$r]['size'] ?? 0) == $st['size'] && ($idx[$r]['mtime'] ?? 0) == $st['mtime']) continue;
+        if (isset($idx[$r]) && ($idx[$r]['size'] ?? 0) == $st['size'] && ($idx[$r]['mtime'] ?? 0) == $st['mtime']) {
+            if ($ai && empty($idx[$r]['ai']['summary']) && empty($idx[$r]['ai']['error'])) $todo[$r] = $st['mtime'];   // studied before AI was on: only the AI look
+            continue;
+        }
         $todo[$r] = $st['mtime'];
     }
     arsort($todo);
@@ -39,13 +43,24 @@ if ($mode === 'study') {
     foreach ($todo as $r => $mt) {
         if (is_file("$dir/stop")) { @unlink("$dir/stop"); $job['phase'] = 'Stopped — what was studied is kept'; break; }
         $job['current'] = basename($r); $save(); $act();
-        $v = reel_study_one($u, $vids[$r], $r);
-        if ($v) { $idx[$r] = $v; $job['new']++; }
+        $st = @stat($vids[$r]);
+        $fresh = !(isset($idx[$r]) && ($idx[$r]['size'] ?? 0) == ($st['size'] ?? -1) && ($idx[$r]['mtime'] ?? 0) == ($st['mtime'] ?? -1));
+        $v = $fresh ? reel_study_one($u, $vids[$r], $r) : $idx[$r];
+        // AI vision: what is in it, and which moments look best
+        if ($v && $ai && $aiErr === '') {
+            $job['phase'] = 'Studying · AI looking'; 
+            $look = reel_ai_look($vids[$r], $v);
+            if ($look && !empty($look['error'])) { if (preg_match('/key|auth|credit|billing|permission|401|403/i', $look['error'])) $aiErr = $look['error']; $v['ai'] = ['error' => $look['error']]; }
+            elseif ($look) { reel_ai_apply($v, $look); $job['ai'] = ($job['ai'] ?? 0) + 1; }
+            $job['phase'] = 'Studying';
+        }
+        if ($v) { $idx[$r] = $v; if ($fresh) $job['new']++; }
         $job['done']++;
         if (++$n % 5 === 0) reel_save($u, 'index.json', $idx);
     }
     reel_save($u, 'index.json', $idx);
     if ($job['phase'] === 'Studying' || $job['phase'] === 'Up to date') $job['phase'] = 'Ready · ' . count($idx) . ' videos studied';
+    if ($aiErr !== '') $job['phase'] .= ' · AI stopped: ' . $aiErr;
     $job['finished'] = time(); $job['current'] = ''; $save();
     act_end('reelstudy-' . $u['name']);
     hist_add(['user' => $u['name'], 'kind' => 'reels', 'label' => 'Studied ' . $job['new'] . ' videos for reels', 'files' => $job['new'], 'ok' => 1]);
