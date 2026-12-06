@@ -34,6 +34,18 @@ curl -fsSL -o docker-compose.yml https://github.com/immich-app/immich/releases/l
 sed -i "s#^UPLOAD_LOCATION=.*#UPLOAD_LOCATION=$UP#; s#^DB_DATA_LOCATION=.*#DB_DATA_LOCATION=$D/postgres#" .env
 grep -q '^TZ=' .env || echo "TZ=$(cat /etc/timezone 2>/dev/null || echo UTC)" >> .env
 
+# thumbnails on the fast internal NVMe (scrolling is much quicker); big video previews stay on the HDD.
+# Inside the container the upload folder is wherever the official compose file puts ${UPLOAD_LOCATION}.
+CT=$(grep -oE '\$\{UPLOAD_LOCATION\}:[^ "'"'"']+' docker-compose.yml | head -1 | cut -d: -f2)
+[ -n "$CT" ] || CT=/data
+mkdir -p $D/thumbs
+if [ -d "$UP/thumbs" ] && [ -z "$(ls -A $D/thumbs 2>/dev/null)" ]; then
+  echo "Moving the thumbnails Immich already made to the NVMe ($D/thumbs)…"
+  docker compose stop >/dev/null 2>&1 || true
+  cp -a "$UP/thumbs/." $D/thumbs/ && rm -rf "$UP/thumbs" && echo "  done"
+fi
+mkdir -p "$UP/thumbs"   # stays empty: the NVMe folder is mounted over it
+
 # your drives, read-only, at the same paths as on the server (so the paths Pi Cloud shows work in Immich too);
 # leave CPU for Pi Cloud: Immich gets at most 3/4 of the cores, low priority
 N=$(nproc); LIM=$(( N > 2 ? N * 3 / 4 : 1 ))
@@ -54,6 +66,7 @@ services:
         read_only: true
         bind: { propagation: rslave }
       - /srv/picloud/files:/srv/picloud/files:ro
+      - $D/thumbs:$CT/thumbs
   immich-machine-learning:
     cpu_shares: 256
     cpus: $LIM
