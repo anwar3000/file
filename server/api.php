@@ -1312,11 +1312,8 @@ try {
         $roots = [];
         $devWant = param('device'); $devCount = [];
         if ($rel === '*backups') {
-            // every phone's backup and every camera import, on every drive
-            foreach (user_drives($u) as $dn => $d) {
-                if (drive_unmounted($d)) continue;
-                foreach (['Camera Backup', 'Camera Import'] as $f) { $a = drive_root($u, $d) . "/$f"; if (is_dir($a)) $roots["$dn/$f"] = $a; }
-            }
+            // the photo library: every phone's backup, camera imports, phone folders found on the drives, folders added to Photos
+            $roots = photo_roots($u);
             $rel = '';
         } elseif ($rel === '') { foreach (user_drives($u) as $dn => $d) if (!drive_unmounted($d)) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
@@ -1707,6 +1704,17 @@ try {
         $out = [];
         foreach ($list as $a) { unset($a['_k']); if ($all || !$a['hidden']) $out[] = $a; }
         json_out(['albums' => $out, 'hiddenCount' => count(array_filter($list, function ($a) { return $a['hidden']; }))]);
+
+    case 'photo_folders':
+        // folders shown in Photos: found ones + the ones you added; POST add / remove = one folder
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $l = photo_folders($u); $add = clean_rel(param('add')); $rm = clean_rel(param('remove'));
+            if ($add !== '') { if (!is_dir(abs_path($u, $add))) fail('Not a folder'); $l[] = $add; }
+            if ($rm !== '') $l = array_values(array_filter($l, function ($x) use ($rm) { return $x !== $rm; }));
+            photo_folders_put($u, $l);
+        }
+        json_out(['mine' => photo_folders($u), 'all' => array_keys(photo_roots($u))]);
 
     case 'album_arrange':
         // order: album ids in the order to show them;  hidden: album ids to hide (the photos are not touched)

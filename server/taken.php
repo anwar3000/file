@@ -3,6 +3,7 @@
 // Run nightly and after imports, low priority:   php taken.php
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit; }
 require __DIR__ . '/lib.php';
+@mkdir(SYS_DIR . '/autoalbums', 0775, true); @touch(SYS_DIR . '/autoalbums/.stale');
 @set_time_limit(0);
 $fh = fopen(taken_dir() . '/run.lock', 'c');
 if (!$fh || !flock($fh, LOCK_EX | LOCK_NB)) exit;                // already running

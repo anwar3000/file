@@ -5,6 +5,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'main.dart' show FolderPicker;
 import 'fileinfo.dart';
 import 'albums.dart';
 import 'backup.dart';
@@ -121,6 +122,60 @@ class _PhotosPageState extends State<PhotosPage> {
     if (d == null) return;
     final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a));
     UploadCenter.I.addFiles(jobs);
+  }
+
+  /// which folders Photos shows: found automatically (DCIM, Pictures, WhatsApp …) + the ones you added
+  Future<void> _photoFolders() async {
+    Map<String, dynamic> j;
+    try { j = await Api.I.get('photo_folders'); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); return; }
+    if (!mounted) return;
+    var all = ((j['all'] as List?) ?? const []).map((e) => '$e').toList();
+    var mine = ((j['mine'] as List?) ?? const []).map((e) => '$e').toSet();
+    var changed = false;
+    await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => StatefulBuilder(builder: (c, ss) {
+      Future<void> post(Map<String, String> body) async {
+        try {
+          final r = await Api.I.post('photo_folders', body);
+          ss(() { all = ((r['all'] as List?) ?? const []).map((e) => '$e').toList(); mine = ((r['mine'] as List?) ?? const []).map((e) => '$e').toSet(); });
+          changed = true;
+        } catch (e) { if (c.mounted) ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text('$e'))); }
+      }
+      return SafeArea(child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .8),
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text('Photo folders', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+          const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('“My photos” and the albums show these folders. Phone and camera folders (DCIM, Pictures, WhatsApp, Camera Backup …) are found by themselves.')),
+          for (final f in all)
+            ListTile(
+              dense: true,
+              leading: Icon(mine.contains(f) ? Icons.push_pin_rounded : Icons.auto_awesome_rounded, size: 20),
+              title: Text(f.split('/').last), subtitle: Text('/$f'),
+              trailing: mine.contains(f)
+                  ? IconButton(tooltip: 'Take out of Photos', icon: const Icon(Icons.remove_circle_outline), onPressed: () async {
+                      final ok = await showDialog<bool>(context: c, builder: (d) => AlertDialog(
+                        title: const Text('Take this folder out of Photos?'),
+                        content: Text('/$f will no longer show in My photos. Nothing is deleted.'),
+                        actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Take out'))],
+                      ));
+                      if (ok == true) post({'remove': f});
+                    })
+                  : const Text('found', style: TextStyle(fontSize: 12, color: Colors.grey)),
+            ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: FilledButton.icon(
+              icon: const Icon(Icons.create_new_folder_rounded),
+              label: const Text('Add a folder…'),
+              onPressed: () async {
+                final f = await showDialog<String>(context: c, builder: (_) => const FolderPicker(start: '', title: 'Show this folder in Photos'));
+                if (f != null && f.isNotEmpty) post({'add': f});
+              },
+            ),
+          ),
+        ]),
+      ));
+    }));
+    if (changed) _reload();
   }
 
   Future<void> _organize() async {
@@ -326,12 +381,15 @@ class _PhotosPageState extends State<PhotosPage> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
                 padding: EdgeInsets.zero,
-                onSelected: (v) => v == 'albums'
+                onSelected: (v) => v == 'folders'
+                    ? _photoFolders()
+                    : v == 'albums'
                     ? Navigator.push(context, MaterialPageRoute(builder: (_) => const SortAlbumsScreen())).then((_) => _reload())
                     : v == 'set'
                         ? Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload())
                         : _organize(),
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'folders', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.folder_special_rounded), title: Text('Photo folders'))),
                   PopupMenuItem(value: 'set', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.tune_rounded), title: Text('Backup settings'))),
                   PopupMenuItem(value: 'albums', child: Text('Sort old backups into albums…')),
                   PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos')),
@@ -453,7 +511,7 @@ class _PhotosPageState extends State<PhotosPage> {
             ),
             const SizedBox(height: 8),
             Row(children: [
-              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('Camera backup'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
+              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('My photos'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
               const SizedBox(width: 8),
               ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
             ]),

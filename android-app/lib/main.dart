@@ -39,7 +39,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.65';
+const appVersion = '1.9.66';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -611,6 +611,11 @@ class FilesPageState extends State<FilesPage> {
                     final r = await Api.I.post('pub_add', {'path': it.path});
                     if (mounted) toast(context, r['on'] == true ? 'On the public page' : 'Added');
                   } catch (e) { if (mounted) toast(context, '$e'); }
+                }),
+            if (it.isDir) ListTile(leading: const Icon(Icons.photo_library_rounded), title: const Text('Show in Photos'), subtitle: const Text('Its photos & videos appear in My photos and albums'),
+                onTap: () async {
+                  Navigator.pop(c);
+                  try { await Api.I.post('photo_folders', {'add': it.path}); if (mounted) toast(context, 'Added to Photos'); } catch (e) { if (mounted) toast(context, '$e'); }
                 }),
             if (it.isDir) ListTile(leading: const Icon(Icons.content_copy_rounded), title: const Text('Find duplicates in this folder'),
                 onTap: () { Navigator.pop(c); Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: it.path))).then((_) => _load()); }),

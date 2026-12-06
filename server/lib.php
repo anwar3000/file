@@ -1228,32 +1228,86 @@ function albums_path_changed($u, $old, $new) {
 // Same album name from several phones / drives = one album. Always up to date; nothing to maintain.
 // Returns [lowercase name => ['name' => ..., 'items' => [rel => mtime]]]
 function auto_albums($u) {
+    // cached: walking the whole photo library is slow (cleared when photos arrive / every 10 minutes)
+    $cf = SYS_DIR . '/autoalbums/' . preg_replace('/[^a-z0-9_-]/i', '_', $u['name']) . '.json';
+    if (is_file($cf) && filemtime($cf) > time() - 600 && filemtime($cf) > (int)@filemtime(SYS_DIR . '/autoalbums/.stale')) {
+        $c = json_decode((string)file_get_contents($cf), true); if (is_array($c)) return $c;
+    }
     $out = [];
-    foreach (user_drives($u) as $dname => $d) {
-        if (!empty($d['usb']) || drive_unmounted($d)) continue;
-        $cb = resolve($u, "$dname/Camera Backup");
-        if ($cb === null || !is_dir($cb)) continue;
-        foreach (@scandir($cb) ?: [] as $phone) {
-            if ($phone[0] === '.' || !is_dir("$cb/$phone")) continue;
-            foreach (@scandir("$cb/$phone") ?: [] as $al) {
-                // old layouts are not albums: Photos / Videos / YYYY-MM
-                if ($al[0] === '.' || in_array($al, ['Photos', 'Videos'], true) || preg_match('/^\d{4}(-\d{2})?$/', $al)) continue;
-                $adir = "$cb/$phone/$al";
-                if (!is_dir($adir)) continue;
-                $k = mb_strtolower($al);
-                if (!isset($out[$k])) $out[$k] = ['name' => $al, 'items' => []];
-                $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($adir, FilesystemIterator::SKIP_DOTS),
-                    RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
-                foreach ($it as $f) {
-                    if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
-                    $rel = "$dname/Camera Backup/$phone/$al/" . substr($f->getPathname(), strlen($adir) + 1);
-                    $out[$k]['items'][$rel] = $f->getMTime();
-                }
-                if (!$out[$k]['items']) unset($out[$k]);
+    $skip = '/^(\d{4}(-\d{2})?|photos|videos|dcim|camera backup|camera import|\.thumbnails|thumbnails|cache|\.trash.*)$/i';
+    foreach (photo_roots($u) as $rel => $abs) {
+        $isBackup = preg_match('#/Camera (Backup|Import)$#', $rel);
+        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
+        $it->setMaxDepth(8);
+        foreach ($it as $f) {
+            if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+            $sub = substr($f->getPath(), strlen($abs) + 1);        // folders between the root and the file
+            if ($sub === false || $sub === '') { $name = basename($rel); }
+            else {
+                $parts = explode('/', $sub);
+                if ($isBackup) array_shift($parts);                // Camera Backup/<phone>/… : the phone is not an album
+                // the album is the deepest folder that is not a month / Photos / Videos folder
+                $name = '';
+                for ($k = count($parts) - 1; $k >= 0; $k--) if (!preg_match($skip, $parts[$k])) { $name = $parts[$k]; break; }
+                if ($name === '' && !$isBackup) $name = basename($rel);
             }
+            if ($name === '' || preg_match($skip, $name) || $name[0] === '.') continue;
+            $k = mb_strtolower($name);
+            if (!isset($out[$k])) $out[$k] = ['name' => $name, 'items' => []];
+            $out[$k]['items'][$rel . '/' . substr($f->getPathname(), strlen($abs) + 1)] = $f->getMTime();
         }
     }
+    foreach ($out as $k => $a) if (count($a['items']) < 2) unset($out[$k]);   // a single stray photo is not an album
+    if (!is_dir(dirname($cf))) @mkdir(dirname($cf), 0775, true);
+    @file_put_contents($cf, json_encode($out), LOCK_EX);
     return $out;
+}
+
+/** the photo library: Camera Backup + Camera Import on every drive, folders you added to Photos,
+ *  and phone / camera folders found on the drives (DCIM, Pictures, WhatsApp Images, Screenshots …) */
+function photo_roots($u) {
+    $roots = [];
+    $mine = photo_folders($u);
+    foreach (user_drives($u) as $dn => $d) {
+        if (!empty($d['usb']) || drive_unmounted($d)) continue;
+        $base = drive_root($u, $d);
+        foreach (['Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";
+        foreach (photo_found($dn, $base) as $r) $roots["$dn/$r"] = "$base/$r";
+    }
+    foreach ($mine as $r) { $a = resolve($u, $r); if ($a !== null && is_dir($a)) $roots[$r] = $a; }
+    // a folder inside another one is already covered
+    ksort($roots);
+    $out = [];
+    foreach ($roots as $r => $a) {
+        foreach ($out as $r2 => $_) if (strpos($r . '/', $r2 . '/') === 0) continue 2;
+        $out[$r] = $a;
+    }
+    return $out;
+}
+/** folders the user added to Photos (folder menu → Show in Photos) */
+function photo_folders($u) { $j = load_json('photofolders.json'); return array_values($j[$u['name']] ?? []); }
+function photo_folders_put($u, array $l) { $j = load_json('photofolders.json'); $j[$u['name']] = array_values(array_unique($l)); save_json('photofolders.json', $j); @touch(SYS_DIR . '/autoalbums/.stale'); }
+/** phone / camera folders on a drive (looked for 4 levels deep, remembered for 6 hours) */
+function photo_found($dn, $base) {
+    $cf = SYS_DIR . '/autoalbums/found-' . md5($base) . '.json';
+    if (is_file($cf) && filemtime($cf) > time() - 21600) { $c = json_decode((string)file_get_contents($cf), true); if (is_array($c)) return $c; }
+    $pat = '/^(DCIM|Camera|Pictures|Photos|WhatsApp Images|WhatsApp Video|WhatsApp Animated Gifs|Screenshots|Camera Roll|Snapchat|Instagram|Telegram Images|Telegram Video|Movies|DJI Album|Insta360OneX2|Insta360|100MEDIA|PRIVATE)$/i';
+    $found = []; $stack = [['', 0]]; $seen = 0;
+    while ($stack && $seen < 6000) {
+        [$rel, $depth] = array_pop($stack);
+        foreach (@scandir($base . ($rel === '' ? '' : "/$rel")) ?: [] as $n) {
+            if ($n[0] === '.' || $n === 'lost+found' || !is_dir("$base/" . ($rel === '' ? '' : "$rel/") . $n)) continue;
+            $seen++;
+            $r2 = $rel === '' ? $n : "$rel/$n";
+            if (in_array($n, ['Camera Backup', 'Camera Import', 'TV', 'Public apps'], true) && $rel === '') continue;
+            if (preg_match($pat, $n) && !($rel === '' && preg_match('/^(Movies|Photos)$/i', $n))) { $found[] = $r2; continue; }
+            if ($depth < 4) $stack[] = [$r2, $depth + 1];
+        }
+    }
+    if (!is_dir(dirname($cf))) @mkdir(dirname($cf), 0775, true);
+    @file_put_contents($cf, json_encode($found), LOCK_EX);
+    return $found;
 }
 function auto_album_id($name) { return 'auto-' . b64url(mb_strtolower($name)); }
 function auto_album_card($u, $a) {
