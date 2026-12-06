@@ -7,6 +7,7 @@ import 'computers.dart';
 import 'conn.dart';
 import 'duplicates.dart';
 import 'gdrive.dart';
+import 'immich.dart';
 import 'jellyfin.dart';
 import 'mergedrives.dart';
 import 'movedrive.dart';
@@ -221,6 +222,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         if (admin) ...[
           _group('Media server', const [Padding(padding: EdgeInsets.all(4), child: JellyfinCard())]),
+          if (admin)
+            _tile(Icons.photo_library_rounded, const [Color(0xFF4250AF), Color(0xFFFA2921)], 'Immich photos', 'Faces, smart search, map — your photos read-only',
+                () => _go(const ImmichScreen())),
         ],
 
         _group('Backup & import', [

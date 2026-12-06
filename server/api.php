@@ -1560,6 +1560,22 @@ try {
         $j = json_decode(trim($out), true) ?: ['installed' => false];
         json_out($j);
 
+    case 'immich':
+        // Immich photo app (admin): status (+ the photo folders to add as external libraries), or start / stop / remove
+        $u = require_admin();
+        $do = param('do');
+        if (in_array($do, ['start', 'stop', 'remove'], true)) {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+            list($rc, $out) = root_run('picloud-immich', [$do], 300);
+            if ($rc !== 0) fail(trim($out) ?: 'Could not ' . $do . ' Immich', 500);
+        }
+        list(, $out) = root_run('picloud-immich', ['status'], 30);
+        $j = json_decode(trim($out), true) ?: ['installed' => false];
+        $paths = [];
+        foreach (photo_roots($u) as $rel => $abs) $paths[] = ['rel' => $rel, 'path' => realpath($abs) ?: $abs];
+        $j['folders'] = $paths;
+        json_out($j);
+
     case 'transfer_health':
         // "Is anything copying? Did the last one go well? What should I do?" — for the Copy activity page
         $u = require_user();

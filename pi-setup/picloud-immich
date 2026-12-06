@@ -1,0 +1,17 @@
+#!/bin/bash
+# Immich control for the Pi Cloud apps (run as root via picloud-rootq): status | start | stop | remove
+D=/srv/immich
+cd $D 2>/dev/null || { echo '{"installed":false}'; [ "$1" = status ] && exit 0; exit 1; }
+case "$1" in
+  status)
+    if ! command -v docker >/dev/null || ! docker inspect immich_server >/dev/null 2>&1; then echo '{"installed":false}'; exit 0; fi
+    st=$(docker inspect -f '{{.State.Status}}' immich_server 2>/dev/null)
+    mem=$(docker stats --no-stream --format '{{.MemUsage}}' immich_server immich_machine_learning immich_postgres 2>/dev/null | cut -d/ -f1 | tr -d ' ' | paste -sd+ -)
+    echo "{\"installed\":true,\"state\":\"$st\",\"mem\":\"$mem\"}" ;;
+  start)  docker compose up -d >/dev/null 2>&1 && echo started ;;
+  stop)   # stays stopped after a restart until Start
+          for c in $(docker compose ps -q 2>/dev/null); do docker update --restart no "$c" >/dev/null; done
+          docker compose stop >/dev/null 2>&1 && echo stopped ;;
+  remove) docker compose down >/dev/null 2>&1 && echo removed ;;    # database in /srv/immich and all photos stay
+  *) echo "usage: status|start|stop|remove"; exit 1 ;;
+esac
