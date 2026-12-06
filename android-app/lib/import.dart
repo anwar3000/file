@@ -8,6 +8,7 @@ import 'api.dart';
 import 'drivebrowser.dart';
 import 'localdrive.dart';
 import 'main.dart' show FolderPicker;
+import 'props.dart';
 import 'theme.dart';
 import 'uploads.dart';
 import 'xferstats.dart';
@@ -63,6 +64,7 @@ class _ImportScreenState extends State<ImportScreen> {
   // server source
   Map<String, dynamic>? srvJob;
   String srvTarget = '';
+  Map<String, dynamic>? srvDisk; // the server remembers each disk: seen before? what was copied from it?
   // what the selected device is: 'camera' (copy photos off it) or 'backup' (a drive kept the same as Pi Cloud)
   String role = 'camera';
   // drive → drive on the server (src 'd:<Drive/folder>'): where to, and one way or both ways
@@ -132,7 +134,7 @@ class _ImportScreenState extends State<ImportScreen> {
       // something NEW was plugged in: show it straight away (with what it did last time)
       final fresh = have.where((h) => !_seen.contains(h)).toList();
       if (_seen.isNotEmpty && fresh.isNotEmpty && !running && srvJob?['running'] != true) {
-        src = fresh.first; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = [];
+        src = fresh.first; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; srvDisk = null; mirror = null; preview = null; hddFolders = [];
         if (src!.startsWith('g:')) _selectGroup(src!.substring(2));
       }
       _seen = have.toSet();
@@ -195,6 +197,7 @@ class _ImportScreenState extends State<ImportScreen> {
         final i = await Api.I.get('usb_info', {'name': srvParts.first});
         if (dev.text.isEmpty) dev.text = '${i['device'] ?? ''}';
         srvTarget = '${i['target'] ?? ''}';
+        srvDisk = (i['disk'] as Map?)?.cast<String, dynamic>();
       } catch (_) {}
     }
     if (mounted) setState(() {});
@@ -924,6 +927,7 @@ class _ImportScreenState extends State<ImportScreen> {
               if (dests.length > 1)
                 const Padding(padding: EdgeInsets.fromLTRB(8, 2, 8, 0), child: Text('✓ Two copies at once — safest.', style: TextStyle(color: Colors.green, fontSize: 12.5))),
             ] else ...[
+              if (srvDisk != null) _diskMemo(srvDisk!, srvParts.isEmpty ? '' : srvParts.first),
               _dest('cloud', Icons.dns_rounded, Brand.blue, 'Pi Cloud drive', srvTarget.isEmpty ? '$cloudDrive / Camera Import / $_device' : srvTarget.replaceAll('/', ' / '), false, fixed: true),
               if (cloud.length > 1) _cloudPicker(server: true),
             ],
@@ -1612,7 +1616,7 @@ class _ImportScreenState extends State<ImportScreen> {
     if (k == 'phone_hdd') await p.setString('cam_$phoneCamDir', 'Phone');
     if (d.isNotEmpty && id.startsWith('p:')) await p.setStringList('imp_dest_${id.substring(2)}', d.toList());
     setState(() {
-      src = id; srvParts.clear(); dests..clear()..addAll(d); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = [];
+      src = id; srvParts.clear(); dests..clear()..addAll(d); dev.clear(); srvTarget = ''; srvDisk = null; mirror = null; preview = null; hddFolders = [];
       role = r; remembered = false; mediaOnly = true; goUp = goDown = true;
       if (k == 'phone_hdd') dev.text = 'Phone';
     });
@@ -1698,7 +1702,7 @@ class _ImportScreenState extends State<ImportScreen> {
 
   void _pickFrom(String id) {
     Navigator.pop(context);
-    setState(() { src = id; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = []; remembered = false; });
+    setState(() { src = id; srvParts.clear(); dests.clear(); dev.clear(); srvTarget = ''; srvDisk = null; mirror = null; preview = null; hddFolders = []; remembered = false; });
     if (id.startsWith('g:')) _selectGroup(id.substring(2));
     _pickDefaults();
   }
@@ -1836,6 +1840,30 @@ class _ImportScreenState extends State<ImportScreen> {
         ]),
       );
 
+  /// "Known disk — 4th time here; last copy 3 Dec: 1,240 files → BIG1/Camera Import/DJI" + Properties & compare
+  Widget _diskMemo(Map<String, dynamic> d, String driveName) {
+    String day(num t) { final x = DateTime.fromMillisecondsSinceEpoch(t.toInt() * 1000); return '${x.day}/${x.month}/${x.year}'; }
+    final copies = ((d['copies'] as List?) ?? const []).cast<Map>();
+    final last = copies.isEmpty ? null : copies.last;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: _orange.withOpacity(.12), borderRadius: BorderRadius.circular(14), border: Border.all(color: _orange.withOpacity(.4))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(d['known'] == true ? 'Known disk · connected ${d['seen']} times' : 'New disk — first time here', style: const TextStyle(fontWeight: FontWeight.w800)),
+        if (d['known'] == true && (d['prevSeen'] ?? 0) > 0) Text('Last time: ${day(d['prevSeen'])}', style: const TextStyle(fontSize: 12.5)),
+        if (last != null) Text('Last copy ${day(last['t'] ?? 0)}: ${last['files']} files → ${last['to']}${last['ok'] == 1 ? '' : ' (not finished)'}', style: const TextStyle(fontSize: 12.5)),
+        if (driveName.isNotEmpty)
+          TextButton.icon(
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+            onPressed: () => showFolderProps(context, driveName),
+            icon: const Icon(Icons.analytics_rounded, size: 18),
+            label: const Text('Properties & compare — what is still to copy'),
+          ),
+      ]),
+    );
+  }
+
   Widget _source(String id, IconData ic, String name, String sub) {
     final on = src == id;
     return Card(
@@ -1846,7 +1874,7 @@ class _ImportScreenState extends State<ImportScreen> {
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
         trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),
-        onTap: running ? null : () { setState(() { src = id; dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; hddFolders = []; }); _pickDefaults(); },
+        onTap: running ? null : () { setState(() { src = id; dests.clear(); dev.clear(); srvTarget = ''; srvDisk = null; mirror = null; preview = null; hddFolders = []; }); _pickDefaults(); },
       ),
     );
   }
@@ -1866,7 +1894,7 @@ class _ImportScreenState extends State<ImportScreen> {
           title: Text(_groupName(key), style: const TextStyle(fontWeight: FontWeight.w700)),
           subtitle: Text('On the Pi Cloud server · ${parts.length > 1 ? '${parts.length} parts · ' : ''}${fmtSize(used)} used', style: const TextStyle(fontSize: 12)),
           trailing: Icon(on ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: on ? _orange : null),
-          onTap: busy ? null : () { setState(() { _selectGroup(key); dests.clear(); dev.clear(); srvTarget = ''; mirror = null; preview = null; }); _pickDefaults(); },
+          onTap: busy ? null : () { setState(() { _selectGroup(key); dests.clear(); dev.clear(); srvTarget = ''; srvDisk = null; mirror = null; preview = null; }); _pickDefaults(); },
         ),
         Align(
           alignment: Alignment.centerRight,

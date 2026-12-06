@@ -1756,6 +1756,44 @@ try {
         json_out(['ok' => true]); // imported files are kept
 
     // ================= File / folder info =================
+    case 'props':
+        // drive / folder properties: counts (photos, videos, other), size, dates; compare=<folder> → what is still to copy.
+        // Counting runs in the background (big drives take a while); the app asks again until running = 0.
+        $u = require_user();
+        $rel = clean_rel(param('path'));
+        $cmp = clean_rel(param('compare'));
+        $p = abs_path($u, $rel);
+        if (!is_dir($p)) fail('Not a folder', 404);
+        if ($cmp !== '' && !is_dir(abs_path($u, $cmp))) fail('The folder to compare with was not found', 404);
+        $f = props_file($rel, $cmp);
+        $r = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+        $running = $r && !empty($r['running']) && !empty($r['pid']) && pid_alive($r['pid']);
+        if (!$running && (!$r || param('again') === '1' || time() - (int)($r['finished'] ?? 0) > 1800)) {
+            if ($r) { $r['running'] = 1; $r['phase'] = 'Counting…'; }
+            @unlink($f);
+            $cmd = 'nice -n 12 ionice -c3 php ' . escapeshellarg(__DIR__ . '/props.php') . ' ' . implode(' ', array_map('escapeshellarg', [$u['name'], $rel, $cmp]));
+            shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null &');
+            usleep(400000);
+            $r = is_file($f) ? json_decode((string)file_get_contents($f), true) : ['running' => 1, 'phase' => 'Counting…'];
+            $running = true;
+        }
+        if ($r) { $r['running'] = $running ? 1 : 0; unset($r['pid']); }
+        $out = ['props' => $r, 'history' => props_history($u, $rel)];
+        // a plugged-in disk: has it been here before, and what was done with it
+        list($dn) = split_rel($rel);
+        $drives = user_drives($u);
+        if (isset($drives[$dn]) && !empty($drives[$dn]['usb'])) {
+            $abs = rtrim($drives[$dn]['path'], '/');
+            $out['disk'] = disk_seen($abs, $dn);
+            $rem = imp_devices()[$out['disk']['key']] ?? null;
+            if ($rem && !empty($rem['target'])) $out['suggest'] = $rem['target'];
+        }
+        // what to compare with: the place it was copied to last time, else nothing
+        if (empty($out['suggest'])) foreach ($out['history'] as $h) {
+            $o = $h['from'] === trim($rel, '/') || strpos(trim($rel, '/') . '/', $h['from'] . '/') === 0 ? $h['to'] : ($h['to'] === trim($rel, '/') ? $h['from'] : '');
+            if ($o !== '' && ($oa = resolve($u, $o)) && is_dir($oa)) { $out['suggest'] = $o; break; }
+        }
+        json_out($out);
     case 'item_info':
         // details of one file / folder (size, contents, place on disk). (The first 'info' above is the app check.)
         $u = require_user();

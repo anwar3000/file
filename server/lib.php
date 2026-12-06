@@ -1458,7 +1458,7 @@ function usb_info($u, $usbName) {
         if ($dest === null) foreach ($drives as $n => $d) if (empty($d['usb']) && !drive_unmounted($d)) { $dest = $n; break; }
         $target = $dest === null ? '' : $dest . '/Camera Import/' . clean_name($device);
     }
-    return ['uuid' => $id['uuid'], 'label' => $label, 'device' => $device, 'target' => $target,
+    return ['disk' => disk_seen($abs, $usbName), 'uuid' => $id['uuid'], 'label' => $label, 'device' => $device, 'target' => $target,
             'remembered' => $rem !== null && $target === ($rem['target'] ?? ''), 'auto' => !empty($rem['auto']), 'last' => $rem['last'] ?? 0];
 }
 // $target = "Drive/folder/..." where files go (as <target>/<Photos|Videos>/<YYYY-MM>/file)
@@ -2435,5 +2435,62 @@ function geo_aka(array $names) {
         @file_put_contents($cf, json_encode($c));
     }
     $out = []; foreach ($names as $n) $out[$n] = $c[$n] ?? [];
+    return $out;
+}
+
+// ================= Disks it has seen before + folder / drive properties (counts, compare, what is still to copy) =================
+// A plugged-in disk is known by its disk ID (UUID), else by its label: SYS_DIR/import/disks.json
+function disk_key_of($abs, $label = '') {
+    $id = usb_ident($abs);
+    $l = $id['label'] !== '' ? $id['label'] : $label;
+    return [usb_key($id, $l), $id, $l];
+}
+/** Remember this disk; returns what was known BEFORE this visit (null = first time) */
+function disk_seen($abs, $usbName) {
+    list($k, $id, $label) = disk_key_of($abs, preg_replace('/^USB /', '', $usbName));
+    $all = load_json('import/disks.json');
+    $before = $all[$k] ?? null;
+    $r = $before ?: ['first' => time(), 'seen' => 0, 'copies' => []];
+    $dev = usb_device($abs);
+    $r['label'] = $label; $r['uuid'] = $id['uuid'];
+    $r['device'] = usb_detect($abs, $label);
+    if ($dev && $dev['name'] !== '') $r['model'] = trim($dev['vendor'] . ' ' . $dev['name']);
+    $r['size'] = (float)@disk_total_space($abs);
+    if (time() - (int)($r['last'] ?? 0) > 3600) $r['seen'] = (int)($r['seen'] ?? 0) + 1;
+    if ($before) $r['prevSeen'] = (int)($before['last'] ?? 0);
+    $r['last'] = time();
+    $all[$k] = $r;
+    @mkdir(SYS_DIR . '/import', 0775, true);
+    save_json('import/disks.json', $all);
+    $r['key'] = $k; $r['known'] = $before !== null;
+    return $r;
+}
+/** after a copy from / to a plugged-in disk: note it on the disk's record */
+function disk_note_copy(array $drives, array $names, array $e) {
+    $all = load_json('import/disks.json'); $ch = false;
+    foreach ($names as $n) {
+        if (empty($drives[$n]['usb'])) continue;
+        list($k) = disk_key_of(rtrim($drives[$n]['path'], '/'), preg_replace('/^USB /', '', $n));
+        if (!isset($all[$k])) continue;
+        $all[$k]['copies'][] = $e;
+        $all[$k]['copies'] = array_slice($all[$k]['copies'], -15);
+        $ch = true;
+    }
+    if ($ch) save_json('import/disks.json', $all);
+}
+function props_dir() { $d = SYS_DIR . '/props'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
+function props_file($path, $cmp) { return props_dir() . '/' . md5($path . '|' . $cmp) . '.json'; }
+/** earlier copies from / into this folder (history), newest first */
+function props_history($u, $rel) {
+    $out = [];
+    $rel = trim($rel, '/');
+    foreach (array_reverse(hist_read(time() - 400 * 86400)) as $e) {
+        if (($e['kind'] ?? '') !== 'import' || (empty($u['admin']) && ($e['user'] ?? '') !== $u['name'])) continue;
+        $s = trim((string)($e['src'] ?? ''), '/'); $d = trim((string)($e['dest'] ?? ''), '/');
+        if ($s === '' && $d === '') continue;
+        $hit = function ($x) use ($rel) { return $x !== '' && ($x === $rel || strpos($rel . '/', $x . '/') === 0 || strpos($x . '/', $rel . '/') === 0); };
+        if ($hit($s) || $hit($d)) $out[] = ['t' => $e['t'], 'from' => $s, 'to' => $d, 'files' => $e['files'] ?? 0, 'bytes' => $e['bytes'] ?? 0, 'ok' => $e['ok'] ?? 0];
+        if (count($out) >= 8) break;
+    }
     return $out;
 }

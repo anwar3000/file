@@ -484,11 +484,30 @@ class _DriveBrowserState extends State<DriveBrowser> {
   bool dating = false; // reading the taken dates inside files (once)
   PhoneVol? vol;
   bool _alive = true;
+  Map<String, dynamic>? memo; // this drive before: {first, last (before now), seen}
 
   @override
   void initState() {
     super.initState();
     _load();
+    _remember();
+  }
+
+  /// A drive is known by its ID (the "285D-BEDE" in its path): count the visits
+  Future<void> _remember() async {
+    final id = widget.root.split('/').last;
+    final p = await SharedPreferences.getInstance();
+    Map<String, dynamic> m = {};
+    try { m = (jsonDecode(p.getString('vol_seen_$id') ?? '{}') as Map).cast<String, dynamic>(); } catch (_) {}
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final known = m.isNotEmpty;
+    final before = (m['last'] ?? 0) as int;
+    m['first'] ??= now;
+    if (now - before > 3600) m['seen'] = ((m['seen'] ?? 0) as int) + 1;
+    m['last'] = now;
+    m['name'] = widget.name;
+    await p.setString('vol_seen_$id', jsonEncode(m));
+    if (mounted) setState(() => memo = {'known': known, 'seen': m['seen'], 'first': m['first'], 'prev': before});
   }
 
   @override
@@ -565,6 +584,13 @@ class _DriveBrowserState extends State<DriveBrowser> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(total > 0 ? '${fmtSize(free)} free of ${fmtSize(total)}' : 'USB drive', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+              if (memo != null)
+                Text(
+                  memo!['known'] == true
+                      ? 'Known drive · connected ${memo!['seen']} times${(memo!['prev'] ?? 0) > 0 ? ' · last ${_day(memo!['prev'])}' : ''}'
+                      : 'New drive — first time on this phone',
+                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
               if (checking || dating)
                 Text(checking ? 'Checking the drive… ${found > 0 ? '$found found' : ''}' : 'Sorting by date taken…',
                     style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
@@ -604,6 +630,8 @@ class _DriveBrowserState extends State<DriveBrowser> {
       ]),
     );
   }
+
+  String _day(num t) { final d = DateTime.fromMillisecondsSinceEpoch(t.toInt() * 1000); return '${d.day}/${d.month}/${d.year}'; }
 
   int _filesGen = 0; // new folder → the Files tab reads the drive again
   Future<void> _newFolder() async {

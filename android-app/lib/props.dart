@@ -1,0 +1,281 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'main.dart' show FolderPicker;
+import 'theme.dart';
+
+/// Properties of a drive or folder on Pi Cloud: how many files / photos / videos, size, dates,
+/// whether this disk was here before (and what was copied from it), and — compared with another folder —
+/// what is already there and what is still to copy.
+Future<void> showFolderProps(BuildContext context, String path) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => PropsScreen(path: path)));
+
+class PropsScreen extends StatefulWidget {
+  final String path;
+  const PropsScreen({super.key, required this.path});
+  @override
+  State<PropsScreen> createState() => _PropsScreenState();
+}
+
+class _PropsScreenState extends State<PropsScreen> {
+  Map<String, dynamic>? r;        // the answer: props, history, disk, suggest
+  String compare = '';
+  bool askedSuggest = false;
+  String? err;
+  Timer? _t;
+
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void dispose() { _t?.cancel(); super.dispose(); }
+
+  Future<void> _load({bool again = false}) async {
+    _t?.cancel();
+    try {
+      final j = await Api.I.get('props', {'path': widget.path, if (compare.isNotEmpty) 'compare': compare, if (again) 'again': '1'});
+      if (!mounted) return;
+      setState(() { r = j; err = null; });
+      // first time: compare with where it was copied to before
+      if (!askedSuggest && compare.isEmpty && (j['suggest'] ?? '') != '') {
+        askedSuggest = true;
+        compare = '${j['suggest']}';
+        return _load();
+      }
+      askedSuggest = true;
+      if ((j['props'] as Map?)?['running'] == 1) _t = Timer(const Duration(seconds: 2), _load);
+    } catch (e) {
+      if (mounted) setState(() => err = '$e');
+    }
+  }
+
+  Future<void> _pickCompare() async {
+    final p = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Compare with which folder?'));
+    if (p == null || p.isEmpty || p == widget.path) return;
+    setState(() => compare = p);
+    _load();
+  }
+
+  Future<void> _copyMissing(Map c) async {
+    final n = (c['missing'] as num).toInt();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Copy the $n missing files?'),
+        content: Text('From /${widget.path}\nto /$compare\n\nFolders are kept as they are. Files already there are skipped, nothing is deleted. '
+            'It runs on the server — you can close the app.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Copy'))],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await Api.I.post('d2d_start', {'from': widget.path, 'to': compare, 'both': '0'});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copying on the server — see Import / Activity')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  String _ago(int t) {
+    if (t <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${m[d.month - 1]} ${d.year}';
+  }
+  String _n(num v) {
+    final s = v.toInt().toString();
+    return s.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+  }
+
+  Widget _card({required Widget child, List<Color>? g}) => Container(
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          color: g == null ? Theme.of(context).colorScheme.surfaceContainerLow : null,
+          gradient: g == null ? null : LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          border: g == null ? Border.all(color: Theme.of(context).dividerColor.withOpacity(.4)) : null,
+        ),
+        child: child,
+      );
+
+  Widget _stat(IconData ic, Color c, String label, num n, num bytes) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(children: [
+          Container(width: 34, height: 34, decoration: BoxDecoration(color: c.withOpacity(.18), borderRadius: BorderRadius.circular(10)), child: Icon(ic, color: c, size: 19)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600))),
+          Text(_n(n), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          SizedBox(width: 86, child: Text(fmtSize(bytes), textAlign: TextAlign.right, style: TextStyle(color: Theme.of(context).hintColor, fontSize: 12.5))),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = (r?['props'] as Map?)?.cast<String, dynamic>();
+    final running = p?['running'] == 1;
+    final disk = (r?['disk'] as Map?)?.cast<String, dynamic>();
+    final hist = ((r?['history'] as List?) ?? const []).cast<Map>();
+    final cmp = (p?['cmp'] as Map?)?.cast<String, dynamic>();
+    final name = widget.path.split('/').last;
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(name),
+        actions: [IconButton(tooltip: 'Count again', icon: const Icon(Icons.refresh_rounded), onPressed: running ? null : () => _load(again: true))],
+      ),
+      body: r == null
+          ? Center(child: err == null ? const CircularProgressIndicator() : Padding(padding: const EdgeInsets.all(24), child: Text(err!)))
+          : ListView(padding: const EdgeInsets.only(bottom: 30), children: [
+              // ---- this disk: seen before?
+              if (disk != null)
+                _card(
+                  g: const [Color(0xFFEA580C), Color(0xFF9A3412)],
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.usb_rounded, color: Colors.white),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${disk['device'] ?? disk['label']}${(disk['model'] ?? '') != '' ? ' · ${disk['model']}' : ''}',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(
+                      disk['known'] == true
+                          ? 'Known disk — connected ${disk['seen']} times, first on ${_ago((disk['first'] as num).toInt())}'
+                              '${(disk['prevSeen'] ?? 0) > 0 ? ', last time ${_ago((disk['prevSeen'] as num).toInt())}' : ''}.'
+                          : 'New disk — first time on this Pi Cloud.',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    for (final c in ((disk['copies'] as List?) ?? const []).reversed.take(4).cast<Map>())
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('• ${_ago((c['t'] as num).toInt())}: ${_n(c['files'] ?? 0)} files (${fmtSize(c['bytes'] ?? 0)}) → ${c['to']}${c['ok'] == 1 ? '' : '  ⚠ not finished'}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                      ),
+                    if (((disk['copies'] as List?) ?? const []).isEmpty && disk['known'] == true)
+                      const Padding(padding: EdgeInsets.only(top: 4), child: Text('Nothing was copied from it yet.', style: TextStyle(color: Colors.white70, fontSize: 12.5))),
+                  ]),
+                ),
+              // ---- what is in it
+              _card(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(child: Text('/${widget.path}', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                    if (running) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  ]),
+                  if (running) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${p?['phase'] ?? 'Counting…'}', style: TextStyle(color: cs.primary, fontSize: 12.5))),
+                  const SizedBox(height: 8),
+                  Text(p == null ? '…' : '${_n(p['files'] ?? 0)} files · ${fmtSize(p['bytes'] ?? 0)}',
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                  Text('${_n(p?['folders'] ?? 0)} folders'
+                      '${(p?['oldest'] ?? 0) > 0 ? ' · ${_ago((p!['oldest'] as num).toInt())} – ${_ago((p['newest'] as num).toInt())}' : ''}',
+                      style: TextStyle(color: cs.onSurfaceVariant)),
+                  const SizedBox(height: 8),
+                  _stat(Icons.photo_rounded, const Color(0xFF60A5FA), 'Pictures', p?['photos'] ?? 0, p?['pbytes'] ?? 0),
+                  _stat(Icons.videocam_rounded, const Color(0xFFC084FC), 'Videos', p?['videos'] ?? 0, p?['vbytes'] ?? 0),
+                  _stat(Icons.insert_drive_file_rounded, const Color(0xFFFBBF24), 'Other files', p?['others'] ?? 0, p?['obytes'] ?? 0),
+                  if (p?['types'] is Map && (p!['types'] as Map).isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final e in (p['types'] as Map).entries)
+                        Chip(visualDensity: VisualDensity.compact, label: Text('.${e.key}  ${_n(e.value)}', style: const TextStyle(fontSize: 12))),
+                    ]),
+                  ],
+                ]),
+              ),
+              // ---- compare: what is still to copy
+              _card(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Compare with another drive or folder', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  const SizedBox(height: 4),
+                  Text('A file counts as copied when the other side has the same name and size (anywhere in it).',
+                      style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: running ? null : _pickCompare,
+                    icon: const Icon(Icons.compare_arrows_rounded),
+                    label: Text(compare.isEmpty ? 'Pick a drive or folder' : '/$compare', overflow: TextOverflow.ellipsis),
+                  ),
+                  if (compare.isNotEmpty && (r?['suggest'] ?? '') == compare)
+                    Padding(padding: const EdgeInsets.only(top: 4), child: Text('Where it was copied to last time', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12))),
+                  if (p?['cmpError'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p!['cmpError']}', style: const TextStyle(color: Colors.red))),
+                  if (cmp != null) ...[
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(child: _big('Already there', cmp['there'] ?? 0, const Color(0xFF22C55E))),
+                      const SizedBox(width: 10),
+                      Expanded(child: _big('Still to copy', cmp['missing'] ?? 0, (cmp['missing'] ?? 0) > 0 ? const Color(0xFFF97316) : const Color(0xFF22C55E))),
+                    ]),
+                    if ((cmp['missing'] ?? 0) > 0) ...[
+                      const SizedBox(height: 8),
+                      Text('${_n(cmp['mphotos'] ?? 0)} pictures · ${_n(cmp['mvideos'] ?? 0)} videos · ${_n(cmp['mothers'] ?? 0)} other · ${fmtSize(cmp['mbytes'] ?? 0)}'),
+                      const SizedBox(height: 8),
+                      if (cmp['byFolder'] is Map)
+                        for (final e in (cmp['byFolder'] as Map).entries.take(10))
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(children: [
+                              const Icon(Icons.folder_rounded, size: 18, color: Brand.gold),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text('${e.key}', overflow: TextOverflow.ellipsis)),
+                              Text(_n(e.value), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            ]),
+                          ),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Some of the missing files', style: TextStyle(fontSize: 13.5)),
+                        children: [
+                          for (final s in ((cmp['sample'] as List?) ?? const []))
+                            Align(alignment: Alignment.centerLeft, child: Text('$s', style: const TextStyle(fontSize: 12))),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () => _copyMissing(cmp),
+                          icon: const Icon(Icons.copy_all_rounded),
+                          label: Text('Copy the ${_n(cmp['missing'])} missing files'),
+                        ),
+                      ),
+                    ] else
+                      const Padding(padding: EdgeInsets.only(top: 8), child: Text('✓ Everything here is already there.', style: TextStyle(fontWeight: FontWeight.w700))),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('The other side has ${_n(cmp['files'] ?? 0)} files.', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                    ),
+                  ],
+                ]),
+              ),
+              // ---- earlier copies
+              if (hist.isNotEmpty)
+                _card(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Copied before', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    const SizedBox(height: 6),
+                    for (final h in hist)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Icon(h['ok'] == 1 ? Icons.check_circle_rounded : Icons.warning_amber_rounded, size: 18, color: h['ok'] == 1 ? Colors.green : Colors.orange),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text('${_ago((h['t'] as num).toInt())} · ${_n(h['files'] ?? 0)} files (${fmtSize(h['bytes'] ?? 0)})\n${h['from']} → ${h['to']}',
+                              style: const TextStyle(fontSize: 12.5))),
+                        ]),
+                      ),
+                  ]),
+                ),
+            ]),
+    );
+  }
+
+  Widget _big(String t, num n, Color c) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: c.withOpacity(.14), borderRadius: BorderRadius.circular(14)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_n(n), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c)),
+          Text(t, style: const TextStyle(fontSize: 12.5)),
+        ]),
+      );
+}

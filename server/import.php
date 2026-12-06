@@ -17,7 +17,7 @@ $log = function ($file, $size, $res) use (&$job) {
     if (count($job['recent']) > 40) $job['recent'] = array_slice($job['recent'], -40);
 };
 $save = function () use (&$job) { $keep = imp_job(); if (isset($keep['pid'])) $job['pid'] = $keep['pid']; imp_save($job); };
-$end = function ($msg) use (&$job, $save, $both) {
+$end = function ($msg) use (&$job, $save, $both, $drives, $srcName, $target) {
     $job['phase'] = $msg; $job['finished'] = time(); $save();
     // new photos / videos: read their dates taken in the background
     shell_exec('setsid nohup nice -n 15 ionice -c3 php ' . escapeshellarg(__DIR__ . '/taken.php') . ' > /dev/null 2>&1 < /dev/null &');
@@ -25,7 +25,12 @@ $end = function ($msg) use (&$job, $save, $both) {
               'files' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'secs' => max(1, time() - (int)($job['started'] ?? time())),
               'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0, 'error' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? null : $msg,
               'errors' => $job['errors'] ?? 0, 'skipped' => $job['skipped'] ?? 0, 'skippedByYou' => $job['skippedByYou'] ?? 0, 'failures' => array_slice($job['failures'] ?? [], 0, 20),
-              'verified' => $job['verified'] ?? null, 'layout' => $job['layout'] ?? '']);
+              'verified' => $job['verified'] ?? null, 'layout' => $job['layout'] ?? '', 'src' => $job['src'] ?? '', 'dest' => $job['dest'] ?? '']);
+    // a plugged-in disk: remember on the disk what was copied (shown next time it is plugged in)
+    $names = array_values(array_filter(explode("\n", (string)$srcName), 'strlen'));
+    list($tn) = split_rel((string)$target);
+    disk_note_copy($drives, array_merge($names, [$tn]), ['t' => time(), 'from' => $job['src'] ?? '', 'to' => $job['dest'] ?? '',
+        'files' => $job['copied'] ?? 0, 'bytes' => $job['doneBytes'] ?? 0, 'ok' => (empty($job['errors']) && strpos($msg, 'Finished') === 0) ? 1 : 0]);
     // "both ways": after A → B finished cleanly, copy B → A in the same job (nothing is ever deleted)
     if ($both === '1' && strpos($msg, 'Finished') === 0 && empty($job['errors'])) {
         $j2 = ['user' => $job['user'], 'src' => $job['dest'], 'dest' => $job['src'], 'all' => true, 'layout' => 'd2d', 'both' => 1, 'pass' => 2, 'started' => time(),

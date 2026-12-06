@@ -28,6 +28,7 @@ import 'sharefiles.dart';
 import 'update.dart';
 import 'offline.dart';
 import 'activity.dart';
+import 'props.dart';
 import 'photonav.dart';
 import 'photos.dart';
 import 'places.dart';
@@ -40,7 +41,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.77';
+const appVersion = '1.9.78';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -620,6 +621,9 @@ class FilesPageState extends State<FilesPage> {
             const Divider(),
             ListTile(leading: const Icon(Icons.info_outline_rounded), title: const Text('Info'), subtitle: const Text('Size, contents, date, location'),
                 onTap: () { Navigator.pop(c); _info(it); }),
+            if (it.isDir || it.isDrive) ListTile(leading: const Icon(Icons.analytics_rounded), title: const Text('Properties & compare'),
+                subtitle: const Text('Pictures, videos, files · what is still to copy'),
+                onTap: () { Navigator.pop(c); showFolderProps(context, it.path); }),
             if (!it.isDir) ListTile(leading: const Icon(Icons.share_rounded), title: const Text('Share to an app'), subtitle: const Text('Edit in Snapseed, send on WhatsApp…'),
                 onTap: () { Navigator.pop(c); ShareFiles.share(context, [it]); }),
             if (!it.isDir) ListTile(leading: const Icon(Icons.open_in_new_rounded), title: const Text('Open with…'),
@@ -870,9 +874,11 @@ class FilesPageState extends State<FilesPage> {
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
             onSelected: (v) {
+              if (v == 'props') showFolderProps(context, path);
               if (v == 'dup') Navigator.push(context, MaterialPageRoute(builder: (_) => DuplicatesScreen(path: path))).then((_) => _load());
             },
             itemBuilder: (_) => [
+              if (path.isNotEmpty) const PopupMenuItem(value: 'props', child: Text('Properties & compare')),
               PopupMenuItem(value: 'dup', child: Text(path.isEmpty ? 'Find duplicates (all drives)' : 'Find duplicates here')),
             ],
           ),

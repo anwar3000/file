@@ -342,7 +342,9 @@ class UploadCenter extends ChangeNotifier {
           try {
             it.size = await it.file.length();
             fps[await fingerprint(it.file)] = it;
-          } catch (_) {}
+          } catch (_) {
+            await _goneDrive(it);
+          }
         }
         notifyListeners();
         Map<String, dynamic> found = {};
@@ -365,6 +367,7 @@ class UploadCenter extends ChangeNotifier {
         Future<void> worker() async {
           while (queue.isNotEmpty) {
             final it = queue.removeAt(0);
+            if (it.failed) continue; // its drive was unplugged meanwhile
             if (_stop) { it..failed = true..status = 'Stopped'; continue; }
             it.status = 'Uploading';
             Transfer.I.label = 'Uploading ${it.name}';
@@ -384,6 +387,7 @@ class UploadCenter extends ChangeNotifier {
               onFolderChanged?.call(it.folder);
               if (it.assetId != null) onAssetDone?.call(it.assetId!);
             } catch (e) {
+              if (!_stop && await _goneDrive(it)) { notifyListeners(); continue; }
               it
                 ..failed = true
                 ..status = _stop ? 'Stopped' : '$e';
@@ -399,6 +403,49 @@ class UploadCenter extends ChangeNotifier {
       Transfer.I.end();
       notifyListeners();
     }
+  }
+
+  // ---- a USB drive / card unplugged in the middle (or the phone cut its power) ----
+  static const unplugged = 'Drive unplugged — plug it in again: it carries on by itself';
+  /// "/mnt/media_rw/285D-BEDE" or "/storage/285D-BEDE" for a file on a USB drive / card, else null
+  static String? driveRootOf(String path) {
+    final m = RegExp(r'^(/mnt/media_rw/[^/]+|/storage/(?!emulated|self)[^/]+)').firstMatch(path);
+    return m?.group(1);
+  }
+  Future<bool> _goneDrive(UpItem it) async {
+    final r = driveRootOf(it.file.path);
+    if (r == null) return false;
+    bool there;
+    try { there = await Directory(r).exists() && await it.file.exists(); } catch (_) { there = false; }
+    if (there) return false;
+    // every waiting file from that drive: hold them instead of 100 errors
+    for (final i in items.where((i) => !i.done && (i.status == 'Waiting' || i.status == 'Checking' || i == it) && driveRootOf(i.file.path) == r)) {
+      i..failed = true..status = unplugged..progress = 0;
+    }
+    _watchBack(r);
+    notifyListeners();
+    return true;
+  }
+  final _watching = <String>{};
+  /// when the drive comes back (within 30 minutes), carry on with its files
+  void _watchBack(String root) {
+    if (!_watching.add(root)) return;
+    var n = 0;
+    Timer.periodic(const Duration(seconds: 4), (t) async {
+      n++;
+      bool back = false;
+      try { back = await Directory(root).exists() && (await Directory(root).list().take(1).toList()).isNotEmpty; } catch (_) {}
+      if (!back && n < 450) return;
+      t.cancel();
+      _watching.remove(root);
+      if (!back) return;
+      await Future.delayed(const Duration(seconds: 3)); // let the phone finish mounting it
+      for (final i in items.where((i) => i.failed && i.status == unplugged && driveRootOf(i.file.path) == root)) {
+        i..failed = false..status = 'Waiting'..progress = 0;
+      }
+      notifyListeners();
+      _run();
+    });
   }
 
   void retryFailed() {
