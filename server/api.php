@@ -302,7 +302,7 @@ try {
         $c = pub_cfg();
         $items = [];
         foreach ($c['items'] as $id => $it) $items[] = $it + ['id' => $id, 'mine' => $it['user'] === $u['name']];
-        $out = ['on' => !empty($c['on']), 'title' => $c['title'], 'items' => $items, 'url' => $c['url'], 'links' => $c['links'], 'showApp' => !empty($c['showApp'])];
+        $out = ['on' => !empty($c['on']), 'sharing' => !empty($c['sharing']), 'title' => $c['title'], 'items' => $items, 'url' => $c['url'], 'links' => $c['links'], 'showApp' => !empty($c['showApp'])];
         if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']), 'hasPass' => $c['hash'] !== ''];
         json_out($out);
     case 'pub_set':
@@ -344,9 +344,16 @@ try {
         if ($pass !== '') { if (strlen($pass) < 6) fail('Passcode: at least 6 characters'); $c['hash'] = password_hash($pass, PASSWORD_DEFAULT); }
         pub_save($c);
         json_out(['ok' => true]);
+    case 'pub_sharing':
+        // admin: lock / unlock "Show on public page" (what is already on the page stays there)
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $c = pub_cfg(); $c['sharing'] = param('on') === '1'; pub_save($c);
+        json_out(['ok' => true, 'sharing' => $c['sharing']]);
     case 'pub_add':
         // show a file or folder on the public page (anyone can then see and download it)
         $u = require_user();
+        if (empty(pub_cfg()['sharing'])) fail('Adding to the public page is locked (Settings → Public page)', 403);
         $rel = clean_rel(param('path'));
         if ($rel === '' || !file_exists(abs_path($u, $rel))) fail('Not found', 404);
         $c = pub_cfg();

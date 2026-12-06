@@ -10,8 +10,14 @@ import 'api.dart';
 
 /// is the public page switched on? ("Show on public page" in file menus only appears when it is)
 final publicPageOn = ValueNotifier<bool>(false);
+/// "Show on public page" can be locked for a while (no accidental sharing); the page itself stays as it is
+final publicSharing = ValueNotifier<bool>(true);
 Future<void> refreshPublicPage() async {
-  try { publicPageOn.value = (await Api.I.get('pub_get'))['on'] == true; } catch (_) {}
+  try {
+    final r = await Api.I.get('pub_get');
+    publicPageOn.value = r['on'] == true;
+    publicSharing.value = r['sharing'] != false;
+  } catch (_) {}
 }
 
 /// PUBLIC PAGE: what anyone sees at the web address without signing in.
@@ -40,6 +46,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
         j = r; err = null;
         on = r['on'] == true; upload = r['upload'] != false; showApp = r['showApp'] != false;
         publicPageOn.value = on;
+        publicSharing.value = r['sharing'] != false;
         addr.text = r['url'] ?? '';
         links = ((r['links'] as List?) ?? const []).map((e) => (e as Map).map((k, v) => MapEntry('$k', '$v'))).toList();
         path.text = (r['path'] ?? '') == '' ? 'Main/Public' : r['path'];
@@ -178,6 +185,26 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
               if (admin) ...[
                 const SizedBox(height: 8),
                 SwitchListTile(value: on, onChanged: (v) => setState(() => on = v), title: const Text('Public page on')),
+                ValueListenableBuilder<bool>(
+                  valueListenable: publicSharing,
+                  builder: (_, sh, __) => SwitchListTile(
+                    value: sh,
+                    secondary: Icon(sh ? Icons.lock_open_rounded : Icons.lock_rounded, color: sh ? null : Colors.orange),
+                    title: const Text('“Show on public page” in file menus'),
+                    subtitle: Text(sh
+                        ? 'On: anyone signed in can add files to the page from Files'
+                        : 'Locked: nothing new can be added (stops accidental sharing). What is on the page stays.'),
+                    onChanged: (v) async {
+                      try {
+                        await Api.I.post('pub_sharing', {'on': v ? '1' : '0'});
+                        publicSharing.value = v;
+                        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(v ? 'Sharing to the public page is on' : 'Sharing locked — the page still shows its files')));
+                      } catch (e) {
+                        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+                      }
+                    },
+                  ),
+                ),
                 const SizedBox(height: 6),
                 TextField(controller: title, decoration: const InputDecoration(labelText: 'Page title', border: OutlineInputBorder(), isDense: true)),
                 const SizedBox(height: 10),

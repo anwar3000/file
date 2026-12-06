@@ -2152,7 +2152,7 @@ function recap($u, $days = 7) {
 function pub_cfg() {
     $c = load_json('public.json');
     return $c + ['on' => false, 'title' => 'Pi Cloud', 'owner' => '', 'path' => '', 'upload' => true, 'hash' => '', 'items' => [],
-                 'url' => '', 'links' => [], 'showApp' => true];
+                 'url' => '', 'links' => [], 'showApp' => true, 'sharing' => true];
 }
 /** true when this request came in on the public port (8088 vhost sets PICLOUD_PUBLIC) */
 function pub_port() {

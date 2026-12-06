@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fileinfo.dart';
-import 'publicpage.dart' show publicPageOn, refreshPublicPage;
+import 'publicpage.dart' show publicPageOn, publicSharing, refreshPublicPage;
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -41,7 +41,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.82';
+const appVersion = '1.9.83';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -634,7 +634,7 @@ class FilesPageState extends State<FilesPage> {
                 onTap: () { Navigator.pop(c); Albums.addTo(context, [it.path]); }),
             if (it.kind == 'video') ListTile(leading: const Icon(Icons.tv_rounded), title: const Text('Add to TV'), onTap: () { Navigator.pop(c); _addToTv([it.path]); }),
             ListTile(leading: const Icon(Icons.link_rounded), title: const Text('Copy share link'), onTap: () { Navigator.pop(c); _share(it.path); }),
-            if (publicPageOn.value)
+            if (publicPageOn.value && publicSharing.value)
             ListTile(leading: const Icon(Icons.public_rounded), title: const Text('Show on public page'), subtitle: const Text('Anyone with the address can see and download it'),
                 onTap: () async {
                   Navigator.pop(c);
