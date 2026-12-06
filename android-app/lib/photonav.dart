@@ -130,27 +130,47 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
               );
           Widget item(String label, int count, bool on, VoidCallback tap, {int level = 0, String? id, bool canOpen = false, IconData? icon, String? sub}) {
             final isOpen = id != null && (open.contains(id) || searching);
-            return InkWell(
+            // every line is a button: tap the name to show those photos, tap the round arrow to open what is inside
+            return Padding(
+              padding: EdgeInsets.fromLTRB(6.0 + level * 14, 2, 6, 2),
+              child: Material(
+                color: on ? Brand.gold.withOpacity(.22) : cs.surfaceContainerHighest.withOpacity(level == 0 ? .55 : .3),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: on ? const BorderSide(color: Brand.gold, width: 1.5) : BorderSide.none,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
               onTap: () { tap(); _picked(); },
               child: Container(
-                padding: EdgeInsets.fromLTRB(10.0 + level * 16, 7, 6, 7),
-                decoration: BoxDecoration(color: on ? Brand.gold.withOpacity(.18) : null, border: on ? const Border(left: BorderSide(color: Brand.gold, width: 3)) : null),
+                constraints: const BoxConstraints(minHeight: 46),
+                padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
                 child: Row(children: [
                   if (canOpen)
-                    InkWell(
-                      onTap: () => setState(() => open.contains(id) ? open.remove(id) : open.add(id!)),
-                      child: Icon(isOpen ? Icons.expand_more_rounded : Icons.chevron_right_rounded, size: 18),
+                    Material(
+                      color: isOpen ? Brand.gold.withOpacity(.25) : cs.onSurface.withOpacity(.08),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => setState(() => open.contains(id) ? open.remove(id) : open.add(id!)),
+                        child: SizedBox(
+                          width: 36, height: 36,
+                          child: Icon(isOpen ? Icons.expand_more_rounded : Icons.chevron_right_rounded, size: 26, color: isOpen ? Brand.gold : cs.onSurface),
+                        ),
+                      ),
                     )
                   else
-                    const SizedBox(width: 18),
+                    const SizedBox(width: 36),
                   if (icon != null) ...[const SizedBox(width: 2), Icon(icon, size: 16, color: cs.onSurfaceVariant)],
                   const SizedBox(width: 6),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500, fontSize: 13.5)),
                     if (sub != null) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
                   ])),
-                  Text('$count', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  Text('$count', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                 ]),
+              ),
+                ),
               ),
             );
           }
@@ -258,7 +278,7 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
             for (final a in al.take(searching ? 40 : 25)) {
               rows.add(item('${a['name']}', ((a['count'] ?? 0) as num).toInt(), false, () {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(id: '${a['id']}', name: '${a['name']}')));
-              }, icon: a['auto'] == true ? Icons.folder_rounded : Icons.photo_album_outlined));
+              }, icon: Icons.photo_album_outlined));
             }
           }
 

@@ -1357,7 +1357,7 @@ try {
             $rel = '';
         } elseif ($rel === '') { foreach (user_drives($u) as $dn => $d) if (!drive_unmounted($d)) $roots[$dn] = drive_root($u, $d); }
         else $roots[$rel] = abs_path($u, $rel);
-        $all = [];
+        $all = []; $seen = [];
         $ud = user_drives($u); $idxs = []; $dirty = []; $budget = 400; $unsure = 0;
         foreach ($roots as $baseRel => $base) {
             if (!is_dir($base)) continue;
@@ -1384,6 +1384,10 @@ try {
                     $dev = (string)($idxs[$dp][$ir][4] ?? media_device_from_path($ir));
                 } else $tk = media_date($pn, $mt);
                 if ($dev === '') $dev = 'Unknown';
+                // the same photo in two folders / drives (same name, size and time taken): show it once
+                $dk = $tk . '|' . $f->getSize() . '|' . strtolower($f->getFilename());
+                if (isset($seen[$dk])) continue;
+                $seen[$dk] = 1;
                 $rrel = $baseRel . substr($pn, strlen($base));
                 $cat = media_category($rrel, $dev);
                 if ($wantFacets && ($catWant === '' || $cat === $catWant)) {
