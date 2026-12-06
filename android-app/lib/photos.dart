@@ -70,7 +70,14 @@ class _PhotosPageState extends State<PhotosPage> {
     _loadPlaces();
     UploadCenter.I.addListener(_onUploads);
     PhotoNav.I.addListener(_onNav);
+    PhotoNav.side.addListener(_onSide);
+    PhotoNav.I.onCat = (k) { cat = k; device = ''; _reload(); };
   }
+
+  void _onSide() { if (mounted) setState(() {}); }
+
+  /// the typed search — not used while something is picked in the Photos browser (the words then only narrow the lists on the left)
+  String get _q => PhotoNav.I.any ? '' : query;
 
   // the Photos browser (left side / Browse sheet) picked a place, date or phone → show only those
   String _navWas = '';
@@ -86,6 +93,8 @@ class _PhotosPageState extends State<PhotosPage> {
   void dispose() {
     UploadCenter.I.removeListener(_onUploads);
     PhotoNav.I.removeListener(_onNav);
+    PhotoNav.side.removeListener(_onSide);
+    PhotoNav.I.onCat = null;
     super.dispose();
   }
 
@@ -100,7 +109,7 @@ class _PhotosPageState extends State<PhotosPage> {
     sel.clear();
     if (kind == 'albums' && query.isEmpty) { setState(() {}); return; }
     // "Camera backup" = every phone's backup and every camera import, on every drive; a search looks through everything
-    scope = allDrives || query.isNotEmpty ? '' : '*backups';
+    scope = allDrives || _q.isNotEmpty ? '' : '*backups';
     items.clear();
     total = 0;
     await _more(fresh: true);
@@ -118,9 +127,9 @@ class _PhotosPageState extends State<PhotosPage> {
         'path': scope ?? '',
         if (fresh) 'facets': '1',
         'kind': kind == 'albums' ? '' : kind,
-        if (query.isNotEmpty) 'q': query,
+        if (_q.isNotEmpty) 'q': _q,
         if (device.isNotEmpty) 'device': device,
-        if (query.isEmpty) 'cat': cat,
+        if (_q.isEmpty) 'cat': cat,
         if (_from != null && !nav.containsKey('from')) 'from': '${_from!.millisecondsSinceEpoch ~/ 1000}',
         if (_to != null && !nav.containsKey('to')) 'to': '${_to!.millisecondsSinceEpoch ~/ 1000}',
         ...nav,
@@ -133,6 +142,7 @@ class _PhotosPageState extends State<PhotosPage> {
       if (fresh && j['devices'] is Map && device.isEmpty) devices = (j['devices'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
       if (fresh && j['facets'] is Map) PhotoNav.I.setFacets((j['facets'] as Map).cast<String, dynamic>(), j['aka'] is Map ? j['aka'] as Map : null);
       if (fresh && j['cats'] is Map) cats = (j['cats'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
+      if (fresh && _q.isEmpty) PhotoNav.I.setCats(cats, cat);
     } on ApiError catch (e) {
       error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
     } catch (e) {
@@ -518,7 +528,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 onPressed: () {
                   setState(() => searching = !searching);
                   if (searching) _loadPlaces();
-                  if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; _reload(); }
+                  if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; PhotoNav.I.setQuery(''); _reload(); }
                 },
               ),
               // phone / side menu hidden: the Photos browser as a sheet
@@ -584,21 +594,22 @@ class _PhotosPageState extends State<PhotosPage> {
                   prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
                   suffixIcon: qCtl.text.isEmpty
                       ? null
-                      : IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white70), onPressed: () { qCtl.clear(); query = ''; _reload(); }),
+                      : IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white70), onPressed: () { qCtl.clear(); query = ''; PhotoNav.I.setQuery(''); _reload(); }),
                   isDense: true,
                   filled: true,
                   fillColor: Colors.white.withOpacity(.12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
                 ),
                 onChanged: (v) {
+                  PhotoNav.I.setQuery(v.trim());
                   _deb?.cancel();
                   _deb = Timer(const Duration(milliseconds: 600), () { if (query != v.trim()) { query = v.trim(); _reload(); } });
                   setState(() {});
                 },
-                onSubmitted: (v) { _deb?.cancel(); query = v.trim(); _reload(); },
+                onSubmitted: (v) { _deb?.cancel(); query = v.trim(); PhotoNav.I.setQuery(query); _reload(); },
               ),
               // places the photos were taken — tap one
-              if (places.isNotEmpty) ...[
+              if (places.isNotEmpty && !PhotoNav.side.value) ...[
                 const SizedBox(height: 6),
                 SizedBox(
                   height: 32,
@@ -649,7 +660,7 @@ class _PhotosPageState extends State<PhotosPage> {
             ],
             const SizedBox(height: 8),
             // what kind of pictures
-            if (query.isEmpty)
+            if (query.isEmpty && !PhotoNav.side.value)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(children: [

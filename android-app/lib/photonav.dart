@@ -14,6 +14,11 @@ class PhotoNav extends ChangeNotifier {
   Map<String, dynamic> facets = {};
   Map<String, List<String>> aka = {};   // other names of towns (Trivandrum → Thiruvananthapuram)
   List<Map<String, dynamic>> albums = [];
+  // kind of pictures (Camera / Screenshots / WhatsApp …) — set by the Photos page
+  Map<String, int> cats = {};
+  String cat = 'camera';
+  void Function(String)? onCat;
+  void setCats(Map<String, int> c, String now) { cats = c; cat = now; notifyListeners(); }
 
   // what is picked
   String year = '', month = '', day = '';      // "2026", "2026-11", "2026-11-29"
@@ -43,7 +48,7 @@ class PhotoNav extends ChangeNotifier {
   void pickBrand(String b) { final same = brand == b && device.isEmpty; brand = same ? '' : b; device = ''; notifyListeners(); }
   void pickDevice(String b, String d) { final same = device == d; device = same ? '' : d; brand = same ? '' : b; notifyListeners(); }
   void clear() { year = month = day = place = placeLabel = brand = device = ''; notifyListeners(); }
-  void setQuery(String q) { query = q; notifyListeners(); }
+  void setQuery(String q) { if (q == query) return; query = q; notifyListeners(); }
 
   /// for the media request
   Map<String, String> params() {
@@ -90,7 +95,15 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
   final open = <String>{};
 
   @override
-  void initState() { super.initState(); if (PhotoNav.I.albums.isEmpty) PhotoNav.I.loadAlbums(); }
+  void initState() {
+    super.initState();
+    if (PhotoNav.I.albums.isEmpty) PhotoNav.I.loadAlbums();
+    PhotoNav.I.addListener(_sync);
+  }
+  @override
+  void dispose() { PhotoNav.I.removeListener(_sync); super.dispose(); }
+  // typed in the Photos search at the top → the same words here
+  void _sync() { if (q.text != PhotoNav.I.query) q.text = PhotoNav.I.query; }
 
   bool _hit(String s, [List<String> also = const []]) {
     final w = PhotoNav.I.query.trim().toLowerCase();
@@ -143,6 +156,20 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
           }
 
           final rows = <Widget>[];
+          // ---- kind of pictures
+          const kinds = [
+            ('camera', Icons.photo_camera_rounded, 'Camera'),
+            ('screenshot', Icons.screenshot_rounded, 'Screenshots'),
+            ('received', Icons.forum_rounded, 'WhatsApp & apps'),
+            ('other', Icons.image_rounded, 'Other'),
+            ('', Icons.apps_rounded, 'Everything'),
+          ];
+          final kl = [
+            for (final (k, ic, t) in kinds)
+              if ((k == '' || (n.cats[k] ?? 0) > 0 || n.cat == k) && _hit(t))
+                item(t, k == '' ? n.cats.values.fold<int>(0, (a, b) => a + b) : (n.cats[k] ?? 0), n.cat == k, () => n.onCat?.call(k), icon: ic),
+          ];
+          if (n.onCat != null && kl.isNotEmpty) { rows.add(head('Show', Icons.filter_alt_rounded)); rows.addAll(kl); }
           // ---- places: country → state → town (a search shows every match, e.g. "trivandrum" or "azerbaijan")
           final pl = <Widget>[];
           for (final ce in places.entries) {
