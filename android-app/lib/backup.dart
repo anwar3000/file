@@ -32,6 +32,7 @@ class BackupService extends ChangeNotifier {
   bool byAlbum = true; // keep the phone's albums (Camera, Screenshots, DJI …) as folders
   String phoneName = 'My Phone';
   String drive = ''; // empty = the drive marked for photo backup on the server
+  Set<String> skip = {}; // phone folders (albums) NOT backed up, e.g. WhatsApp Images; empty = every folder
 
   // state
   bool running = false;
@@ -55,6 +56,7 @@ class BackupService extends ChangeNotifier {
     byAlbum = p.getBool('bk_album') ?? true;
     phoneName = p.getString('bk_name') ?? 'My Phone';
     drive = p.getString('bk_drive') ?? '';
+    skip = (p.getStringList('bk_skip') ?? const []).toSet();
     final lr = p.getInt('bk_last');
     lastRun = lr == null ? null : DateTime.fromMillisecondsSinceEpoch(lr);
     try {
@@ -72,6 +74,7 @@ class BackupService extends ChangeNotifier {
     await p.setBool('bk_album', byAlbum);
     await p.setString('bk_name', phoneName.trim().isEmpty ? 'My Phone' : phoneName.trim());
     await p.setString('bk_drive', drive);
+    await p.setStringList('bk_skip', skip.toList());
     notifyListeners();
   }
 
@@ -184,24 +187,29 @@ class BackupService extends ChangeNotifier {
       Transfer.I.begin('Backing up photos & videos');
       _transfer = true;
 
+      // every folder, or only the phone folders you picked (Camera, DJI Album … but not WhatsApp, say)
       final albums = await PhotoManager.getAssetPathList(
         type: videos ? RequestType.common : RequestType.image,
-        onlyAll: true,
+        onlyAll: skip.isEmpty,
       );
-      if (albums.isEmpty) {
+      final paths = skip.isEmpty ? albums : albums.where((p) => !p.isAll && !skip.contains(p.name)).toList();
+      if (paths.isEmpty) {
         _set('No photos found.');
         return;
       }
-      final all = albums.first;
-      final count = await all.assetCountAsync;
 
       // Collect everything not yet backed up
       final todo = <AssetEntity>[];
-      for (var page = 0; page * 500 < count; page++) {
-        final list = await all.getAssetListPaged(page: page, size: 500);
-        for (final a in list) {
-          if (a.type != AssetType.image && a.type != AssetType.video) continue;
-          if (!isDone(a)) todo.add(a);
+      final seenIds = <String>{};
+      for (final path in paths) {
+        final count = await path.assetCountAsync;
+        for (var page = 0; page * 500 < count; page++) {
+          final list = await path.getAssetListPaged(page: page, size: 500);
+          for (final a in list) {
+            if (a.type != AssetType.image && a.type != AssetType.video) continue;
+            if (!seenIds.add(a.id)) continue;
+            if (!isDone(a)) todo.add(a);
+          }
         }
       }
       pending = todo.length;
@@ -445,6 +453,13 @@ class _BackupScreenState extends State<BackupScreen> {
                 b.saveSettings();
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.folder_copy_rounded),
+              title: const Text('Phone folders to back up'),
+              subtitle: Text(b.skip.isEmpty ? 'All folders' : 'All except: ${b.skip.join(', ')}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: b.running ? null : () => pickBackupFolders(context),
+            ),
             SwitchListTile(
               title: const Text('Keep phone albums as folders'),
               subtitle: Text(b.byAlbum
@@ -545,4 +560,68 @@ class _BackupScreenState extends State<BackupScreen> {
       ),
     );
   }
+}
+
+
+/// Choose which phone folders (Camera, Screenshots, DJI Album, WhatsApp Images …) are backed up.
+Future<void> pickBackupFolders(BuildContext context) async {
+  final b = BackupService.I;
+  final ps = await PhotoManager.requestPermissionExtend();
+  if (!ps.hasAccess) return;
+  final albums = (await PhotoManager.getAssetPathList(type: b.videos ? RequestType.common : RequestType.image, onlyAll: false))
+      .where((p) => !p.isAll)
+      .toList();
+  final counts = <String, int>{};
+  for (final a in albums) {
+    counts[a.name] = (counts[a.name] ?? 0) + await a.assetCountAsync;
+  }
+  final names = counts.keys.toList()..sort((x, y) => counts[y]!.compareTo(counts[x]!));
+  if (!context.mounted) return;
+  final skip = {...b.skip};
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (c) => StatefulBuilder(
+      builder: (c, ss) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .8),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text('Phone folders to back up', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 6), child: Text('Ticked folders are backed up when you tap Back up now. Nothing already on Pi Cloud is touched.')),
+            Row(children: [
+              const SizedBox(width: 12),
+              TextButton(onPressed: () => ss(skip.clear), child: const Text('Tick all')),
+              TextButton(onPressed: () => ss(() => skip.addAll(names)), child: const Text('Untick all')),
+            ]),
+            Flexible(
+              child: ListView(shrinkWrap: true, children: [
+                for (final n in names)
+                  CheckboxListTile(
+                    value: !skip.contains(n),
+                    title: Text(n),
+                    subtitle: Text('${counts[n]} ${b.videos ? 'photos & videos' : 'photos'}'),
+                    secondary: Icon(n.toLowerCase().contains('whatsapp') ? Icons.forum_rounded : n.toLowerCase().contains('screenshot') ? Icons.screenshot_rounded : n.toLowerCase().contains('dji') ? Icons.flight_rounded : Icons.photo_library_rounded),
+                    onChanged: (v) => ss(() => v == true ? skip.remove(n) : skip.add(n)),
+                  ),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: skip.length == names.length ? null : () { Navigator.pop(c); },
+                  child: Text(skip.isEmpty ? 'Back up every folder' : 'Back up ${names.length - skip.length} of ${names.length} folders'),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ),
+  );
+  if (skip.length == names.length && names.isNotEmpty) return; // nothing ticked: keep the old choice
+  b.skip = skip;
+  await b.saveSettings();
 }

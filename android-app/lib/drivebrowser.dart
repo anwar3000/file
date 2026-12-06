@@ -591,15 +591,39 @@ class _DriveBrowserState extends State<DriveBrowser> {
           if (total > 0) key(co, 'Other ${fmtSize(other)}'),
         ]),
         const SizedBox(height: 12),
+        // a drone / camera / card: copy its photos and videos off it · a USB disk: copy the phone onto it
         Row(children: [
+          act(Icons.cloud_upload_rounded, 'Back up to Pi Cloud', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportScreen(from: 'p:${widget.root}')))),
+          const SizedBox(width: 8),
           act(Icons.phone_android_rounded, 'Copy phone here', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen()))),
           const SizedBox(width: 8),
-          act(Icons.sd_card_rounded, 'From camera', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportScreen(to: widget.root)))),
-          const SizedBox(width: 8),
-          act(Icons.eject_rounded, 'Eject', () => ejectDrive(context, widget.name)),
+          act(Icons.create_new_folder_rounded, 'New folder', _newFolder),
         ]),
+        const SizedBox(height: 6),
+        const Text('Tip: long-press photos below to pick some, then Upload or Copy.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
       ]),
     );
+  }
+
+  int _filesGen = 0; // new folder → the Files tab reads the drive again
+  Future<void> _newFolder() async {
+    final ctl = TextEditingController();
+    final n = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('New folder on the drive'),
+        content: TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(labelText: 'Name'), onSubmitted: (v) => Navigator.pop(c, v)),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, ctl.text), child: const Text('Create'))],
+      ),
+    );
+    final name = (n ?? '').trim();
+    if (name.isEmpty || name.contains('/')) return;
+    try {
+      await Directory('${widget.root}/$name').create();
+      if (mounted) { setState(() => _filesGen++); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Folder “$name” made — see the Files tab'))); }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not make the folder (the drive may be read-only): $e')));
+    }
   }
 
   Widget _pill(IconData ic, String t) => Tab(
@@ -661,11 +685,11 @@ class _DriveBrowserState extends State<DriveBrowser> {
                   ),
                 ),
                 Expanded(child: TabBarView(children: [
-                _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete)),
-                _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete)),
-                _wait((i) => MediaGrid(items: i.v360, empty: 'No 360° photos or videos on this drive\n(Insta360 .insv / .insp, or a folder named 360)', onDelete: _delete)),
+                _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete, source: widget.name)),
+                _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete, source: widget.name)),
+                _wait((i) => MediaGrid(source: widget.name, items: i.v360, empty: 'No 360° photos or videos on this drive\n(Insta360 .insv / .insp, or a folder named 360)', onDelete: _delete)),
                 _wait((i) => _Albums(i, root: widget.root, onDelete: _delete)),
-                LocalDriveScreen(name: widget.name, root: widget.root, embedded: true),
+                LocalDriveScreen(key: ValueKey(_filesGen), name: widget.name, root: widget.root, embedded: true),
               ])),
               ]),
       ),
@@ -700,13 +724,49 @@ class MediaGrid extends StatefulWidget {
   final List<LocalMedia> items;
   final String empty;
   final Future<int> Function(Set<String> paths)? onDelete;
-  const MediaGrid({super.key, required this.items, this.empty = 'Nothing here', this.onDelete});
+  final String source; // the drive / drone / camera name (folder name in Pi Cloud)
+  const MediaGrid({super.key, required this.items, this.empty = 'Nothing here', this.onDelete, this.source = 'USB drive'});
   @override
   State<MediaGrid> createState() => _MediaGridState();
 }
 
 class _MediaGridState extends State<MediaGrid> {
   final sel = <String>{};
+
+  /// picked photos → Pi Cloud: <backup drive>/Camera Import/<drive name>/Photos|Videos/YYYY-MM
+  Future<void> _uploadSel() async {
+    final d = await BackupService.I.targetDrive();
+    if (d == null || !mounted) return;
+    final pick = widget.items.where((m) => sel.contains(m.path)).toList();
+    final src = widget.source.replaceAll('/', '-');
+    UploadCenter.I.addFiles([
+      for (final m in pick)
+        UpItem(File(m.path), m.name, '$d/Camera Import/$src/${m.video ? 'Videos' : 'Photos'}/${m.date.year}-${m.date.month.toString().padLeft(2, '0')}',
+            mtime: m.mtime ~/ 1000),
+    ]);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Uploading ${pick.length} to $d / Camera Import / $src — see the upload bar')));
+    setState(sel.clear);
+  }
+
+  /// picked photos → a folder on the phone (or another drive)
+  Future<void> _copySel() async {
+    final to = await showDialog<String>(context: context, builder: (_) => const LocalFolderPicker(title: 'Copy to', start: '/storage/emulated/0'));
+    if (to == null || !mounted) return;
+    final pick = Set.of(sel);
+    final messenger = ScaffoldMessenger.of(context);
+    setState(sel.clear);
+    messenger.showSnackBar(SnackBar(content: Text('Copying ${pick.length}…')));
+    var ok = 0, skipped = 0, bad = 0;
+    for (final p in pick) {
+      final dst = File('$to/${p.split('/').last}');
+      try {
+        if (await dst.exists() && await dst.length() == await File(p).length()) { skipped++; continue; }
+        await File(p).copy(dst.path);
+        ok++;
+      } catch (_) { bad++; }
+    }
+    messenger.showSnackBar(SnackBar(content: Text('Copied $ok${skipped > 0 ? ' · $skipped already there' : ''}${bad > 0 ? ' · $bad failed' : ''}')));
+  }
 
   Future<void> _deleteSel() async {
     final n = sel.length;
@@ -797,6 +857,8 @@ class _MediaGridState extends State<MediaGrid> {
                 IconButton(tooltip: 'Cancel', icon: const Icon(Icons.close_rounded), onPressed: () => setState(sel.clear)),
                 Expanded(child: Text('${sel.length} selected', style: const TextStyle(fontWeight: FontWeight.w700))),
                 TextButton(onPressed: () => setState(() => sel.addAll(items.map((m) => m.path))), child: const Text('All')),
+                IconButton(tooltip: 'Upload to Pi Cloud', icon: const Icon(Icons.cloud_upload_rounded), onPressed: _uploadSel),
+                IconButton(tooltip: 'Copy to a folder on the phone', icon: const Icon(Icons.copy_rounded), onPressed: _copySel),
                 IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
                     onPressed: () => Share.shareXFiles(sel.take(100).map((p) => XFile(p)).toList())),
                 IconButton(tooltip: 'Delete from the drive', icon: const Icon(Icons.delete_outline_rounded, color: Colors.red), onPressed: _deleteSel),

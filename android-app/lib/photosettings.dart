@@ -58,6 +58,49 @@ class PhotoSettingsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Photos & videos')),
       body: ListView(padding: const EdgeInsets.fromLTRB(14, 0, 14, 30), children: [
+        // back up this phone: the button right here
+        ListenableBuilder(
+          listenable: BackupService.I,
+          builder: (context, _) {
+            final bk = BackupService.I;
+            return Container(
+              margin: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                gradient: const LinearGradient(colors: [Color(0xFF0E1730), Color(0xFF13305C), Color(0xFF0A5C78)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(bk.running ? Icons.cloud_sync_rounded : Icons.cloud_done_rounded, color: Brand.gold, size: 30),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(bk.running ? (bk.status.isEmpty ? 'Backing up…' : bk.status) : 'Back up this phone',
+                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+                ]),
+                const SizedBox(height: 4),
+                Text(bk.skip.isEmpty ? 'Every phone folder · ${bk.videos ? 'photos & videos' : 'photos only'}' : 'All folders except ${bk.skip.join(', ')}',
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: bk.running
+                        ? OutlinedButton.icon(onPressed: bk.stop, icon: const Icon(Icons.stop_rounded), label: const Text('Stop'),
+                            style: OutlinedButton.styleFrom(foregroundColor: Colors.white))
+                        : FilledButton.icon(onPressed: () => bk.run(), icon: const Icon(Icons.backup_rounded), label: const Text('Back up now'),
+                            style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy)),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: bk.running ? null : () => pickBackupFolders(context),
+                    icon: const Icon(Icons.folder_copy_rounded),
+                    label: const Text('Folders'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                  ),
+                ]),
+              ]),
+            );
+          },
+        ),
         _group(context, 'Library', [
           _tile(context, Icons.folder_special_rounded, const [Color(0xFFD4AF37), Color(0xFFF59E0B)], 'Drives & folders',
               'Which drives Photos shows (e.g. only BIG1) · extra folders', () => showPhotoFolders(context)),
