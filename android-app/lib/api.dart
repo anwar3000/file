@@ -166,6 +166,13 @@ class Api {
     return j;
   }
 
+  /// plain-text answer (e.g. name_sizes: one line per file)
+  Future<String> getText(String action, [Map<String, String>? q, Duration timeout = const Duration(minutes: 5)]) async {
+    final r = await _client.get(_u(action, q), headers: _h).timeout(timeout);
+    if (r.statusCode >= 400) { await _handle(r); }
+    return utf8.decode(r.bodyBytes, allowMalformed: true);
+  }
+
   /// GET with automatic retries for flaky mobile connections.
   Future<Map<String, dynamic>> get(String action, [Map<String, String>? q, Duration timeout = const Duration(seconds: 30)]) => _retry(() async {
         final r = await _client.get(_u(action, q), headers: _h).timeout(timeout);

@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'localdrive.dart' show PhoneVol, LocalFolderPicker;
 import 'main.dart' show FolderPicker;
+import 'uploads.dart';
 import 'theme.dart';
 
 /// Properties of a drive or folder on Pi Cloud: how many files / photos / videos, size, dates,
@@ -51,10 +55,143 @@ class _PropsScreenState extends State<PropsScreen> {
   }
 
   Future<void> _pickCompare() async {
-    final p = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Compare with which folder?'));
-    if (p == null || p.isEmpty || p == widget.path) return;
-    setState(() => compare = p);
-    _load();
+    // a Pi Cloud drive / folder, or a drive plugged into this phone (NVMe, SD card, camera)
+    final vols = (await PhoneVol.list()).where((v) => !v.primary).toList();
+    if (!mounted) return;
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Compare with', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+          ListTile(leading: const Icon(Icons.dns_rounded, color: Brand.blue), title: const Text('A Pi Cloud drive or folder'),
+              subtitle: const Text('BIG1, Main, a USB disk on the server…'), onTap: () => Navigator.pop(c, 'cloud')),
+          for (final v in vols)
+            ListTile(leading: const Icon(Icons.usb_rounded, color: Color(0xFFF97316)), title: Text('${v.name} — on this phone'),
+                subtitle: Text('${fmtSize(v.total - v.free)} used · tap to pick it or a folder in it'), onTap: () => Navigator.pop(c, 'p:${v.path}')),
+          if (vols.isEmpty)
+            const ListTile(leading: Icon(Icons.usb_off_rounded), title: Text('No drive plugged into this phone'),
+                subtitle: Text('Plug the NVMe / card into the phone (or into the server: then it is a Pi Cloud drive)')),
+        ]),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (pick == 'cloud') {
+      final p = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Compare with which folder?'));
+      if (p == null || p.isEmpty || p == widget.path) return;
+      setState(() { compare = p; phone = null; local = null; });
+      _load();
+      return;
+    }
+    final root = pick.substring(2);
+    final f = await showDialog<String>(context: context, builder: (_) => LocalFolderPicker(title: 'The whole drive, or a folder in it', start: root));
+    if (f == null || !mounted) return;
+    setState(() { phone = f; compare = ''; local = null; });
+    _comparePhone();
+  }
+
+  // ---- comparing with a drive on this phone (the phone reads its drive, the server sends its list)
+  String? phone;                   // folder on the phone drive
+  Map<String, num>? local;         // counts
+  String localPhase = '';
+  List<(File, String)> toCopy = []; // phone files not on Pi Cloud (+ folder inside the drive)
+
+  Future<void> _comparePhone() async {
+    final root = phone!;
+    setState(() { local = null; localPhase = 'Reading /${widget.path} from Pi Cloud…'; toCopy = []; });
+    try {
+      final txt = await Api.I.getText('name_sizes', {'path': widget.path});
+      final cloud = <String>{};
+      for (final l in const LineSplitter().convert(txt)) { if (l.isNotEmpty) cloud.add(l); }
+      if (!mounted) return;
+      setState(() => localPhase = 'Reading the phone drive…');
+      final seen = <String>{};
+      num files = 0, there = 0, miss = 0, mbytes = 0, mp = 0, mv = 0, mo = 0;
+      final copy = <(File, String)>[];
+      final skip = RegExp(r'/(\.|System Volume Information|\$RECYCLE\.BIN|LOST\.DIR|lost\+found)');
+      await for (final e in Directory(root).list(recursive: true, followLinks: false).handleError((_) {})) {
+        if (e is! File) continue;
+        final rel = e.path.substring(root.length);
+        if (skip.hasMatch(rel)) continue;
+        int size;
+        try { size = await e.length(); } catch (_) { continue; }
+        final name = e.path.split('/').last;
+        final key = '${name.toLowerCase()}|$size';
+        files++;
+        seen.add(key);
+        if (cloud.contains(key)) { there++; } else {
+          miss++; mbytes += size;
+          final x = name.toLowerCase().split('.').last;
+          if (const ['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'dng', 'arw', 'cr2', 'cr3', 'nef', 'insp', 'gif'].contains(x)) { mp++; }
+          else if (const ['mp4', 'mov', 'mkv', 'm4v', 'avi', 'mts', 'm2ts', '3gp', 'insv', 'ts', 'webm'].contains(x)) { mv++; }
+          else { mo++; }
+          final dir = rel.contains('/') ? rel.substring(1, rel.lastIndexOf('/')) : '';
+          copy.add((e, dir));
+        }
+        if (files % 500 == 0 && mounted) setState(() => localPhase = 'Reading the phone drive… ${files.toInt()} files');
+      }
+      final onlyCloud = cloud.where((k) => !seen.contains(k)).length;
+      if (!mounted) return;
+      setState(() {
+        toCopy = copy;
+        localPhase = '';
+        local = {'files': files, 'there': there, 'missing': miss, 'mbytes': mbytes, 'mphotos': mp, 'mvideos': mv, 'mothers': mo, 'cloud': cloud.length, 'onlyCloud': onlyCloud};
+      });
+    } catch (e) {
+      if (mounted) setState(() => localPhase = 'Could not compare: $e');
+    }
+  }
+
+  Future<void> _uploadMissing() async {
+    final n = toCopy.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text('Upload the $n missing files?'),
+        content: Text('From the phone drive to /${widget.path}, keeping their folders. Files already there are skipped; nothing is deleted.\n\n'
+            'Keep the drive plugged in. If it drops out, the upload waits and carries on when it is back.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Upload'))],
+      ),
+    );
+    if (ok != true) return;
+    UploadCenter.I.addFiles([
+      for (final (f, dir) in toCopy) UpItem(f, f.path.split('/').last, dir.isEmpty ? widget.path : '${widget.path}/$dir'),
+    ]);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Uploading $n files — see the upload bar')));
+  }
+
+  Widget _phoneResult() {
+    final l = local;
+    final cs = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (localPhase.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 10), child: Row(children: [
+          if (l == null && !localPhase.startsWith('Could')) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(localPhase)),
+        ])),
+      if (l != null) ...[
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: _big('Already on Pi Cloud', l['there']!, const Color(0xFF22C55E))),
+          const SizedBox(width: 10),
+          Expanded(child: _big('Only on the phone drive', l['missing']!, l['missing']! > 0 ? const Color(0xFFF97316) : const Color(0xFF22C55E))),
+        ]),
+        const SizedBox(height: 8),
+        if (l['missing']! > 0) ...[
+          Text('${_n(l['mphotos']!)} pictures · ${_n(l['mvideos']!)} videos · ${_n(l['mothers']!)} other · ${fmtSize(l['mbytes']!)}'),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(onPressed: _uploadMissing, icon: const Icon(Icons.cloud_upload_rounded), label: Text('Upload the ${_n(l['missing']!)} missing files here')),
+          ),
+        ] else
+          const Text('✓ Everything on the phone drive is already here.', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text('Phone drive: ${_n(l['files']!)} files · here: ${_n(l['cloud']!)} · ${_n(l['onlyCloud']!)} are only here (not on the phone drive)',
+            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+      ],
+    ]);
   }
 
   Future<void> _copyMissing(Map c) async {
@@ -195,12 +332,13 @@ class _PropsScreenState extends State<PropsScreen> {
                   OutlinedButton.icon(
                     onPressed: running ? null : _pickCompare,
                     icon: const Icon(Icons.compare_arrows_rounded),
-                    label: Text(compare.isEmpty ? 'Pick a drive or folder' : '/$compare', overflow: TextOverflow.ellipsis),
+                    label: Text(phone != null ? '📱 $phone' : compare.isEmpty ? 'Pick a drive or folder' : '/$compare', overflow: TextOverflow.ellipsis),
                   ),
+                  if (phone != null) _phoneResult(),
                   if (compare.isNotEmpty && (r?['suggest'] ?? '') == compare)
                     Padding(padding: const EdgeInsets.only(top: 4), child: Text('Where it was copied to last time', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12))),
                   if (p?['cmpError'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${p!['cmpError']}', style: const TextStyle(color: Colors.red))),
-                  if (cmp != null) ...[
+                  if (cmp != null && phone == null) ...[
                     const SizedBox(height: 12),
                     Row(children: [
                       Expanded(child: _big('Already there', cmp['there'] ?? 0, const Color(0xFF22C55E))),

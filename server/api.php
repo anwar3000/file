@@ -1776,6 +1776,28 @@ try {
         json_out(['ok' => true]); // imported files are kept
 
     // ================= File / folder info =================
+    case 'name_sizes':
+        // every file in a folder as "lowercase name|size" lines — the phone compares a drive plugged into it with this
+        $u = require_user();
+        $p = abs_path($u, clean_rel(param('path')));
+        if (!is_dir($p)) fail('Not a folder', 404);
+        @set_time_limit(600);
+        proc_nice(10);
+        header('Content-Type: text/plain; charset=utf-8');
+        $stack = [$p]; $buf = '';
+        while ($stack) {
+            $d = array_pop($stack);
+            foreach (@scandir($d) ?: [] as $f) {
+                if ($f === '.' || $f === '..' || $f[0] === '.' || in_array($f, ['System Volume Information', '$RECYCLE.BIN', 'lost+found', '@eaDir'], true)) continue;
+                $x = "$d/$f";
+                if (is_link($x)) continue;
+                if (is_dir($x)) { $stack[] = $x; continue; }
+                $buf .= mb_strtolower($f) . '|' . @filesize($x) . "\n";
+                if (strlen($buf) > 65536) { echo $buf; $buf = ''; }
+            }
+        }
+        echo $buf;
+        exit;
     case 'props':
         // drive / folder properties: counts (photos, videos, other), size, dates; compare=<folder> → what is still to copy.
         // Counting runs in the background (big drives take a while); the app asks again until running = 0.
