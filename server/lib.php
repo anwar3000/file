@@ -2453,17 +2453,52 @@ function disk_seen($abs, $usbName) {
     $r = $before ?: ['first' => time(), 'seen' => 0, 'copies' => []];
     $dev = usb_device($abs);
     $r['label'] = $label; $r['uuid'] = $id['uuid'];
-    $r['device'] = usb_detect($abs, $label);
     if ($dev && $dev['name'] !== '') $r['model'] = trim($dev['vendor'] . ' ' . $dev['name']);
     $r['size'] = (float)@disk_total_space($abs);
+    $r['device'] = disk_kind($abs, $label, $r['model'] ?? '', $r['size']);
     if (time() - (int)($r['last'] ?? 0) > 3600) $r['seen'] = (int)($r['seen'] ?? 0) + 1;
     if ($before) $r['prevSeen'] = (int)($before['last'] ?? 0);
     $r['last'] = time();
     $all[$k] = $r;
     @mkdir(SYS_DIR . '/import', 0775, true);
     save_json('import/disks.json', $all);
-    $r['key'] = $k; $r['known'] = $before !== null;
+    $r['key'] = $k;
+    // "known" = it was here (or on the phone) on an EARLIER occasion, not just a minute ago in this same visit
+    $r['known'] = $before !== null && ((int)($before['first'] ?? time()) < time() - 3600 || !empty($before['phone']));
     return $r;
+}
+/** what kind of disk: a USB-NVMe / SSD / hard disk is a "drive" even when it holds camera footage
+ *  (then: "NVMe drive · has Insta360 files"); a small card in a camera is the camera */
+function disk_kind($abs, $label, $model, $size) {
+    $cam = usb_detect($abs, $label);
+    $m = strtolower($model);
+    $bridge = preg_match('/rtl9210|rtl9220|asm236|asm246|asm2362|jms58|jms581|jms583|nvme|ssd|portable ssd|t7|extreme/', $m);
+    $hdd = preg_match('/my passport|elements|expansion|backup plus|wd |seagate|toshiba|hdd|asm1153|asm1351|jms56/', $m);
+    $big = $size > 600e9;   // camera cards are smaller
+    if ($bridge || $hdd || $big) {
+        $kind = $bridge ? 'NVMe / SSD drive' : ($hdd ? 'Hard disk' : 'USB drive');
+        $name = $label !== '' && !preg_match('/^(usb|disk|untitled|no name)$/i', $label) ? $label . ' (' . $kind . ')' : $kind;
+        if ($cam !== '' && !in_array($cam, ['USB disk', $label, 'Camera'], true)) $name .= ' · has ' . $cam . ' files';
+        return $name;
+    }
+    return $cam;
+}
+/** the phone saw this drive (by its ID, e.g. 285D-BEDE) */
+function disk_phone_seen($id, $name, $size) {
+    $id = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', $id));
+    if ($id === '') return;
+    $all = load_json('import/disks.json');
+    $k = null;
+    foreach ($all as $kk => $r) if (strtoupper((string)($r['uuid'] ?? $kk)) === $id) $k = $kk;
+    if ($k === null) $k = $id;
+    $r = $all[$k] ?? ['first' => time(), 'seen' => 0, 'copies' => [], 'uuid' => $id, 'label' => $name];
+    if (time() - (int)($r['phone'] ?? 0) > 3600) $r['phoneSeen'] = (int)($r['phoneSeen'] ?? 0) + 1;
+    $r['phone'] = time();
+    if (empty($r['size']) && $size > 0) $r['size'] = (float)$size;
+    $r['first'] = min((int)($r['first'] ?? time()), time());
+    $all[$k] = $r;
+    @mkdir(SYS_DIR . '/import', 0775, true);
+    save_json('import/disks.json', $all);
 }
 /** after a copy from / to a plugged-in disk: note it on the disk's record */
 function disk_note_copy(array $drives, array $names, array $e) {

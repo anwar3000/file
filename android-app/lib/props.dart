@@ -278,10 +278,14 @@ class _PropsScreenState extends State<PropsScreen> {
                     ]),
                     const SizedBox(height: 6),
                     Text(
-                      disk['known'] == true
-                          ? 'Known disk — connected ${disk['seen']} times, first on ${_ago((disk['first'] as num).toInt())}'
-                              '${(disk['prevSeen'] ?? 0) > 0 ? ', last time ${_ago((disk['prevSeen'] as num).toInt())}' : ''}.'
-                          : 'New disk — first time on this Pi Cloud.',
+                      [
+                        disk['known'] == true
+                            ? 'Known disk — first seen ${_ago((disk['first'] as num).toInt())}'
+                                '${(disk['seen'] ?? 0) > 1 ? ', on the server ${disk['seen']} times' : ''}'
+                                '${(disk['prevSeen'] ?? 0) > 0 ? ', last time ${_ago((disk['prevSeen'] as num).toInt())}' : ''}.'
+                            : 'New disk — first time on this server.',
+                        if ((disk['phone'] ?? 0) > 0) 'Also plugged into the phone (last ${_ago((disk['phone'] as num).toInt())}).',
+                      ].join(' '),
                       style: const TextStyle(color: Colors.white),
                     ),
                     for (final c in ((disk['copies'] as List?) ?? const []).reversed.take(4).cast<Map>())

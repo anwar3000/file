@@ -507,6 +507,8 @@ class _DriveBrowserState extends State<DriveBrowser> {
     m['last'] = now;
     m['name'] = widget.name;
     await p.setString('vol_seen_$id', jsonEncode(m));
+    // tell the server too: the same drive plugged into the server later is then "known" there
+    try { await Api.I.post('disk_phone', {'id': id, 'name': widget.name, 'size': '${vol?.total ?? 0}'}); } catch (_) {}
     if (mounted) setState(() => memo = {'known': known, 'seen': m['seen'], 'first': m['first'], 'prev': before});
   }
 
@@ -587,7 +589,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
               if (memo != null)
                 Text(
                   memo!['known'] == true
-                      ? 'Known drive · connected ${memo!['seen']} times${(memo!['prev'] ?? 0) > 0 ? ' · last ${_day(memo!['prev'])}' : ''}'
+                      ? 'Known drive${(memo!['seen'] ?? 0) > 1 ? ' · plugged in ${memo!['seen']} times' : ''}${(memo!['prev'] ?? 0) > 0 ? ' · last ${_day(memo!['prev'])}' : ''}'
                       : 'New drive — first time on this phone',
                   style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
                 ),

@@ -344,6 +344,12 @@ try {
         if ($pass !== '') { if (strlen($pass) < 6) fail('Passcode: at least 6 characters'); $c['hash'] = password_hash($pass, PASSWORD_DEFAULT); }
         pub_save($c);
         json_out(['ok' => true]);
+    case 'disk_phone':
+        // the phone tells which drive was plugged into it, so the server knows it next time too
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        disk_phone_seen((string)param('id'), mb_substr((string)param('name'), 0, 60), (float)param('size'));
+        json_out(['ok' => true]);
     case 'pub_sharing':
         // admin: lock / unlock "Show on public page" (what is already on the page stays there)
         $u = require_admin();

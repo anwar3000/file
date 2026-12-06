@@ -1850,7 +1850,9 @@ class _ImportScreenState extends State<ImportScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: _orange.withOpacity(.12), borderRadius: BorderRadius.circular(14), border: Border.all(color: _orange.withOpacity(.4))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(d['known'] == true ? 'Known disk · connected ${d['seen']} times' : 'New disk — first time here', style: const TextStyle(fontWeight: FontWeight.w800)),
+        Text(d['known'] == true ? 'Known disk${(d['seen'] ?? 0) > 1 ? ' · on the server ${d['seen']} times' : ''}${(d['phone'] ?? 0) > 0 ? ' · also seen on the phone' : ''}' : 'New disk — first time here',
+            style: const TextStyle(fontWeight: FontWeight.w800)),
+        if ((d['device'] ?? '') != '') Text('${d['device']}', style: const TextStyle(fontSize: 12.5)),
         if (d['known'] == true && (d['prevSeen'] ?? 0) > 0) Text('Last time: ${day(d['prevSeen'])}', style: const TextStyle(fontSize: 12.5)),
         if (last != null) Text('Last copy ${day(last['t'] ?? 0)}: ${last['files']} files → ${last['to']}${last['ok'] == 1 ? '' : ' (not finished)'}', style: const TextStyle(fontSize: 12.5)),
         if (driveName.isNotEmpty)
