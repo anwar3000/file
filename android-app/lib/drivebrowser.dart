@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'docs.dart';
 import 'localdrive.dart';
+import 'props.dart' show showFolderProps, editDisk;
 import 'backup.dart';
 import 'theme.dart';
 import 'uploads.dart';
@@ -485,6 +486,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
   PhoneVol? vol;
   bool _alive = true;
   Map<String, dynamic>? memo; // this drive before: {first, last (before now), seen}
+  Map<String, dynamic>? srv;  // the server's record: alias (one name everywhere), home (its Pi Cloud folder)
 
   @override
   void initState() {
@@ -507,8 +509,12 @@ class _DriveBrowserState extends State<DriveBrowser> {
     m['last'] = now;
     m['name'] = widget.name;
     await p.setString('vol_seen_$id', jsonEncode(m));
-    // tell the server too: the same drive plugged into the server later is then "known" there
-    try { await Api.I.post('disk_phone', {'id': id, 'name': widget.name, 'size': '${vol?.total ?? 0}'}); } catch (_) {}
+    // tell the server too: the same drive plugged into the server later is then "known" there,
+    // and the server gives back its one name for the disk and the Pi Cloud folder that belongs to it
+    try {
+      final r = await Api.I.post('disk_phone', {'id': id, 'name': widget.name, 'size': '${vol?.total ?? 0}'});
+      if (mounted) setState(() => srv = (r['disk'] as Map?)?.cast<String, dynamic>());
+    } catch (_) {}
     if (mounted) setState(() => memo = {'known': known, 'seen': m['seen'], 'first': m['first'], 'prev': before});
   }
 
@@ -584,7 +590,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.name, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text('${srv?['alias'] ?? widget.name}', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(total > 0 ? '${fmtSize(free)} free of ${fmtSize(total)}' : 'USB drive', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
               if (memo != null)
                 Text(
@@ -619,6 +625,46 @@ class _DriveBrowserState extends State<DriveBrowser> {
           if (total > 0) key(co, 'Other ${fmtSize(other)}'),
         ]),
         const SizedBox(height: 12),
+        // its Pi Cloud folder (picked by itself; change it if it is the wrong one) + compare
+        if (srv != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+            decoration: BoxDecoration(color: Colors.white.withOpacity(.12), borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              const Icon(Icons.folder_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  srv!['home'] is Map ? 'Pi Cloud: /${srv!['home']['path']}${srv!['home']['how'] == 'name' ? ' (by name — check)' : ''}' : 'No Pi Cloud folder yet',
+                  style: const TextStyle(color: Colors.white, fontSize: 12.5), maxLines: 2, overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (srv!['home'] is Map)
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                  onPressed: () => showFolderProps(context, '${srv!['home']['path']}', phoneRoot: widget.root),
+                  child: const Text('Compare'),
+                ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: Colors.white70, visualDensity: VisualDensity.compact),
+                onPressed: () async {
+                  final d = await editDisk(context, '${srv!['key']}', folder: true);
+                  if (d != null && mounted) setState(() => srv = d);
+                },
+                child: Text(srv!['home'] is Map ? 'Change' : 'Choose'),
+              ),
+              IconButton(
+                tooltip: 'Rename this disk',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.edit_rounded, color: Colors.white70, size: 18),
+                onPressed: () async {
+                  final d = await editDisk(context, '${srv!['key']}', alias: '${srv!['alias'] ?? ''}');
+                  if (d != null && mounted) setState(() => srv = d);
+                },
+              ),
+            ]),
+          ),
         // a drone / camera / card: copy its photos and videos off it · a USB disk: copy the phone onto it
         Row(children: [
           act(Icons.cloud_upload_rounded, 'Back up to Pi Cloud', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportScreen(from: 'p:${widget.root}')))),

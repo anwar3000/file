@@ -2459,10 +2459,12 @@ function disk_seen($abs, $usbName) {
     if (time() - (int)($r['last'] ?? 0) > 3600) $r['seen'] = (int)($r['seen'] ?? 0) + 1;
     if ($before) $r['prevSeen'] = (int)($before['last'] ?? 0);
     $r['last'] = time();
+    if (empty($r['alias'])) $r['alias'] = disk_default_alias($r, $all, $k);
     $all[$k] = $r;
     @mkdir(SYS_DIR . '/import', 0775, true);
     save_json('import/disks.json', $all);
     $r['key'] = $k;
+    $r['home'] = disk_home($r);
     // "known" = it was here (or on the phone) on an EARLIER occasion, not just a minute ago in this same visit
     $r['known'] = $before !== null && ((int)($before['first'] ?? time()) < time() - 3600 || !empty($before['phone']));
     return $r;
@@ -2496,9 +2498,58 @@ function disk_phone_seen($id, $name, $size) {
     $r['phone'] = time();
     if (empty($r['size']) && $size > 0) $r['size'] = (float)$size;
     $r['first'] = min((int)($r['first'] ?? time()), time());
+    if (empty($r['alias'])) $r['alias'] = disk_default_alias($r + ['label' => $name], $all, $k);
     $all[$k] = $r;
     @mkdir(SYS_DIR . '/import', 0775, true);
     save_json('import/disks.json', $all);
+    $r['key'] = $k; $r['home'] = disk_home($r);
+    return $r;
+}
+/** one name for a disk everywhere (phone and server show different names): label + chip, e.g. "nvme · RTL9210" — unique */
+function disk_default_alias(array $r, array $all, $self) {
+    $label = trim((string)($r['label'] ?? ''));
+    if ($label === '' || preg_match('/^(usb|disk|untitled|no name|[0-9a-f]{4}-[0-9a-f]{4})$/i', $label)) $label = 'Disk';
+    $chip = '';
+    if (preg_match('/\b(rtl\d{4}|asm\d{4}|jms\d{3}|t7|t5|extreme|my passport|elements|expansion)\b/i', (string)($r['model'] ?? ''), $m)) $chip = strtoupper($m[1]);
+    elseif (!empty($r['size'])) $chip = round($r['size'] / 1e12, 1) >= 1 ? round($r['size'] / 1e12, 1) . ' TB' : round($r['size'] / 1e9) . ' GB';
+    $base = $chip !== '' ? "$label · $chip" : $label;
+    $name = $base; $i = 2;
+    $taken = function ($n) use ($all, $self) { foreach ($all as $k => $x) if ($k !== $self && strcasecmp((string)($x['alias'] ?? ''), $n) === 0) return true; return false; };
+    while ($taken($name)) $name = $base . ' ' . $i++;
+    return $name;
+}
+/** the Pi Cloud folder that belongs to this disk: the one you chose, else where it was copied to last, else a folder
+ *  with the same name (e.g. BIG1/NVME-01). ['path' => 'BIG1/NVME-01', 'how' => 'chosen|copied|name'] or null */
+function disk_home(array $r) {
+    $drives = [];
+    foreach (stored_drives() as $d) if (!drive_unmounted($d)) $drives[$d['name']] = rtrim($d['path'], '/');
+    $ok = function ($rel) use ($drives) {
+        $rel = trim((string)$rel, '/'); if ($rel === '') return false;
+        list($dn) = split_rel($rel);
+        return isset($drives[$dn]) && is_dir($drives[$dn] . substr($rel, strlen($dn)));
+    };
+    if (!empty($r['home']) && is_string($r['home']) && $ok($r['home'])) return ['path' => trim($r['home'], '/'), 'how' => 'chosen'];
+    foreach (array_reverse($r['copies'] ?? []) as $c) if (!empty($c['to']) && $ok($c['to'])) return ['path' => trim($c['to'], '/'), 'how' => 'copied'];
+    $dev = imp_devices()[$r['key'] ?? ''] ?? null;
+    if ($dev && !empty($dev['target']) && $ok($dev['target'])) return ['path' => trim($dev['target'], '/'), 'how' => 'copied'];
+    // a folder named like the disk, on a drive or one level down (BIG1/NVME-01, BIG1/Backups/nvme)
+    $want = [];
+    foreach ([$r['label'] ?? '', preg_replace('/ · .*$/', '', (string)($r['alias'] ?? ''))] as $n) { $n = strtolower(preg_replace('/[^a-z0-9]/i', '', (string)$n)); if (strlen($n) >= 3 && $n !== 'disk') $want[] = $n; }
+    if (!$want) return null;
+    foreach ($drives as $dn => $root) {
+        foreach (array_slice(@scandir($root) ?: [], 0, 400) as $f) {
+            if ($f[0] === '.' || !is_dir("$root/$f")) continue;
+            $n = strtolower(preg_replace('/[^a-z0-9]/i', '', $f));
+            foreach ($want as $w) if ($n === $w || (strlen($w) >= 4 && strpos($n, $w) === 0)) return ['path' => "$dn/$f", 'how' => 'name'];
+        }
+    }
+    return null;
+}
+function disk_find($id) {
+    $all = load_json('import/disks.json');
+    if (isset($all[$id])) return [$id, $all[$id], $all];
+    foreach ($all as $k => $r) if (strcasecmp((string)($r['uuid'] ?? ''), $id) === 0) return [$k, $r, $all];
+    return [null, null, $all];
 }
 /** after a copy from / to a plugged-in disk: note it on the disk's record */
 function disk_note_copy(array $drives, array $names, array $e) {

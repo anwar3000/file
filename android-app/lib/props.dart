@@ -13,12 +13,42 @@ import 'theme.dart';
 /// Properties of a drive or folder on Pi Cloud: how many files / photos / videos, size, dates,
 /// whether this disk was here before (and what was copied from it), and — compared with another folder —
 /// what is already there and what is still to copy.
-Future<void> showFolderProps(BuildContext context, String path) =>
-    Navigator.push(context, MaterialPageRoute(builder: (_) => PropsScreen(path: path)));
+Future<void> showFolderProps(BuildContext context, String path, {String? phoneRoot}) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => PropsScreen(path: path, phoneRoot: phoneRoot)));
+
+/// Rename a disk (one name on phone and server) or set / change the Pi Cloud folder that belongs to it.
+/// Returns the disk record from the server, or null.
+Future<Map<String, dynamic>?> editDisk(BuildContext context, String key, {bool folder = false, String alias = ''}) async {
+  Map<String, dynamic> body = {'key': key};
+  if (folder) {
+    final p = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Pi Cloud folder for this disk'));
+    if (p == null || p.isEmpty) return null;
+    body['home'] = p;
+  } else {
+    final ctl = TextEditingController(text: alias);
+    final n = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Name this disk'),
+        content: TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(helperText: 'The same name on the phone and on the server', border: OutlineInputBorder())),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('Save'))],
+      ),
+    );
+    if (n == null || n.isEmpty) return null;
+    body['alias'] = n;
+  }
+  try {
+    return ((await Api.I.post('disk_set', body))['disk'] as Map).cast<String, dynamic>();
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    return null;
+  }
+}
 
 class PropsScreen extends StatefulWidget {
   final String path;
-  const PropsScreen({super.key, required this.path});
+  final String? phoneRoot; // opened from a drive on the phone: compare that drive with this folder straight away
+  const PropsScreen({super.key, required this.path, this.phoneRoot});
   @override
   State<PropsScreen> createState() => _PropsScreenState();
 }
@@ -31,7 +61,11 @@ class _PropsScreenState extends State<PropsScreen> {
   Timer? _t;
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    if (widget.phoneRoot != null) { phone = widget.phoneRoot; askedSuggest = true; }
+    _load().then((_) { if (widget.phoneRoot != null && mounted) _comparePhone(); });
+  }
   @override
   void dispose() { _t?.cancel(); super.dispose(); }
 
@@ -273,8 +307,40 @@ class _PropsScreenState extends State<PropsScreen> {
                     Row(children: [
                       const Icon(Icons.usb_rounded, color: Colors.white),
                       const SizedBox(width: 8),
-                      Expanded(child: Text('${disk['device'] ?? disk['label']}${(disk['model'] ?? '') != '' ? ' · ${disk['model']}' : ''}',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16))),
+                      Expanded(child: Text('${disk['alias'] ?? disk['label']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17))),
+                      IconButton(
+                        tooltip: 'Rename this disk',
+                        icon: const Icon(Icons.edit_rounded, color: Colors.white70, size: 20),
+                        onPressed: () async {
+                          final d = await editDisk(context, '${disk['key']}', alias: '${disk['alias'] ?? ''}');
+                          if (d != null && mounted) setState(() => r!['disk'] = d);
+                        },
+                      ),
+                    ]),
+                    Text('${disk['device'] ?? ''}${(disk['model'] ?? '') != '' ? ' · ${disk['model']}' : ''} · ID ${disk['uuid'] ?? disk['key']}',
+                        style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      const Icon(Icons.folder_rounded, color: Colors.white, size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          disk['home'] is Map
+                              ? 'Pi Cloud folder: /${disk['home']['path']}${disk['home']['how'] == 'name' ? '  (found by its name — check it)' : ''}'
+                              : 'No Pi Cloud folder set for this disk yet',
+                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(foregroundColor: Colors.white),
+                        onPressed: () async {
+                          final d = await editDisk(context, '${disk['key']}', folder: true);
+                          if (d == null || !mounted) return;
+                          setState(() { r!['disk'] = d; compare = '${(d['home'] as Map?)?['path'] ?? ''}'; phone = null; local = null; });
+                          _load();
+                        },
+                        child: Text(disk['home'] is Map ? 'Change' : 'Choose'),
+                      ),
                     ]),
                     const SizedBox(height: 6),
                     Text(

@@ -348,8 +348,29 @@ try {
         // the phone tells which drive was plugged into it, so the server knows it next time too
         $u = require_user();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
-        disk_phone_seen((string)param('id'), mb_substr((string)param('name'), 0, 60), (float)param('size'));
-        json_out(['ok' => true]);
+        $r = disk_phone_seen((string)param('id'), mb_substr((string)param('name'), 0, 60), (float)param('size'));
+        json_out(['ok' => true, 'disk' => $r]);
+    case 'disk_set':
+        // name a disk (one name on phone and server) and/or set the Pi Cloud folder it belongs to
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        list($k, $r, $all) = disk_find((string)param('key'));
+        if ($k === null) fail('Disk not known', 404);
+        if (($a = trim((string)param('alias'))) !== '') {
+            $a = mb_substr(preg_replace('/[\x00-\x1f\/]/', '', $a), 0, 40);
+            foreach ($all as $kk => $x) if ($kk !== $k && strcasecmp((string)($x['alias'] ?? ''), $a) === 0) fail('Another disk is already called "' . $a . '"');
+            $r['alias'] = $a;
+        }
+        if (param('home') !== null && param('home') !== '') {
+            $h = clean_rel(param('home'));
+            $ha = resolve($u, $h);
+            if (!$ha || !is_dir($ha)) fail('Pick a folder on Pi Cloud');
+            $r['home'] = $h;
+        }
+        $all[$k] = $r;
+        save_json('import/disks.json', $all);
+        $r['key'] = $k; $r['home'] = disk_home($r);
+        json_out(['ok' => true, 'disk' => $r]);
     case 'pub_sharing':
         // admin: lock / unlock "Show on public page" (what is already on the page stays there)
         $u = require_admin();
@@ -1846,8 +1867,7 @@ try {
         if (isset($drives[$dn]) && !empty($drives[$dn]['usb'])) {
             $abs = rtrim($drives[$dn]['path'], '/');
             $out['disk'] = disk_seen($abs, $dn);
-            $rem = imp_devices()[$out['disk']['key']] ?? null;
-            if ($rem && !empty($rem['target'])) $out['suggest'] = $rem['target'];
+            if (!empty($out['disk']['home']['path'])) $out['suggest'] = $out['disk']['home']['path'];
         }
         // what to compare with: the place it was copied to last time, else nothing
         if (empty($out['suggest'])) foreach ($out['history'] as $h) {
