@@ -117,6 +117,7 @@ class _ImmichScreenState extends State<ImmichScreen> {
                         title: Text('${f['path']}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
                         subtitle: Text('/${f['rel']}', style: const TextStyle(fontSize: 11.5)),
                         trailing: const Icon(Icons.copy_rounded, size: 18), onTap: () => _copy('${f['path']}')),
+                  const Text('These come from your photo-library drives (Photos → ⋮ → Photo folders → Drives). Added BIG2 later? Add its folders here too.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                   const Text('Then "Scan". The first scan of a big library (faces, smart search) runs for hours at low priority.', style: TextStyle(fontSize: 12, color: Colors.grey)),
                 ])),
             step('3', 'Phone: install the Immich app (Play Store) and enter $url — or your Cloudflare address outside home.'),

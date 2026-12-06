@@ -231,12 +231,18 @@ class _PhotosPageState extends State<PhotosPage> {
     if (!mounted) return;
     var all = ((j['all'] as List?) ?? const []).map((e) => '$e').toList();
     var mine = ((j['mine'] as List?) ?? const []).map((e) => '$e').toSet();
+    var drives = ((j['drives'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    var only = ((j['only'] as List?) ?? const []).map((e) => '$e').toSet();
     var changed = false;
     await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => StatefulBuilder(builder: (c, ss) {
-      Future<void> post(Map<String, String> body) async {
+      Future<void> post(Map<String, dynamic> body) async {
         try {
           final r = await Api.I.post('photo_folders', body);
-          ss(() { all = ((r['all'] as List?) ?? const []).map((e) => '$e').toList(); mine = ((r['mine'] as List?) ?? const []).map((e) => '$e').toSet(); });
+          ss(() {
+            all = ((r['all'] as List?) ?? const []).map((e) => '$e').toList();
+            mine = ((r['mine'] as List?) ?? const []).map((e) => '$e').toSet();
+            only = ((r['only'] as List?) ?? const []).map((e) => '$e').toSet();
+          });
           changed = true;
         } catch (e) { if (c.mounted) ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text('$e'))); }
       }
@@ -245,6 +251,27 @@ class _PhotosPageState extends State<PhotosPage> {
         child: ListView(shrinkWrap: true, children: [
           const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 4), child: Text('Photo folders', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
           const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('“My photos” and the albums show these folders. Phone and camera folders (DCIM, Pictures, WhatsApp, Camera Backup …) are found by themselves.')),
+          // which drives are the photo library (e.g. only BIG1; add BIG2 later)
+          const Padding(padding: EdgeInsets.fromLTRB(20, 4, 20, 0), child: Text('Drives in the photo library', style: TextStyle(fontWeight: FontWeight.w800))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Wrap(spacing: 6, runSpacing: 4, children: [
+              ChoiceChip(label: const Text('All drives'), selected: only.isEmpty, onSelected: (_) => post({'setDrives': '1', 'drives': <String>[]})),
+              for (final d in drives)
+                FilterChip(
+                  avatar: Icon(d['mounted'] == true ? Icons.storage_rounded : Icons.link_off_rounded, size: 16),
+                  label: Text('${d['name']}'),
+                  selected: only.contains(d['name']),
+                  onSelected: (v) {
+                    final n = {...only};
+                    v ? n.add('${d['name']}') : n.remove('${d['name']}');
+                    post({'setDrives': '1', 'drives': n.toList()});
+                  },
+                ),
+            ]),
+          ),
+          const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 6), child: Text('My photos, albums, Organise library and the Immich folder list only use these drives.', style: TextStyle(fontSize: 12, color: Colors.grey))),
+          const Divider(),
           for (final f in all)
             ListTile(
               dense: true,

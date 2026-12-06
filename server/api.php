@@ -1794,8 +1794,11 @@ try {
             if ($add !== '') { if (!is_dir(abs_path($u, $add))) fail('Not a folder'); $l[] = $add; }
             if ($rm !== '') $l = array_values(array_filter($l, function ($x) use ($rm) { return $x !== $rm; }));
             photo_folders_put($u, $l);
+            if (param('setDrives') === '1') photo_drives_put($u, array_values(array_filter(array_map('strval', param_list('drives')))));
         }
-        json_out(['mine' => photo_folders($u), 'all' => array_keys(photo_roots($u))]);
+        $dr = [];
+        foreach (user_drives($u) as $dn => $d) if (empty($d['usb'])) $dr[] = ['name' => $dn, 'mounted' => !drive_unmounted($d)];
+        json_out(['mine' => photo_folders($u), 'all' => array_keys(photo_roots($u)), 'drives' => $dr, 'only' => photo_drives($u)]);
 
     case 'album_arrange':
         // order: album ids in the order to show them;  hidden: album ids to hide (the photos are not touched)

@@ -1270,13 +1270,15 @@ function auto_albums($u) {
 function photo_roots($u) {
     $roots = [];
     $mine = photo_folders($u);
+    $only = photo_drives($u);   // the drives that are the photo library (empty = all)
     foreach (user_drives($u) as $dn => $d) {
         if (!empty($d['usb']) || drive_unmounted($d)) continue;
+        if ($only && !in_array($dn, $only, true)) continue;
         $base = drive_root($u, $d);
         foreach (['Photos', 'Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";   // Photos = the organised library
         foreach (photo_found($dn, $base) as $r) $roots["$dn/$r"] = "$base/$r";
     }
-    foreach ($mine as $r) { $a = resolve($u, $r); if ($a !== null && is_dir($a)) $roots[$r] = $a; }
+    foreach ($mine as $r) { if ($only && !in_array(explode('/', $r)[0], $only, true)) continue; $a = resolve($u, $r); if ($a !== null && is_dir($a)) $roots[$r] = $a; }
     // a folder inside another one is already covered
     ksort($roots);
     $out = [];
@@ -1286,6 +1288,9 @@ function photo_roots($u) {
     }
     return $out;
 }
+/** which drives are the photo library (Settings: Photos → Photo folders); empty = every drive */
+function photo_drives($u) { $j = load_json('photodrives.json'); $all = user_drives($u); return array_values(array_filter($j[$u['name']] ?? [], function ($d) use ($all) { return isset($all[$d]); })); }
+function photo_drives_put($u, array $l) { $j = load_json('photodrives.json'); $j[$u['name']] = array_values(array_unique($l)); save_json('photodrives.json', $j); @touch(SYS_DIR . '/autoalbums/.stale'); }
 /** folders the user added to Photos (folder menu → Show in Photos) */
 function photo_folders($u) { $j = load_json('photofolders.json'); return array_values($j[$u['name']] ?? []); }
 function photo_folders_put($u, array $l) { $j = load_json('photofolders.json'); $j[$u['name']] = array_values(array_unique($l)); save_json('photofolders.json', $j); @touch(SYS_DIR . '/autoalbums/.stale'); }
