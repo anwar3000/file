@@ -10,6 +10,8 @@ class PhotoNav extends ChangeNotifier {
   static final I = PhotoNav();
   /// true while the browser is shown on the left (big screen) — then Photos hides its own "Browse" button
   static final side = ValueNotifier<bool>(false);
+  /// photo drives / folders / backup settings changed → Photos reloads
+  static final libChanged = ValueNotifier<int>(0);
 
   Map<String, dynamic> facets = {};
   Map<String, List<String>> aka = {};   // other names of towns (Trivandrum → Thiruvananthapuram)
@@ -292,8 +294,8 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: () { _picked(); n.onFolders!(); },
-                    icon: const Icon(Icons.folder_special_rounded, size: 18),
-                    label: const Text('Drives & folders'),
+                    icon: const Icon(Icons.settings_rounded, size: 18),
+                    label: const Text('Photo settings · drives & backup'),
                   ),
                 ),
               ),

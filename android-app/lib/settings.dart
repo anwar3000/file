@@ -6,8 +6,6 @@ import 'backup.dart';
 import 'computers.dart';
 import 'conn.dart';
 import 'duplicates.dart';
-import 'gdrive.dart';
-import 'immich.dart';
 import 'jellyfin.dart';
 import 'mergedrives.dart';
 import 'movedrive.dart';
@@ -15,6 +13,7 @@ import 'publicpage.dart';
 import 'main.dart' show signOut;
 import 'netsettings.dart';
 import 'perf.dart';
+import 'photosettings.dart';
 import 'server.dart';
 import 'smb.dart';
 import 'theme.dart';
@@ -222,19 +221,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         if (admin) ...[
           _group('Media server', const [Padding(padding: EdgeInsets.all(4), child: JellyfinCard())]),
-          if (admin)
-            _tile(Icons.photo_library_rounded, const [Color(0xFF4250AF), Color(0xFFFA2921)], 'Immich photos', 'Faces, smart search, map — your photos read-only',
-                () => _go(const ImmichScreen())),
         ],
 
-        _group('Backup & import', [
-          _tile(Icons.cloud_upload_rounded, const [Color(0xFF3B82F6), Color(0xFF6366F1)], 'Phone backup', 'What to back up, where it goes, USB second copy',
+        _group('Photos & videos', [
+          _tile(Icons.photo_library_rounded, const [Color(0xFFD4AF37), Color(0xFFEC4899)], 'Photos & videos',
+              'Drives & folders · phone backup · organise · Google import · Immich', () => _go(const PhotoSettingsScreen())),
+          _tile(Icons.cloud_upload_rounded, const [Color(0xFF3B82F6), Color(0xFF6366F1)], 'Phone backup', 'Photos and videos from this phone · what, where, USB second copy',
               () => _go(const BackupScreen())),
-          if (admin)
-            _tile(Icons.add_to_drive_rounded, const [Color(0xFF4285F4), Color(0xFF34A853)], 'Google Drive & Photos import', 'Google Drive copy and Google Takeout',
-                () => _go(const GDriveScreen())),
-          if (admin) const Padding(padding: EdgeInsets.all(4), child: ComputersCard()),
         ]),
+        if (admin) _group('Computers', const [Padding(padding: EdgeInsets.all(4), child: ComputersCard())]),
 
         _group('Account', [
           _tile(Icons.logout_rounded, const [Color(0xFF64748B), Color(0xFF334155)], 'Sign out', 'Signed in as ${Api.I.user}', () => signOut(context),
