@@ -71,6 +71,7 @@ class _PhotosPageState extends State<PhotosPage> {
     UploadCenter.I.addListener(_onUploads);
     PhotoNav.I.addListener(_onNav);
     PhotoNav.side.addListener(_onSide);
+    PhotoNav.I.onFolders = _photoFolders;
     PhotoNav.I.onCat = (k) { cat = k; device = ''; _reload(); };
   }
 
@@ -95,6 +96,7 @@ class _PhotosPageState extends State<PhotosPage> {
     PhotoNav.I.removeListener(_onNav);
     PhotoNav.side.removeListener(_onSide);
     PhotoNav.I.onCat = null;
+    PhotoNav.I.onFolders = null;
     super.dispose();
   }
 
@@ -128,6 +130,7 @@ class _PhotosPageState extends State<PhotosPage> {
         if (fresh) 'facets': '1',
         'kind': kind == 'albums' ? '' : kind,
         if (_q.isNotEmpty) 'q': _q,
+        if (allDrives) 'every': '1',
         if (device.isNotEmpty) 'device': device,
         if (_q.isEmpty) 'cat': cat,
         if (_from != null && !nav.containsKey('from')) 'from': '${_from!.millisecondsSinceEpoch ~/ 1000}',

@@ -1355,7 +1355,11 @@ try {
             // the photo library: every phone's backup, camera imports, phone folders found on the drives, folders added to Photos
             $roots = photo_roots($u);
             $rel = '';
-        } elseif ($rel === '') { foreach (user_drives($u) as $dn => $d) if (!drive_unmounted($d)) $roots[$dn] = drive_root($u, $d); }
+        } elseif ($rel === '') {
+            // a search looks on every drive — or only the drives picked for Photos (Photo folders → Drives), unless "All drives" is asked
+            $only = param('every') === '1' ? [] : photo_drives($u);
+            foreach (user_drives($u) as $dn => $d) if (!drive_unmounted($d) && (!$only || in_array($dn, $only, true))) $roots[$dn] = drive_root($u, $d);
+        }
         else $roots[$rel] = abs_path($u, $rel);
         $all = []; $seen = [];
         $ud = user_drives($u); $idxs = []; $dirty = []; $budget = 400; $unsure = 0;

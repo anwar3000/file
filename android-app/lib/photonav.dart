@@ -18,6 +18,7 @@ class PhotoNav extends ChangeNotifier {
   Map<String, int> cats = {};
   String cat = 'camera';
   void Function(String)? onCat;
+  VoidCallback? onFolders;   // "Drives & folders" — which drives / folders are the photo library
   void setCats(Map<String, int> c, String now) { cats = c; cat = now; notifyListeners(); }
 
   // what is picked
@@ -284,6 +285,18 @@ class _PhotoNavPanelState extends State<PhotoNavPanel> {
 
           return Column(children: [
             if (widget.top != null) widget.top!,
+            if (n.onFolders != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () { _picked(); n.onFolders!(); },
+                    icon: const Icon(Icons.folder_special_rounded, size: 18),
+                    label: const Text('Drives & folders'),
+                  ),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
               child: TextField(
