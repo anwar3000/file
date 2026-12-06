@@ -1311,6 +1311,8 @@ try {
         $search = media_search_parse($u, param('q')); // null = no search
         $roots = [];
         $devWant = param('device'); $devCount = [];
+        $catWant = param('cat'); $catCount = ['camera' => 0, 'screenshot' => 0, 'received' => 0, 'other' => 0];
+        $from = (int)param('from'); $to = (int)param('to');   // date taken range (unix seconds), 0 = open
         if ($rel === '*backups') {
             // the photo library: every phone's backup, camera imports, phone folders found on the drives, folders added to Photos
             $roots = photo_roots($u);
@@ -1335,6 +1337,7 @@ try {
                 if ($want === '360' ? !$is360 : (($want !== '' && $mk !== $want) || ($want !== '' && $is360))) continue;
                 if ($search !== null && !media_search_match($search, $baseRel . substr($f->getPathname(), strlen($base)), $mk, $f->getMTime())) continue;
                 $pn = $f->getPathname(); $mt = $f->getMTime();
+                if (strpos($pn, '/Duplicates (review)/') !== false) continue;   // extra copies waiting for review
                 $dev = '';
                 if ($dp !== null && strpos($pn, $dp) === 0) {
                     $ir = substr($pn, strlen($dp));
@@ -1343,6 +1346,10 @@ try {
                     $dev = (string)($idxs[$dp][$ir][4] ?? media_device_from_path($ir));
                 } else $tk = media_date($pn, $mt);
                 if ($dev === '') $dev = 'Unknown';
+                if (($from && $tk < $from) || ($to && $tk > $to)) continue;
+                $cat = media_category($baseRel . substr($pn, strlen($base)), $dev);
+                $catCount[$cat]++;
+                if ($catWant !== '' && $cat !== $catWant) continue;
                 $devCount[$dev] = ($devCount[$dev] ?? 0) + 1;
                 if ($devWant !== '' && $dev !== $devWant) continue;
                 $all[] = [$tk, $pn, $baseRel, $base, $dev];
@@ -1362,7 +1369,7 @@ try {
             $page[] = item_info($x[1], basename($x[1]), dirname($r)) + ['taken' => $x[0], 'device' => $x[4]];
         }
         arsort($devCount);
-        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page), 'devices' => $devCount]);
+        json_out(['path' => $rel, 'total' => count($all), 'offset' => $offset, 'items' => add_urls($u, $page), 'devices' => $devCount, 'cats' => $catCount]);
 
     case 'organize_backup':
         // Camera Backup/<phone>/<YYYY-MM>/file  ->  Camera Backup/<phone>/<Photos|Videos>/<YYYY-MM>/file
@@ -1704,6 +1711,31 @@ try {
         $out = [];
         foreach ($list as $a) { unset($a['_k']); if ($all || !$a['hidden']) $out[] = $a; }
         json_out(['albums' => $out, 'hiddenCount' => count(array_filter($list, function ($a) { return $a['hidden']; }))]);
+
+    case 'org_status':
+        $u = require_user();
+        json_out(org_status());
+    case 'org_plan':
+        // look at the photo library and plan the tidy-up (nothing moves)
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        org_spawn($u, 'plan', param('drive'));
+        json_out(['ok' => true]);
+    case 'org_run':
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        if (param('confirm') !== 'yes') fail('Confirm first');
+        org_spawn($u, 'run');
+        json_out(['ok' => true]);
+    case 'org_undo':
+        $u = require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        org_spawn($u, 'undo');
+        json_out(['ok' => true]);
+    case 'org_stop':
+        $u = require_admin();
+        @touch(org_dir() . '/stop');
+        json_out(['ok' => true]);
 
     case 'photo_folders':
         // folders shown in Photos: found ones + the ones you added; POST add / remove = one folder

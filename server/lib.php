@@ -1236,12 +1236,13 @@ function auto_albums($u) {
     $out = [];
     $skip = '/^(\d{4}(-\d{2})?|photos|videos|dcim|camera backup|camera import|\.thumbnails|thumbnails|cache|\.trash.*)$/i';
     foreach (photo_roots($u) as $rel => $abs) {
-        $isBackup = preg_match('#/Camera (Backup|Import)$#', $rel);
+        $isBackup = preg_match('#/(Camera (Backup|Import)|Photos)$#', $rel);   // the first folder is the phone / camera, not an album
         $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
         $it->setMaxDepth(8);
         foreach ($it as $f) {
             if (!$f->isFile() || media_kind($f->getFilename()) === '') continue;
+            if (strpos($f->getPathname(), '/Duplicates (review)/') !== false) continue;
             $sub = substr($f->getPath(), strlen($abs) + 1);        // folders between the root and the file
             if ($sub === false || $sub === '') { $name = basename($rel); }
             else {
@@ -1272,7 +1273,7 @@ function photo_roots($u) {
     foreach (user_drives($u) as $dn => $d) {
         if (!empty($d['usb']) || drive_unmounted($d)) continue;
         $base = drive_root($u, $d);
-        foreach (['Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";
+        foreach (['Photos', 'Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";   // Photos = the organised library
         foreach (photo_found($dn, $base) as $r) $roots["$dn/$r"] = "$base/$r";
     }
     foreach ($mine as $r) { $a = resolve($u, $r); if ($a !== null && is_dir($a)) $roots[$r] = $a; }
@@ -2366,4 +2367,32 @@ function device_name($make, $model) {
 /** backups are kept as "Camera Backup/<phone>/…" and imports as "Camera Import/<camera>/…": the folder names the device */
 function media_device_from_path($rel) {
     return preg_match('#(?:^|/)(?:Camera Backup|Camera Import)/([^/]+)/#i', $rel, $m) ? $m[1] : '';
+}
+
+/** what kind of picture: camera (shot with a phone / camera) · screenshot · received (WhatsApp, Telegram, downloads …) · other */
+function media_category($rel, $dev) {
+    $n = basename($rel); $l = strtolower($rel);
+    if (preg_match('/screenshot|screen shot|screen_recording|screenrecord|screen recording|scrnshot/', $l)) return 'screenshot';
+    if (preg_match('#whatsapp|telegram|instagram|messenger|snapchat|signal|wechat|/downloads?/|/download/|facebook|twitter|tiktok#', $l)
+        || preg_match('/^(IMG|VID|AUD|PTT|STK)-\d{8}-WA\d+/i', $n)) return 'received';
+    if ($dev !== '' && $dev !== 'Unknown') return 'camera';
+    if (preg_match('#(^|/)(dcim|camera|camera backup|camera import)(/|$)#', $l) || preg_match('/^(IMG|VID|PXL|DSC|DJI|MVIMG|LRV|INSV|INSP|GOPR|GX|GH)[_\-]?\d/i', $n)
+        || preg_match('/^\d{8}_\d{6}/', $n)) return 'camera';
+    return 'other';
+}
+
+// ---------- ORGANISE LIBRARY (organize.php) ----------
+function org_dir() { $d = SYS_DIR . '/organize'; if (!is_dir($d)) @mkdir($d, 0775, true); return $d; }
+function org_status() {
+    $j = load_json('organize/job.json');
+    if (!empty($j['running']) && !pid_alive((int)($j['pid'] ?? 0))) { $j['running'] = false; $j['phase'] = ($j['phase'] ?? '') . ' (stopped unexpectedly)'; }
+    $j['canUndo'] = is_file(org_dir() . '/undo.jsonl') && filesize(org_dir() . '/undo.jsonl') > 0;
+    return $j;
+}
+function org_spawn($u, $mode, $drive = '') {
+    $s = org_status();
+    if (!empty($s['running'])) fail('Already working — wait or stop it');
+    @unlink(org_dir() . '/stop');
+    $cmd = 'nice -n 10 ionice -c3 php ' . escapeshellarg(__DIR__ . '/organize.php') . ' ' . implode(' ', array_map('escapeshellarg', [$u['name'], $mode, $drive]));
+    shell_exec('setsid nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 < /dev/null &');
 }

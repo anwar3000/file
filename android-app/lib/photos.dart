@@ -8,6 +8,7 @@ import 'api.dart';
 import 'main.dart' show FolderPicker;
 import 'fileinfo.dart';
 import 'albums.dart';
+import 'organize.dart';
 import 'backup.dart';
 import 'conn.dart';
 import 'netimg.dart';
@@ -38,6 +39,10 @@ class _PhotosPageState extends State<PhotosPage> {
   int total = 0;
   bool loading = false, allDrives = false;
   String device = '';                    // '' = every phone / camera
+  String cat = 'camera';                 // camera · screenshot · received · other · '' (all)
+  Map<String, int> cats = {};
+  String when = '';                      // '' · month · lastmonth · year · lastyear · custom
+  DateTimeRange? range;
   Map<String, int> devices = {};         // phone / camera → number of photos
   String kind = 'image'; // tab: 'image' = Photos, 'video' = Videos, '360' = 360° photos & videos, 'albums' = Albums
   // search: words in any order — folder / album / camera names, dates (aug 2026, 2026-08, last month), photos / videos
@@ -61,6 +66,7 @@ class _PhotosPageState extends State<PhotosPage> {
   void initState() {
     super.initState();
     _reload();
+    _loadPlaces();
     UploadCenter.I.addListener(_onUploads);
   }
 
@@ -99,6 +105,9 @@ class _PhotosPageState extends State<PhotosPage> {
         'kind': kind == 'albums' ? '' : kind,
         if (query.isNotEmpty) 'q': query,
         if (device.isNotEmpty) 'device': device,
+        if (query.isEmpty) 'cat': cat,
+        if (_from != null) 'from': '${_from!.millisecondsSinceEpoch ~/ 1000}',
+        if (_to != null) 'to': '${_to!.millisecondsSinceEpoch ~/ 1000}',
         'offset': '${items.length}',
         'limit': '150',
       }, const Duration(seconds: 90));
@@ -106,6 +115,7 @@ class _PhotosPageState extends State<PhotosPage> {
       total = (j['total'] as num).toInt();
       items.addAll((j['items'] as List).map((e) => CloudItem.fromJson(e)));
       if (fresh && j['devices'] is Map && device.isEmpty) devices = (j['devices'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
+      if (fresh && j['cats'] is Map) cats = (j['cats'] as Map).map((k, v) => MapEntry('$k', (v as num).toInt()));
     } on ApiError catch (e) {
       error = e.status == 404 ? 'No backups yet — tap “Back up now”.' : e.message;
     } catch (e) {
@@ -122,6 +132,96 @@ class _PhotosPageState extends State<PhotosPage> {
     if (d == null) return;
     final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a));
     UploadCenter.I.addFiles(jobs);
+  }
+
+  int get _nFilters => (device.isNotEmpty ? 1 : 0) + (when.isNotEmpty ? 1 : 0) + (allDrives ? 1 : 0);
+  String _n(int n) => n >= 1000 ? '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k' : '$n';
+  DateTime? get _from {
+    final n = DateTime.now();
+    switch (when) {
+      case 'month': return DateTime(n.year, n.month);
+      case 'lastmonth': return DateTime(n.year, n.month - 1);
+      case 'year': return DateTime(n.year);
+      case 'lastyear': return DateTime(n.year - 1);
+      case 'custom': return range?.start;
+    }
+    return null;
+  }
+  DateTime? get _to {
+    final n = DateTime.now();
+    switch (when) {
+      case 'lastmonth': return DateTime(n.year, n.month).subtract(const Duration(seconds: 1));
+      case 'lastyear': return DateTime(n.year).subtract(const Duration(seconds: 1));
+      case 'custom': return range == null ? null : range!.end.add(const Duration(days: 1)).subtract(const Duration(seconds: 1));
+    }
+    return null;
+  }
+  String _whenLabel() {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    String d(DateTime x) => '${x.day} ${m[x.month - 1]} ${x.year}';
+    final n = DateTime.now();
+    switch (when) {
+      case 'month': return 'This month';
+      case 'lastmonth': return 'Last month';
+      case 'year': return '${n.year}';
+      case 'lastyear': return '${n.year - 1}';
+      case 'custom': return range == null ? 'Dates' : '${d(range!.start)} – ${d(range!.end)}';
+    }
+    return '';
+  }
+
+  /// Filter: taken with (phone / camera), when, where (place), which drives
+  Future<void> _filterSheet() async {
+    await showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: (c) => StatefulBuilder(builder: (c, ss) {
+      void set(void Function() f) { f(); ss(() {}); _reload(); }
+      Widget title(String t) => Padding(padding: const EdgeInsets.fromLTRB(4, 14, 4, 6), child: Text(t, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)));
+      return SafeArea(child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .85),
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+          Row(children: [
+            const Expanded(child: Text('Filter photos', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800))),
+            if (_nFilters > 0) TextButton(onPressed: () => set(() { device = ''; when = ''; range = null; allDrives = false; }), child: const Text('Clear all')),
+          ]),
+          title('Taken with'),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            ChoiceChip(label: const Text('Any phone or camera'), selected: device.isEmpty, onSelected: (_) => set(() => device = '')),
+            for (final e in devices.entries)
+              ChoiceChip(avatar: Icon(_devIcon(e.key), size: 16), label: Text('${e.key} · ${_n(e.value)}'), selected: device == e.key,
+                  onSelected: (_) => set(() => device = device == e.key ? '' : e.key)),
+          ]),
+          title('When'),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final (k, t) in [('', 'Any time'), ('month', 'This month'), ('lastmonth', 'Last month'), ('year', '${DateTime.now().year}'), ('lastyear', '${DateTime.now().year - 1}')])
+              ChoiceChip(label: Text(t), selected: when == k, onSelected: (_) => set(() { when = k; range = null; })),
+            ChoiceChip(
+              avatar: const Icon(Icons.date_range_rounded, size: 16),
+              label: Text(when == 'custom' ? _whenLabel() : 'Pick dates…'),
+              selected: when == 'custom',
+              onSelected: (_) async {
+                final r = await showDateRangePicker(context: c, firstDate: DateTime(1990), lastDate: DateTime.now(), initialDateRange: range);
+                if (r != null) set(() { when = 'custom'; range = r; });
+              },
+            ),
+          ]),
+          title('Where'),
+          if (places.isEmpty)
+            Text('Places appear once Pi Cloud has read the GPS in your photos.', style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant))
+          else
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final p in places.take(24))
+                ActionChip(avatar: const Icon(Icons.place_rounded, size: 16, color: Colors.redAccent), label: Text('${p[0]} · ${p[1]}'),
+                    onPressed: () { Navigator.pop(c); setState(() { searching = true; qCtl.text = '${p[0]}'; query = '${p[0]}'; }); _reload(); }),
+            ]),
+          title('Look in'),
+          Wrap(spacing: 6, children: [
+            ChoiceChip(label: const Text('My photos (phone & camera folders)'), selected: !allDrives, onSelected: (_) => set(() => allDrives = false)),
+            ChoiceChip(label: const Text('All drives'), selected: allDrives, onSelected: (_) => set(() => allDrives = true)),
+          ]),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: () => Navigator.pop(c), child: Text('Show ${_n(total)} ${kind == 'video' ? 'videos' : 'items'}')),
+        ]),
+      ));
+    }));
   }
 
   /// which folders Photos shows: found automatically (DCIM, Pictures, WhatsApp …) + the ones you added
@@ -377,22 +477,39 @@ class _PhotosPageState extends State<PhotosPage> {
                   if (!searching && query.isNotEmpty) { qCtl.clear(); query = ''; _reload(); }
                 },
               ),
+              IconButton(
+                tooltip: 'Filter: taken with, when, where',
+                visualDensity: VisualDensity.compact,
+                onPressed: _filterSheet,
+                icon: Badge(
+                  isLabelVisible: _nFilters > 0, label: Text('$_nFilters'), backgroundColor: Brand.gold, textColor: Brand.navy,
+                  child: const Icon(Icons.tune_rounded, color: Colors.white),
+                ),
+              ),
               const ConnChip(),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
                 padding: EdgeInsets.zero,
-                onSelected: (v) => v == 'folders'
+                onSelected: (v) => v == 'pick'
+                    ? _uploadFromGallery()
+                    : v == 'backupnow'
+                    ? BackupService.I.run()
+                    : v == 'folders'
                     ? _photoFolders()
+                    : v == 'organize'
+                    ? Navigator.push(context, MaterialPageRoute(builder: (_) => const OrganizeScreen())).then((_) => _reload())
                     : v == 'albums'
                     ? Navigator.push(context, MaterialPageRoute(builder: (_) => const SortAlbumsScreen())).then((_) => _reload())
                     : v == 'set'
                         ? Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen())).then((_) => _reload())
                         : _organize(),
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'backupnow', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.backup_rounded), title: Text('Back up this phone now'))),
+                  PopupMenuItem(value: 'pick', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.add_photo_alternate_rounded), title: Text('Pick & upload'))),
                   PopupMenuItem(value: 'folders', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.folder_special_rounded), title: Text('Photo folders'))),
-                  PopupMenuItem(value: 'set', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.tune_rounded), title: Text('Backup settings'))),
+                  PopupMenuItem(value: 'set', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.tune_rounded), title: Text('Backup & settings'))),
                   PopupMenuItem(value: 'albums', child: Text('Sort old backups into albums…')),
-                  PopupMenuItem(value: 'org', child: Text('Sort old backups into Photos / Videos')),
+                  PopupMenuItem(value: 'organize', child: ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(Icons.auto_fix_high_rounded), title: Text('Organise library…'))),
                 ],
               ),
               const TopActions(),
@@ -463,77 +580,51 @@ class _PhotosPageState extends State<PhotosPage> {
                   ]),
                 ),
             ],
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(color: Colors.white.withOpacity(0.10), borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white24)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Icon(b.running ? Icons.cloud_sync_rounded : Icons.cloud_done_rounded, color: Brand.gold, size: 26),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(b.status.isEmpty ? 'Phone backup' : b.status,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600), maxLines: 2),
-                      Text('$total ${kind == 'video' ? 'videos' : 'photos'} on cloud${b.pending > 0 ? ' · ${b.pending} waiting' : ''} · ${b.wifiOnly ? 'Wi-Fi only' : 'Wi-Fi + mobile data'}',
-                          style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                    ]),
-                  ),
-                ]),
-                if (b.running) ...[
-                  const SizedBox(height: 10),
-                  Meter(b.fileProgress * 100, height: 5, color: Brand.gold),
-                ],
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(
-                    child: b.running
-                        ? FilledButton.tonalIcon(
-                            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                            onPressed: b.stop, icon: const Icon(Icons.stop_rounded, size: 18), label: const Text('Stop'))
-                        : FilledButton.icon(
-                            style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, visualDensity: VisualDensity.compact),
-                            onPressed: () => b.run(),
-                            icon: const Icon(Icons.backup_rounded, size: 18),
-                            label: const Text('Back up now', maxLines: 1)),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54), visualDensity: VisualDensity.compact),
-                      onPressed: _uploadFromGallery,
-                      icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
-                      label: const Text('Pick & upload', maxLines: 1),
-                    ),
-                  ),
-                ]),
-              ]),
-            ),
-            const SizedBox(height: 8),
-            Row(children: [
-              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('My photos'), selected: !allDrives, onSelected: (_) { allDrives = false; _reload(); }),
-              const SizedBox(width: 8),
-              ChoiceChip(visualDensity: VisualDensity.compact, label: const Text('All drives'), selected: allDrives, onSelected: (_) { allDrives = true; _reload(); }),
-            ]),
-            // which phone or camera took it
-            if (devices.length > 1 || device.isNotEmpty) ...[
+            // backup running: one slim line (Back up / Pick & upload live in ⋮ and Backup)
+            if (b.running) ...[
               const SizedBox(height: 6),
+              Row(children: [
+                const Icon(Icons.cloud_sync_rounded, color: Brand.gold, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(b.status.isEmpty ? 'Backing up…' : b.status, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5))),
+                TextButton(onPressed: b.stop, child: const Text('Stop', style: TextStyle(color: Brand.gold))),
+              ]),
+              Meter(b.fileProgress * 100, height: 4, color: Brand.gold),
+            ],
+            const SizedBox(height: 8),
+            // what kind of pictures
+            if (query.isEmpty)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(children: [
-                  Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-                    visualDensity: VisualDensity.compact, avatar: const Icon(Icons.devices_rounded, size: 16),
-                    label: const Text('All devices'), selected: device.isEmpty,
-                    onSelected: (_) { device = ''; _reload(); })),
-                  for (final e in devices.entries)
-                    Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: Icon(_devIcon(e.key), size: 16),
-                      label: Text('${e.key} · ${e.value}'),
-                      selected: device == e.key,
-                      onSelected: (_) { device = device == e.key ? '' : e.key; _reload(); })),
+                  for (final (k, ic, t) in const [
+                    ('camera', Icons.photo_camera_rounded, 'Camera'),
+                    ('screenshot', Icons.screenshot_rounded, 'Screenshots'),
+                    ('received', Icons.forum_rounded, 'WhatsApp & apps'),
+                    ('other', Icons.image_rounded, 'Other'),
+                    ('', Icons.apps_rounded, 'Everything'),
+                  ])
+                    if (k == '' || k == cat || (cats[k] ?? 0) > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(ic, size: 16),
+                          label: Text(k == '' ? t : '$t · ${_n(cats[k] ?? 0)}'),
+                          selected: cat == k,
+                          onSelected: (_) { cat = k; device = ''; _reload(); },
+                        ),
+                      ),
                 ]),
               ),
+            // filters in use: tap ✕ to clear one
+            if (_nFilters > 0) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                if (device.isNotEmpty) InputChip(visualDensity: VisualDensity.compact, avatar: Icon(_devIcon(device), size: 16), label: Text(device), onDeleted: () { device = ''; _reload(); }),
+                if (when.isNotEmpty) InputChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.event_rounded, size: 16), label: Text(_whenLabel()), onDeleted: () { when = ''; range = null; _reload(); }),
+                if (allDrives) InputChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.storage_rounded, size: 16), label: const Text('All drives'), onDeleted: () { allDrives = false; _reload(); }),
+              ]),
             ],
           ]);
         },
