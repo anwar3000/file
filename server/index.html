@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.9.85">
+<link rel="stylesheet" href="style.css?v=1.9.86">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.9.85</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.9.86</span></p>
   </form>
 </section>
 
@@ -36,6 +36,7 @@
 
     <nav class="nav">
       <button class="nav-i active" data-nav="files"><i data-ic="folder"></i>Files</button>
+      <button class="nav-i" data-m="photos" data-nav="photos"><i data-ic="image"></i>Photos</button>
       <button class="nav-i" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
       <button class="nav-i" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
       <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
@@ -75,6 +76,7 @@
         <button class="icon-btn only-mobile" id="menuBtn" title="More"><i data-ic="more"></i></button>
       </div>
       <div id="menu" class="menu hidden">
+        <button data-m="photos"><i data-ic="image"></i>Photos &amp; albums</button>
         <button data-m="server"><i data-ic="server"></i>Server &amp; drives</button>
         <button data-m="perf"><i data-ic="chart"></i>Performance</button>
         <button data-m="tv"><i data-ic="tv"></i>TV videos</button>
@@ -111,7 +113,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.85</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.86</span></span>
     </footer>
   </div>
 </section>
@@ -186,6 +188,26 @@
 </section>
 
 <!-- TV -->
+<!-- Photos: like the app — browser on the left (places, dates, phones, albums), photos on the right -->
+<section id="photosp" class="panel hidden">
+  <header class="phead">
+    <button class="btn ghost" id="phBack"><i data-ic="back"></i>Back</button>
+    <h2>Photos</h2>
+    <div class="phkinds" id="phKinds">
+      <button data-k="image" class="on">Photos</button><button data-k="video">Videos</button><button data-k="360">360°</button><button data-k="albums">Albums</button>
+    </div>
+    <div class="phq"><i data-ic="search"></i><input id="phQ" type="search" placeholder="Search places, dates, phones, albums…"></div>
+  </header>
+  <div class="phwrap">
+    <aside class="phnav" id="phNav"></aside>
+    <div class="phmain">
+      <div id="phShow" class="phshow hidden"></div>
+      <div id="phGrid"></div>
+      <div id="phMore" class="phmore"></div>
+    </div>
+  </div>
+</section>
+
 <section id="tvp" class="panel hidden">
   <header class="phead"><button class="btn ghost" id="tvBack"><i data-ic="back"></i>Back</button><h2>TV videos</h2></header>
   <div class="pbody">
@@ -241,6 +263,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.9.85"></script>
+<script src="app.js?v=1.9.86"></script>
 </body>
 </html>

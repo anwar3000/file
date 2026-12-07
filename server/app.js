@@ -359,13 +359,15 @@ async function showInfo(it) {
 
 // ---------- viewer ----------
 let vIndex = -1;
+let vList = [];   // what the viewer steps through: the folder's files, or the photos on the Photos page
 function open(it) {
   if (it.type !== 'file') return go(it.path);
+  vList = items;
   vIndex = items.indexOf(it);
   showViewer();
 }
 async function showViewer() {
-  const it = items[vIndex];
+  const it = vList[vIndex];
   $('#viewer').classList.remove('hidden');
   $('#vName').textContent = it.name;
   $('#vBody').innerHTML = '<div style="color:#fff">Loading…</div>';
@@ -387,14 +389,16 @@ async function showViewer() {
 }
 function stepViewer(d) {
   let i = vIndex;
-  do { i += d; } while (i >= 0 && i < items.length && items[i].type !== 'file');
-  if (i >= 0 && i < items.length) { vIndex = i; showViewer(); }
+  do { i += d; } while (i >= 0 && i < vList.length && vList[i].type !== 'file');
+  if (i >= 0 && i < vList.length) { vIndex = i; showViewer(); }
+  // Photos page: near the end → load more
+  if (vList === PH.items && vIndex > PH.items.length - 5) phMore();
 }
 function closeViewer() { $('#viewer').classList.add('hidden'); $('#vBody').innerHTML = ''; }
 $('#vClose').onclick = closeViewer;
 $('#vPrev').onclick = () => stepViewer(-1);
 $('#vNext').onclick = () => stepViewer(1);
-$('#vShare').onclick = () => share(items[vIndex].path);
+$('#vShare').onclick = () => share(vList[vIndex].path);
 document.addEventListener('keydown', (e) => {
   if ($('#viewer').classList.contains('hidden')) return;
   if (e.key === 'Escape') closeViewer();
@@ -657,6 +661,7 @@ async function runMenu(m) {
   if (m === 'dups') openDups(cwd);
   if (m === 'gdrive') openGDrive();
   if (m === 'perf') openPerf();
+  if (m === 'photos') openPhotos();
 }
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">
@@ -1416,4 +1421,186 @@ async function loadHome(force) {
     if (cwd === '' && !searchQ) renderHome();
   } catch (e) { if (force) toast(e.message); }
 }
+// ================= PHOTOS (like the Android app): browser on the left, photos by month on the right =================
+const PH = { kind: 'image', items: [], total: 0, busy: false, facets: null, aka: {}, albums: [], open: new Set(),
+             year: '', month: '', day: '', place: '', brand: '', device: '', cat: 'camera', cats: {}, q: '', album: null };
+const MN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function openPhotos() {
+  $('#photosp').classList.remove('hidden'); setNav('photos'); paintIcons($('#photosp'));
+  if (!PH.facets) phLoad(true); else phRender();
+  if (!PH.albums.length) api('albums', null, 'GET').then(j => { PH.albums = j.albums || []; phNav(); }).catch(() => {});
+}
+$('#phBack').onclick = () => { $('#photosp').classList.add('hidden'); setNav('files'); };
+$('#phKinds').onclick = (e) => {
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  PH.kind = b.dataset.k; PH.album = null;
+  document.querySelectorAll('#phKinds button').forEach(x => x.classList.toggle('on', x === b));
+  PH.kind === 'albums' ? phAlbums() : phLoad(true);
+};
+let phQT;
+$('#phQ').oninput = () => { PH.q = $('#phQ').value.trim(); phNav(); clearTimeout(phQT); phQT = setTimeout(() => { if (!phAny()) phLoad(true); }, 600); };
+function phAny() { return !!(PH.year || PH.place || PH.brand || PH.device); }
+function phParams() {
+  const p = { path: '*backups', kind: PH.kind === '360' ? '360' : PH.kind, limit: '150' };
+  if (PH.q && !phAny()) { p.q = PH.q; p.path = ''; } else if (PH.cat) p.cat = PH.cat;
+  if (PH.year) {
+    let a, b;
+    if (PH.day) { a = new Date(PH.day + 'T00:00:00'); b = new Date(a); b.setDate(b.getDate() + 1); }
+    else if (PH.month) { a = new Date(PH.month + '-01T00:00:00'); b = new Date(a.getFullYear(), a.getMonth() + 1, 1); }
+    else { a = new Date(+PH.year, 0, 1); b = new Date(+PH.year + 1, 0, 1); }
+    p.from = Math.floor(a / 1000); p.to = Math.floor(b / 1000) - 1;
+  }
+  if (PH.place) p.place = PH.place;
+  if (PH.device) p.device = PH.device; else if (PH.brand) p.brand = PH.brand;
+  return p;
+}
+async function phLoad(fresh) {
+  if (PH.busy) return; PH.busy = true;
+  if (fresh) { PH.items = []; PH.total = 0; $('#phGrid').innerHTML = ''; $('#phMore').textContent = 'Loading…'; }
+  try {
+    const p = phParams(); p.offset = PH.items.length; if (fresh) p.facets = '1';
+    const j = await api('media', p, 'GET');
+    if (fresh && j.facets) { PH.facets = j.facets; PH.aka = j.aka || {}; }
+    if (fresh && j.cats && !p.q) PH.cats = j.cats;
+    PH.items = PH.items.concat((j.items || []).filter(x => x.type === 'file'));
+    PH.total = j.total || 0;
+    phRender(); if (fresh) phNav();
+  } catch (e) { $('#phMore').textContent = e.message; }
+  PH.busy = false;
+}
+function phMore() { if (!PH.album && PH.items.length < PH.total) phLoad(false); }
+$('#photosp').addEventListener('scroll', () => { const el = $('#photosp'); if (el.scrollTop + el.clientHeight > el.scrollHeight - 600) phMore(); });
+function phLabel() {
+  const d = PH.day ? new Date(PH.day + 'T00:00:00').toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'}) : PH.month ? MN[+PH.month.slice(5) - 1] + ' ' + PH.month.slice(0, 4) : PH.year;
+  return [d, PH.place, PH.device || PH.brand, PH.album ? PH.album.name : ''].filter(Boolean).join(' · ');
+}
+function phRender() {
+  const show = phLabel();
+  $('#phShow').classList.toggle('hidden', !show);
+  $('#phShow').innerHTML = show ? `Showing: ${esc(show)} <button class="btn sm" id="phAll">Show all</button>` : '';
+  if (show) $('#phAll').onclick = () => { Object.assign(PH, {year:'', month:'', day:'', place:'', brand:'', device:'', album:null}); if (PH.kind === 'albums') PH.kind = 'image'; document.querySelectorAll('#phKinds button').forEach(x => x.classList.toggle('on', x.dataset.k === PH.kind)); phLoad(true); };
+  // by month of the date taken
+  let h = '', cur = '';
+  PH.items.forEach((it, i) => {
+    const t = new Date((it.taken || it.mtime) * 1000), m = MN[t.getMonth()] + ' ' + t.getFullYear();
+    if (!PH.album && m !== cur) { if (cur) h += '</div>'; h += `<div class="phmonth">${m}</div><div class="phg">`; cur = m; }
+    else if (PH.album && i === 0) h += '<div class="phg">';
+    h += `<div class="ph" data-i="${i}"><img loading="lazy" src="${esc(it.thumb || '')}" onerror="this.style.opacity=0">${it.kind === 'video' ? '<span class="vd">▶</span>' : ''}</div>`;
+  });
+  if (PH.items.length) h += '</div>';
+  $('#phGrid').innerHTML = h;
+  $('#phMore').textContent = !PH.items.length ? (PH.busy ? 'Loading…' : 'No photos here') : PH.items.length < PH.total ? 'Scroll for more…' : `${PH.total} ${PH.kind === 'video' ? 'videos' : 'items'}`;
+}
+$('#phGrid').onclick = (e) => {
+  const c = e.target.closest('.ph'); if (c) { vList = PH.items; vIndex = +c.dataset.i; showViewer(); return; }
+  const a = e.target.closest('.al'); if (a) phAlbum(PH.albums.find(x => x.id === a.dataset.id));
+};
+function phAlbums() {
+  PH.album = null; $('#phShow').classList.add('hidden');
+  const list = PH.albums.filter(a => !PH.q || a.name.toLowerCase().includes(PH.q.toLowerCase()));
+  $('#phGrid').innerHTML = `<div class="phalb">${list.map(a => `<div class="al" data-id="${esc(a.id)}"><div class="cv">${a.cover ? `<img loading="lazy" src="${esc(a.cover)}">` : ''}</div><b>${esc(a.name)}</b><small>${a.count || 0} items</small></div>`).join('')}</div>`;
+  $('#phMore').textContent = list.length ? '' : 'No albums yet';
+}
+async function phAlbum(a) {
+  if (!a) return;
+  PH.album = a; $('#phGrid').innerHTML = ''; $('#phMore').textContent = 'Loading…';
+  try {
+    const j = await api('album_items', { id: a.id }, 'GET');
+    PH.items = (j.items || []).filter(x => x.type === 'file'); PH.total = PH.items.length;
+    phRender(); $('#photosp').scrollTop = 0;
+  } catch (e) { $('#phMore').textContent = e.message; }
+}
+// ---- the browser on the left
+function phHit(s, also) { const w = PH.q.toLowerCase(); return !w || String(s).toLowerCase().includes(w) || (also || []).some(a => a.toLowerCase().includes(w)); }
+function phRow(o) {
+  // o: {id, label, n, on, level, canOpen, act, sub}
+  const open = o.id && (PH.open.has(o.id) || (PH.q && o.canOpen));
+  return `<div class="pn l${o.level || 0}${o.on ? ' on' : ''}" data-act="${esc(o.act)}">${o.canOpen ? `<button class="arr${open ? ' open' : ''}" data-tog="${esc(o.id)}">${open ? '▾' : '›'}</button>` : '<span class="sp"></span>'}
+    <span class="t">${esc(o.label)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</span><span class="n">${o.n ?? ''}</span></div>`;
+}
+function phNav() {
+  const f = PH.facets || {}, q = PH.q, h = [];
+  const cats = [['camera','Camera'],['screenshot','Screenshots'],['received','WhatsApp & apps'],['other','Other'],['','Everything']];
+  const kinds = cats.filter(([k, t]) => (k === '' || (PH.cats[k] || 0) > 0 || PH.cat === k) && phHit(t))
+    .map(([k, t]) => phRow({label: t, n: k === '' ? Object.values(PH.cats).reduce((a, b) => a + b, 0) : PH.cats[k] || 0, on: PH.cat === k, act: 'cat:' + k}));
+  if (kinds.length) h.push(`<div class="h">${svg('image')} Show</div>`, ...kinds);
+  // places: country › state › town
+  const pl = [];
+  for (const [c, cv] of Object.entries(f.places || {})) {
+    const st = cv.s || {}, towns = Object.values(st).flatMap(s => Object.keys(s.t || {}));
+    const cHit = phHit(c);
+    if (!cHit && !Object.keys(st).some(s => phHit(s)) && !towns.some(t => phHit(t, PH.aka[t]))) continue;
+    const cid = 'c:' + c;
+    pl.push(phRow({id: cid, label: c, n: cv.n, on: PH.place === c, act: 'place:' + c, canOpen: Object.keys(st).length > 0}));
+    if (!(PH.open.has(cid) || q)) continue;
+    for (const [s, sv] of Object.entries(st)) {
+      const tw = sv.t || {}, sid = 's:' + c + '/' + s, one = Object.keys(tw).length === 1 && Object.keys(tw)[0] === s;
+      if (q && !cHit && !phHit(s) && !Object.keys(tw).some(t => phHit(t, PH.aka[t]))) continue;
+      pl.push(phRow({id: sid, label: s, n: sv.n, on: PH.place === s, act: 'place:' + s, level: 1, canOpen: Object.keys(tw).length > 0 && !one}));
+      if (one || !(PH.open.has(sid) || q)) continue;
+      for (const [t, n] of Object.entries(tw)) {
+        const aka = PH.aka[t] || [];
+        if (q && !cHit && !phHit(s) && !phHit(t, aka)) continue;
+        const via = q && !t.toLowerCase().includes(q.toLowerCase()) ? aka.find(a => a.toLowerCase().includes(q.toLowerCase())) : '';
+        pl.push(phRow({label: t, n, on: PH.place === t, act: 'place:' + t, level: 2, sub: via ? 'also called ' + via : ''}));
+      }
+    }
+  }
+  if (pl.length) h.push(`<div class="h">📍 Places</div>`, ...pl);
+  // dates: year › month › day
+  const dl = [];
+  for (const [y, yv] of Object.entries(f.years || {}).sort((a, b) => b[0].localeCompare(a[0]))) {
+    const ms = Object.entries(yv.m || {}).sort((a, b) => b[0].localeCompare(a[0]));
+    const mHits = ms.filter(([k]) => phHit(MN[+k.slice(5) - 1]) || phHit(k)).map(([k]) => k);
+    if (!phHit(y) && !mHits.length) continue;
+    const yid = 'y:' + y;
+    dl.push(phRow({id: yid, label: y, n: yv.n, on: PH.year === y && !PH.month, act: 'date:' + y, canOpen: true}));
+    if (!(PH.open.has(yid) || q)) continue;
+    for (const [m, mv] of ms) {
+      if (q && !phHit(y) && !mHits.includes(m)) continue;
+      const days = Object.entries(mv.d || {}).sort((a, b) => b[0].localeCompare(a[0])), mid = 'm:' + m;
+      dl.push(phRow({id: mid, label: MN[+m.slice(5) - 1], n: mv.n, on: PH.month === m && !PH.day, act: 'date:' + y + '|' + m, level: 1, canOpen: days.length > 1}));
+      if (!PH.open.has(mid)) continue;
+      for (const [d, n] of days) {
+        const dt = new Date(d + 'T00:00:00');
+        dl.push(phRow({label: dt.toLocaleDateString([], {day: 'numeric', month: 'short', weekday: 'short'}), n, on: PH.day === d, act: 'date:' + y + '|' + m + '|' + d, level: 2}));
+      }
+    }
+  }
+  if (dl.length) h.push(`<div class="h">📅 Dates</div>`, ...dl);
+  // taken with: brand › model
+  const vl = [];
+  for (const [b, bv] of Object.entries(f.devices || {})) {
+    const ms = Object.entries(bv.m || {}), single = ms.length === 1 && ms[0][0] === b;
+    const mHits = ms.filter(([m]) => phHit(m)).map(([m]) => m);
+    if (!phHit(b) && !mHits.length) continue;
+    const bid = 'b:' + b;
+    vl.push(phRow({id: bid, label: b, n: bv.n, on: PH.brand === b && !PH.device, act: 'brand:' + b, canOpen: !single}));
+    if (single || !(PH.open.has(bid) || q)) continue;
+    for (const [m, n] of ms) { if (q && !phHit(b) && !mHits.includes(m)) continue; vl.push(phRow({label: m, n, on: PH.device === m, act: 'dev:' + b + '|' + m, level: 1})); }
+  }
+  if (vl.length) h.push(`<div class="h">📷 Taken with</div>`, ...vl);
+  const al = PH.albums.filter(a => phHit(a.name)).slice(0, q ? 40 : 25);
+  if (al.length) h.push(`<div class="h">🗂 Albums</div>`, ...al.map(a => phRow({label: a.name, n: a.count, on: PH.album && PH.album.id === a.id, act: 'album:' + a.id})));
+  $('#phNav').innerHTML = h.length ? h.join('') : `<p class="muted" style="padding:14px">${PH.facets ? 'Nothing matches “' + esc(q) + '”' : 'Loading…'}</p>`;
+}
+$('#phNav').onclick = (e) => {
+  const t = e.target.closest('[data-tog]');
+  if (t) { const id = t.dataset.tog; PH.open.has(id) ? PH.open.delete(id) : PH.open.add(id); phNav(); return; }
+  const r = e.target.closest('[data-act]'); if (!r) return;
+  const [k, v] = [r.dataset.act.split(':')[0], r.dataset.act.slice(r.dataset.act.indexOf(':') + 1)];
+  if (k === 'album') { phAlbum(PH.albums.find(a => a.id === v)); phNav(); return; }
+  PH.album = null;
+  if (PH.kind === 'albums') { PH.kind = 'image'; document.querySelectorAll('#phKinds button').forEach(x => x.classList.toggle('on', x.dataset.k === 'image')); }
+  if (k === 'cat') PH.cat = v;
+  if (k === 'place') PH.place = PH.place === v ? '' : v;
+  if (k === 'brand') { const same = PH.brand === v && !PH.device; PH.brand = same ? '' : v; PH.device = ''; }
+  if (k === 'dev') { const [b, m] = v.split('|'); const same = PH.device === m; PH.device = same ? '' : m; PH.brand = same ? '' : b; }
+  if (k === 'date') {
+    const [y, m = '', d = ''] = v.split('|'); const same = PH.year === y && PH.month === m && PH.day === d;
+    PH.year = same ? '' : y; PH.month = same ? '' : m; PH.day = same ? '' : d;
+  }
+  phNav(); phLoad(true); $("#photosp").scrollTop = 0;
+};
+
 })();
