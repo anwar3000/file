@@ -6,7 +6,7 @@
 #   picloud-smb status           JSON: installed / running / users
 # Every Pi Cloud drive the user may open becomes a share (\\server\Disk 03). Files are written as www-data like the app does.
 # Only home-network addresses are allowed in; the Cloudflare tunnel never carries SMB.
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 
 SYS = os.environ.get('PICLOUD_SYS', '/srv/picloud/system')
 ETC = os.environ.get('PICLOUD_SAMBA', '/etc/samba')
@@ -40,6 +40,22 @@ def apply():
         if not on.get(name): continue
         allow = u.get('drives') or None
         home = (u.get('home') or '').strip('/')
+        if not u.get('admin'):
+            # same rule as the apps: a user who is not an admin has ONE drive — their own folder (BIG1/<name>),
+            # on the drive ticked for them, else the photo-backup drive, else the first. The share is named after them.
+            home = home or name
+            pick = None
+            for d in drives:
+                if allow and d['name'] not in allow: continue
+                if pick is None or (not allow and d.get('backup')): pick = d
+                if allow: break
+            if pick:
+                path = pick['path'].rstrip('/') + '/' + home
+                os.makedirs(path, exist_ok=True)
+                try: shutil.chown(path, 'www-data', 'www-data')
+                except Exception: pass
+                shares.setdefault(share_name(name[:1].upper() + name[1:]), [path, []])[1].append(unix_name(name))
+            continue
         for d in drives:
             if allow and d['name'] not in allow: continue
             path = d['path'].rstrip('/') + ('/' + home if home else '')

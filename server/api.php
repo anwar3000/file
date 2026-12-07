@@ -594,6 +594,8 @@ try {
         if (mb_strlen($pw) < 8) fail('Use at least 8 characters');
         list($rc, $out) = root_run('picloud-smb', ['passwd', $u['name']], 60, $pw . "\n");
         if ($rc !== 0) fail('Could not set it up: ' . trim($out), 500);
+        // an "Albums" folder ready in their drive: a folder saved in it becomes a Pi Cloud album
+        foreach (user_drives($u) as $d) { if (empty($d['usb']) && !drive_unmounted($d)) { @mkdir(drive_root($u, $d) . '/Albums', 0775, true); break; } }
         json_out(['ok' => true]);
     case 'smb_off':
         $u = require_user();

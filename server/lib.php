@@ -1315,7 +1315,8 @@ function photo_roots($u) {
         if (!empty($d['usb']) || drive_unmounted($d)) continue;
         if ($only && !in_array($dn, $only, true)) continue;
         $base = drive_root($u, $d);
-        foreach (['Photos', 'Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";   // Photos = the organised library
+        // Photos = the organised library · Albums = folders saved there (e.g. from the iPhone Files app) are albums with that name
+        foreach (['Photos', 'Camera Backup', 'Camera Import', 'Albums'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";
         foreach (photo_found($dn, $base) as $r) if (is_dir("$base/$r")) $roots["$dn/$r"] = "$base/$r";   // (remembered list: the folder may be gone)
     }
     // other people's own folders (a user with "Own folder", e.g. BIG1/Ali): their phone backups are not in this timeline —

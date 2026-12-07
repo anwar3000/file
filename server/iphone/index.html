@@ -85,12 +85,12 @@
     <datalist id="albs"></datalist>
     <label class="btn gold" for="pick" id="pickBtn">📷 Choose photos &amp; videos</label>
     <input id="pick" type="file" multiple accept="image/*,video/*" class="hidden">
-    <p style="font-size:13px">To pick many: open the album in the picker, touch the first photo and <b>slide your finger</b> over the rest.</p>
+    <p style="font-size:13px">Best for up to ~50 at a time. If the iPhone shows <i>Preparing…</i> for long, tap <b>Options</b> at the top of the picker → <b>Current</b> (sends the originals, no converting). For a whole album use <b>Save to Files</b> below — much faster.</p>
     <div id="run" class="hidden">
       <div class="prog"><i id="bar"></i></div>
       <div id="now" class="muted" style="font-size:13.5px"></div>
       <div class="stats"><div><b id="sOk">0</b><span>sent</span></div><div><b id="sSkip">0</b><span>already there</span></div><div><b id="sBad">0</b><span>failed</span></div></div>
-      <button class="btn" id="stop">Stop</button>
+      <button class="btn" id="stop">✕ Stop now</button>
       <p style="font-size:13px">Keep this screen open until it says Done.</p>
     </div>
     <div class="log" id="log"></div>
@@ -98,19 +98,30 @@
 
   <!-- 2 · whole albums from the Photos app, and every night: Shortcuts (set up once) -->
   <section class="card" id="secMore">
-    <details id="more">
-      <summary>📚 Whole album from the Photos app · 🌙 every night by itself</summary>
-      <p>The iPhone Photos app can <b>Select All</b> and send to Pi Cloud with a small Shortcut. Set it up once:</p>
+    <h2>📚 A whole album — fast</h2>
+    <p>Use the iPhone's own <b>Save to Files</b>: it sends the originals straight to your Pi Cloud folder, any number of photos, and you can cancel any time. At home on Wi-Fi.</p>
+    <details>
+      <summary>Once: connect the Files app to Pi Cloud</summary>
       <ol>
-        <li>Tap <b>Copy setup link</b> below.</li>
-        <li>Open <b>Shortcuts</b> → <b>＋</b> → name it <b>Pi Cloud</b>.</li>
-        <li>Tap ⓘ → turn on <b>Show in Share Sheet</b>.</li>
-        <li>Add action <b>Repeat with Each</b> (Shortcut Input).</li>
-        <li>Inside it add <b>Get Contents of URL</b>: paste, and at the end add <b>Repeat Item</b> → <b>Name</b>. Tap <i>Show More</i>: <b>PUT</b>, Request Body <b>File</b>, <b>Repeat Item</b>. Done.</li>
+        <li>Choose a <b>network password</b> (8+ characters) for the Files app:
+          <div class="row" style="margin-top:6px"><input id="smbPw" type="password" placeholder="New network password" autocomplete="new-password"><button class="btn small" id="smbOn" style="margin:0">Turn on</button></div></li>
+        <li>Open the <b>Files</b> app → <b>⋯</b> (top right) → <b>Connect to Server</b>.</li>
+        <li>Server: <b class="mono" id="smbAddr">smb://192.168.10.251</b> → Connect → <b>Registered User</b>.</li>
+        <li>Name: <b id="smbUser">your Pi Cloud name</b> · Password: the <b>network password</b> from step 1.</li>
+        <li>Your folder <b id="smbShare">…</b> now appears in Files under <i>Shared</i>.</li>
+      </ol>
+    </details>
+    <p style="font-size:14px;margin-top:10px"><b>Then, every time:</b> Photos → <b>Albums</b> → the album → <b>Select</b> → <b>Select All</b> → <b>Share</b> → <b>Save to Files</b> → your folder → <b>Albums</b> → new folder with the album's name → <b>Save</b>.</p>
+    <p style="font-size:13px">Every folder inside <b>Albums</b> shows up in Pi Cloud Photos as an album with that name.</p>
+    <details id="more">
+      <summary>🌙 Every night by itself (Shortcuts)</summary>
+      <ol>
+        <li>Tap <b>Copy setup link</b>.</li>
+        <li>Shortcuts → <b>Automation</b> → ＋ → <b>Charger</b> · Is Connected → <b>Run Immediately</b> → New Blank Automation.</li>
+        <li>Add <b>Find Photos</b> → filter <b>Date Added is in the last 2 days</b>.</li>
+        <li>Add <b>Repeat with Each</b>; inside it <b>Get Contents of URL</b>: paste, then at the end add <b>Repeat Item → Name</b>. <i>Show More</i>: <b>PUT</b> · Request Body <b>File</b> · <b>Repeat Item</b>.</li>
       </ol>
       <button class="btn gold" id="copyLink">Copy setup link</button>
-      <p style="font-size:13px"><b>Use it:</b> Photos → album → <b>Select</b> → <b>Select All</b> → Share → <b>Pi Cloud</b>.</p>
-      <p style="font-size:13px"><b>Every night:</b> Shortcuts → Automation → ＋ → <b>Charger</b> · Is Connected → Run Immediately → New shortcut: <b>Find Photos</b> (Date Added in the last 2 days) → <b>Repeat with Each</b> → the same <b>Get Contents of URL</b>.</p>
       <div id="keys" style="margin-top:10px"></div>
     </details>
   </section>
@@ -118,13 +129,13 @@
   <section class="card">
     <div class="row"><div style="flex:1"><b id="whoName"></b><br><span class="muted" style="font-size:12.5px" id="dest"></span></div>
       <button class="btn small" id="out">Sign out</button></div>
-    <a class="btn" href="../" id="full">🗂 Open full Pi Cloud (files, photos, albums)</a>
+    <a class="btn" href="../" id="full" style="text-decoration:none">🗂 Open full Pi Cloud (files, photos, albums)</a>
     <label>This iPhone's name</label>
     <input id="dev" placeholder="Anwar iPhone">
     <p id="a2hs" class="hidden" style="font-size:13px">Tip: Safari → Share → <b>Add to Home Screen</b> to open it like an app.</p>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.98</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.99</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -151,6 +162,11 @@ async function api(action, data, method) {
   return j;
 }
 function signOut() { token = ''; localStorage.removeItem('pc_token'); show(); }
+$('#smbOn').onclick = async () => {
+  const pw = $('#smbPw').value;
+  if (pw.length < 8) return toast('Use at least 8 characters');
+  try { await api('smb_set', { password: pw }); $('#smbPw').value = ''; toast('Network share is on — now connect the Files app'); } catch (e) { toast(e.message); }
+};
 $('#full').onclick = () => localStorage.setItem('pc_full', '1');
 $('#out').onclick = () => { if (confirm('Sign out of Pi Cloud on this iPhone?')) signOut(); };
 
@@ -163,6 +179,9 @@ async function show() {
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#who').textContent = 'Signed in as ' + me.user;
     $('#whoName').textContent = 'Signed in as ' + me.user;
+    $('#smbUser').textContent = me.user;
+    $('#smbShare').textContent = me.admin ? '(your drives)' : '“' + me.user.charAt(0).toUpperCase() + me.user.slice(1) + '”';
+    if (/^192\.168\.|^10\./.test(location.hostname)) $('#smbAddr').textContent = 'smb://' + location.hostname;
     const k = await api('ios_keys', null, 'GET');
     drive = k.drive || '';
     info.why = k.why || '';
@@ -234,7 +253,8 @@ $('#pick').onchange = async (e) => {
   $('#now').innerHTML = stopNow ? 'Stopped.' : `<span class="ok">✓ Done</span> — ${ok} backed up, ${skip} already there${bad ? `, <span class="bad">${bad} failed (pick them again)</span>` : ''}${album ? ` · album “${esc(album)}”` : ''}`;
   $('#stop').classList.add('hidden'); $('#pickBtn').classList.remove('hidden');
 };
-$('#stop').onclick = () => { stopNow = true; $('#stop').textContent = 'Stopping…'; };
+// stop at once: reloading drops the upload in progress (what was sent stays; picking the same photos again carries on)
+$('#stop').onclick = () => { stopNow = true; remember(sentSet()); location.reload(); };
 
 // one file: resumable chunks into Camera Backup/.incoming, then the server files it by the date it was taken
 async function sendOne(f, dev, album, onProg) {
