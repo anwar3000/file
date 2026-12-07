@@ -1119,7 +1119,8 @@ try {
         $u = require_user();
         $out = [];
         foreach ($u['upkeys'] ?? [] as $kh => $k) $out[] = ['id' => substr($kh, 0, 10), 'device' => $k['device'] ?? '', 'created' => $k['created'] ?? 0, 'last' => $k['last'] ?? 0, 'count' => $k['count'] ?? 0];
-        json_out(['keys' => $out, 'drive' => backup_drive_of($u), 'lan' => 'http://' . (explode(' ', trim((string)@shell_exec('hostname -I 2>/dev/null')))[0] ?: ($_SERVER['SERVER_ADDR'] ?? '')) . ':4046',
+        $why = '';
+        json_out(['keys' => $out, 'drive' => backup_drive_of($u, $why), 'why' => $why, 'lan' => 'http://' . (explode(' ', trim((string)@shell_exec('hostname -I 2>/dev/null')))[0] ?: ($_SERVER['SERVER_ADDR'] ?? '')) . ':4046',
                   'pub' => 'https://' . ($_SERVER['HTTP_HOST'] ?? '')]);
     case 'ios_key_new':
         // an upload-only key for the iPhone Shortcut (shown once; the phone never needs the password)

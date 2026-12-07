@@ -124,7 +124,7 @@
     <p id="a2hs" class="hidden" style="font-size:13px">Tip: Safari → Share → <b>Add to Home Screen</b> to open it like an app.</p>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.95</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.96</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -165,6 +165,7 @@ async function show() {
     $('#whoName').textContent = 'Signed in as ' + me.user;
     const k = await api('ios_keys', null, 'GET');
     drive = k.drive || '';
+    info.why = k.why || '';
     info.lan = k.lan; info.pub = k.pub;
     renderKeys(k.keys);
     dest();
@@ -186,7 +187,13 @@ $('#lp').onkeydown = (e) => { if (e.key === 'Enter') $('#lgo').click(); };
 $('#dev').value = localStorage.getItem('pc_dev') || 'iPhone';
 $('#dev').oninput = () => { localStorage.setItem('pc_dev', $('#dev').value.trim() || 'iPhone'); dest(); };
 function devName() { return ($('#dev').value.trim() || 'iPhone').replace(/[\/\\]/g, '-'); }
-function dest() { $('#dest').textContent = drive ? `Saved in ${drive} / Camera Backup / ${devName()}` : ''; }
+function dest() {
+  $('#dest').textContent = drive ? `Saved in ${drive} / Camera Backup / ${devName()}` : '';
+  // no drive: say why, right under the button
+  let w = document.getElementById('noDrive');
+  if (!drive && info.user) { if (!w) { w = document.createElement('p'); w.id = 'noDrive'; w.className = 'bad'; w.style.fontSize = '14px'; $('#pickBtn').after(w); } w.textContent = '⚠ ' + (info.why || 'No Pi Cloud drive to back up to — ask the admin to give you a drive.'); }
+  else if (w) w.remove();
+}
 
 // ---- already sent from this iPhone (name + size + date), so a second pick of the same album only sends what is new
 function sentSet() { try { return new Set(JSON.parse(localStorage.getItem('pc_sent') || '[]')); } catch (e) { return new Set(); } }
@@ -196,7 +203,7 @@ const keyOf = (f) => f.name + '|' + f.size + '|' + f.lastModified;
 $('#pick').onchange = async (e) => {
   const files = [...e.target.files]; e.target.value = '';
   if (!files.length) return;
-  if (!drive) return toast('No Pi Cloud drive to back up to');
+  if (!drive) return toast(info.why || 'No Pi Cloud drive to back up to');
   stopNow = false;
   const sent = sentSet(), album = $('#alb').value.trim(), dev = devName();
   const todo = files.filter(f => !sent.has(keyOf(f)) || album);   // into an album: send again so it is added (the server skips the copy)

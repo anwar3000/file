@@ -2723,13 +2723,17 @@ function proc_top() {
 
 // ================= iPhone: upload keys (for the Shortcuts automation) and filing a photo into Camera Backup =================
 /** the user's photo-backup drive: the one marked for backup, else the first drive that works */
-function backup_drive_of($u) {
-    $first = null;
+function backup_drive_of($u, &$why = null) {
+    $first = null; $seen = [];
     foreach (user_drives($u) as $dn => $d) {
-        if (!empty($d['usb']) || drive_unmounted($d)) continue;
+        if (!empty($d['usb'])) { $seen[] = "$dn: a USB disk"; continue; }
+        if (drive_unmounted($d)) { $seen[] = "$dn: its disk is not connected"; continue; }
+        $root = drive_root($u, $d);
+        if (!is_dir($root) || !is_writable($root)) { $seen[] = "$dn: cannot write to " . $root; continue; }
         if (!empty($d['backup'])) return $dn;
         if ($first === null) $first = $dn;
     }
+    if ($first === null) $why = $seen ? 'No drive can be used — ' . implode('; ', $seen) : 'This user has no drives. Admin: Server → Users → ' . $u['name'] . ' → tick a drive (e.g. BIG1).';
     return $first;
 }
 /** a key that only uploads (no password on the phone): kept as a hash, shown once */
