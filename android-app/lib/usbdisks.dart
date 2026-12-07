@@ -253,7 +253,28 @@ class _DisksScreenState extends State<DisksScreen> {
   }
 
   Future<void> _format(String dev, String what, bool fixed) async {
-    if (fixed) return _toast(context, '$what is one of your fixed drives — remove it from Pi Cloud drives first.');
+    if (fixed) {
+      // was a fixed drive: once no Pi Cloud drive uses it, stop mounting it at start-up, then it can be formatted
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Release this disk first?'),
+          content: Text('$what is set up to mount at every start (it was a fixed drive). To format it, Pi Cloud stops mounting it.\n\n'
+              'Nothing is erased yet — you are asked again before formatting.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Release'))],
+        ),
+      );
+      if (ok != true) return;
+      try {
+        await Api.I.post('disk_release', {'dev': dev}, const Duration(minutes: 2));
+        if (mounted) _toast(context, 'Released — now choose how to format it');
+        await _load();
+      } catch (e) {
+        if (mounted) _toast(context, '$e');
+        return;
+      }
+      if (!mounted) return;
+    }
     String fs = 'ext4';
     final label = TextEditingController(text: 'PiCloud');
     final typed = TextEditingController();

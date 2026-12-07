@@ -64,6 +64,7 @@ class _PerfScreenState extends State<PerfScreen> {
   Future<void> _live() async {
     try {
       final j = await Api.I.get('load', null, const Duration(seconds: 8));
+      setTLim(j['tlim']);
       final p = <String, dynamic>{'t': DateTime.now().millisecondsSinceEpoch / 1000, 'cpu': j['cpu'], 'mem': j['mem'], 'temp': j['temp'], 'load': j['load']};
       if (j['net'] != null && lastCnt != null) {
         final dt = max(0.5, ((j['t'] as num) - (lastCnt!['t'] as num)).toDouble());
@@ -217,7 +218,7 @@ class _LinePainter extends CustomPainter {
       _text(canvas, 'Waiting for data…', Offset(w / 2 - 40, h / 2));
       return;
     }
-    double mx = spec.max ?? max(vals.reduce(max) * 1.15, 1.0);
+    double mx = spec.k == 'temp' ? tLim['max']!.toDouble() + 5 : spec.max ?? max(vals.reduce(max) * 1.15, 1.0);
     if (spec.max == null && spec.unit == 'B/s') {
       const steps = [1e3, 1e4, 1e5, 1e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9];
       mx = steps.firstWhere((s) => s >= mx, orElse: () => mx);
@@ -231,6 +232,15 @@ class _LinePainter extends CustomPainter {
       canvas.drawLine(Offset(l, yy), Offset(w - 4, yy), gp);
       _text(canvas, spec.unit == 'B/s' ? fmtSize(v.round()).replaceAll(' ', '') : (mx <= 5 ? v.toStringAsFixed(1) : '${v.round()}${spec.unit == '%' ? '%' : ''}'),
           Offset(l - 6, yy), align: TextAlign.right);
+    }
+    // temperature: busy line, "hot but normal" band and the chip's limit
+    if (spec.k == 'temp') {
+      final yw = y(tLim['warm']!.toDouble()), yh = y(tLim['hot']!.toDouble()), ym = y(tLim['max']!.toDouble());
+      canvas.drawRect(Rect.fromLTRB(l, ym, w - 4, yh), Paint()..color = const Color(0xFFF59E0B).withOpacity(.12));
+      canvas.drawLine(Offset(l, yw), Offset(w - 4, yw), Paint()..color = const Color(0xFF10B981).withOpacity(.7)..strokeWidth = 1);
+      canvas.drawLine(Offset(l, ym), Offset(w - 4, ym), Paint()..color = const Color(0xFFEF4444)..strokeWidth = 1.2);
+      _text(canvas, 'limit ${tLim['max']}° (normal up to here)', Offset(w - 6, ym - 7), align: TextAlign.right);
+      _text(canvas, 'busy ${tLim['warm']}°', Offset(w - 6, yw - 7), align: TextAlign.right);
     }
     String tf(double s) {
       final d = DateTime.fromMillisecondsSinceEpoch((s * 1000).round());

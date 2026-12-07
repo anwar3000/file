@@ -481,11 +481,20 @@ function speed() {
   const span = Math.max(500, Date.now() - bytesWin[0][0]);
   return bytesWin.reduce((a, x) => a + x[1], 0) * 1000 / span;
 }
+// what is normal for THIS processor (the server says: Ryzen 5000 laptop / mini-PC chips are rated to 95 °C)
+let TLIM = { max: 95, warm: 75, hot: 90 };
+function setTLim(t) { if (t && t.max) TLIM = t; }
+function tWord(t) {
+  if (t === null || t === undefined) return 'no sensor';
+  return t >= TLIM.max ? '🔥 At the limit — it slows itself down' : t >= TLIM.hot ? 'Hot — normal at full load' : t >= TLIM.warm ? 'Warm — busy' : 'Cool';
+}
+function tBar(t) { const p = t === null ? 0 : Math.min(100, Math.round(t / TLIM.max * 100)); return `<div class="meter ${t >= TLIM.max ? 'bad' : t >= TLIM.hot ? 'warn' : ''}"><i style="width:${p}%"></i></div>`; }
 async function pollLoad() {
   let j; try { j = await api('load', null, 'GET'); } catch (e) { return; }
+  setTLim(j.tlim);
   const m = (lbl, v, unit, max) => `<div>${lbl} <b>${v === null ? '–' : v + unit}</b>${bar(v === null ? 0 : Math.min(100, Math.round(v / max * 100)))}</div>`;
   const sp = speed();
-  $('#loadStrip').innerHTML = m('CPU', j.cpu, '%', 100) + m('RAM', j.mem, '%', 100) + m('Temp', j.temp, '°C', 85) +
+  $('#loadStrip').innerHTML = m('CPU', j.cpu, '%', 100) + m('RAM', j.mem, '%', 100) + m('Temp', j.temp, '°C', TLIM.max) +
     (sp > 0 ? `<span class="spd">${fmtSize(Math.round(sp))}/s</span>` : '');
 }
 
@@ -727,11 +736,11 @@ async function loadStatus(full) {
   $('#srvHost').textContent = st.host;
   const memP = pct(st.mem.used, st.mem.total);
   const loadP = Math.round(st.load[0] / st.cores * 100);
-  const t = st.temp;
+  const t = st.temp; setTLim(st.tlim);
   $('#cards').innerHTML = `
     <div class="cardx"><div class="lbl">CPU</div><div class="val">${st.cpu === null ? '–' : st.cpu + '%'}</div>${bar(st.cpu || 0)}<div class="sub">${st.cores} cores</div></div>
     <div class="cardx"><div class="lbl">Load (1 / 5 / 15 min)</div><div class="val">${st.load[0]}</div>${bar(Math.min(100, loadP))}<div class="sub">${st.load.join(' / ')}</div></div>
-    <div class="cardx"><div class="lbl">Temperature</div><div class="val">${t === null ? '–' : t + ' °C'}</div>${bar(t === null ? 0 : Math.min(100, Math.round(t / 85 * 100)))}<div class="sub">${t === null ? 'no sensor' : t >= 80 ? '🔥 Too hot — add cooling' : t >= 70 ? 'Warm' : 'OK'}</div></div>
+    <div class="cardx"><div class="lbl">Temperature</div><div class="val">${t === null ? '–' : t + ' °C'}</div>${tBar(t)}<div class="sub">${tWord(t)}${t !== null ? ` · limit ${TLIM.max} °C` : ''}</div></div>
     <div class="cardx"><div class="lbl">Memory</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
     <div class="cardx"><div class="lbl">Uptime</div><div class="val">${fmtUp(st.uptime)}</div><div class="sub">${esc(st.model)}</div></div>`;
   $('#srvInfo').innerHTML = (st.missing && st.missing.length ? '<div class="card2" style="color:#b45309"><b>⚠ Server check</b><br>' + st.missing.map(esc).join('<br>') + '</div>' : '') + esc(`${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`);
@@ -1067,7 +1076,7 @@ const PERF = [
   { k: 'mem', t: 'Memory (RAM)', unit: '%', max: 100, c: ['#ec4899'] },
   { k: 'net', t: 'Network', unit: 'B/s', keys: ['rx', 'tx'], names: ['Download (in)', 'Upload (out)'], c: ['#06b6d4', '#f59e0b'] },
   { k: 'disk', t: 'Disk activity', unit: 'B/s', keys: ['rd', 'wr'], names: ['Read', 'Write'], c: ['#10b981', '#e11d48'] },
-  { k: 'temp', t: 'Temperature', unit: '°C', max: 90, c: ['#f97316'] },
+  { k: 'temp', t: 'Temperature', unit: '°C', get max() { return TLIM.max + 5; }, c: ['#f97316'] },
   { k: 'load', t: 'Load (1 min)', unit: '', c: ['#8b5cf6'] },
 ];
 function openPerf() { openServer('perf'); }
@@ -1132,6 +1141,13 @@ function drawChart(c, pts) {
   const X = t => L + (t - t0) / span * (W - L - 6), Y = v => T + (1 - Math.min(1, v / max)) * (H - T - B);
   let g = '';
   for (let i = 0; i <= 4; i++) { const v = max * i / 4, y = Y(v); g += `<line class="grid" x1="${L}" x2="${W - 6}" y1="${y}" y2="${y}"/><text x="${L - 8}" y="${y + 4}" text-anchor="end">${c.unit === 'B/s' ? fmtSize(Math.round(v)).replace(' ', '') : (max <= 5 ? v.toFixed(1) : Math.round(v)) + (c.unit === '%' ? '%' : '')}</text>`; }
+  // temperature: the chip's own limits — "hot but normal under load" band and its limit line
+  if (c.k === 'temp') {
+    const yh = Y(TLIM.hot), ym = Y(TLIM.max), yw = Y(TLIM.warm);
+    g += `<rect x="${L}" y="${ym}" width="${W - 6 - L}" height="${yh - ym}" fill="#f59e0b" opacity=".10"/>`;
+    g += `<line x1="${L}" x2="${W - 6}" y1="${yw}" y2="${yw}" stroke="#10b981" stroke-dasharray="4 4" opacity=".7"/><text x="${W - 8}" y="${yw - 4}" text-anchor="end" fill="#10b981">busy ${TLIM.warm}°</text>`;
+    g += `<line x1="${L}" x2="${W - 6}" y1="${ym}" y2="${ym}" stroke="#ef4444" stroke-dasharray="4 4"/><text x="${W - 8}" y="${ym - 4}" text-anchor="end" fill="#ef4444">limit ${TLIM.max}° (normal up to here)</text>`;
+  }
   const tf = (t) => new Date(t * 1000).toLocaleString([], span > 86400 * 1.5 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', second: perfRange === 'live' ? '2-digit' : undefined });
   g += `<text x="${L}" y="${H - 4}">${tf(t0)}</text><text x="${W - 6}" y="${H - 4}" text-anchor="end">${tf(t1)}</text>`;
   series.forEach((s, i) => {
@@ -1237,7 +1253,13 @@ async function loadDisks() {
 }
 $('#disksReload').onclick = loadDisks;
 async function formatDisk(dev, fixed) {
-  if (fixed) return toast(dev + ' holds one of your fixed drives — remove that drive from Pi Cloud first.');
+  if (fixed) {
+    // a disk that was a fixed drive: once no Pi Cloud drive uses it, release it (stop mounting at start-up), then format
+    const ok = await confirmBox('Release this disk first?', `/dev/${dev} is set up to mount at every start (it was a fixed drive). To format it, Pi Cloud stops mounting it. Nothing is erased yet — you are asked again before formatting.`, 'Release');
+    if (!ok) return;
+    try { await api('disk_release', { dev }); toast('Released — now choose how to format it'); await loadDisks(); }
+    catch (e) { return toast(e.message); }
+  }
   const r = await dialog(`<h3 style="color:var(--danger)">Erase and format /dev/${esc(dev)}?</h3>
     <p><b>Everything on it will be deleted permanently.</b> This cannot be undone.</p>
     <label class="chk"><input type="radio" name="ffs" value="ext4" checked> ext4 — best for a disk that stays on the server</label>

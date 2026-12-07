@@ -700,7 +700,7 @@ function sys_status() {
         'host' => gethostname(), 'model' => $model, 'os' => $os, 'php' => PHP_VERSION,
         'uptime' => (int)floatval(read_file_trim('/proc/uptime')),
         'cores' => max(1, $cores), 'load' => array_map(function ($x) { return round($x, 2); }, $load),
-        'cpu' => $cpu, 'temp' => $temp,
+        'cpu' => $cpu, 'temp' => $temp, 'tlim' => temp_limits(),
         'mem' => ['total' => $memTotal, 'used' => max(0, $memTotal - $memAvail), 'free' => $memAvail],
         'throttled' => $throttled, 'time' => time(),
     ];
@@ -833,7 +833,7 @@ function quick_load() {
     $temp = cpu_temp(); if ($temp !== null) $temp = round($temp);
     $l = function_exists('sys_getloadavg') ? sys_getloadavg() : [0];
     $c = perf_counters();
-    return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'load' => round($l[0], 2),
+    return ['cpu' => $cpu, 'mem' => $t ? round(100 * ($t - $av) / $t) : null, 'temp' => $temp, 'tlim' => temp_limits(), 'load' => round($l[0], 2),
             'net' => [$c['rx'], $c['tx']], 'disk' => [$c['rd'], $c['wr']], 't' => $c['t']];
 }
 
@@ -2085,6 +2085,23 @@ function path_size($p) { return is_dir($p) ? dir_size($p) : (is_file($p) ? fsize
 
 
 // CPU temperature: Raspberry Pi thermal zone, or the processor sensor on a PC (AMD k10temp / Intel coretemp)
+/** What temperature is normal for THIS processor. Laptop / mini-PC chips are built to run hot:
+ *  AMD Ryzen 5000 U/H (e.g. 5700U, 5800H, 5825U) are rated up to 95 °C (Tjmax) and sit at 85–92 °C under full load
+ *  by design (they boost until they reach the limit). Desktop Ryzen 5000 X: 90 °C. Raspberry Pi: 85 °C.
+ *  max = the chip's limit (it slows itself down there) · warm = busy · hot = close to the limit */
+function temp_limits() {
+    static $r = null;
+    if ($r !== null) return $r;
+    $model = '';
+    foreach (explode("\n", read_file_trim('/proc/cpuinfo')) as $l) if (preg_match('/^(model name|Model)\s*:\s*(.+)$/', $l, $m)) { $model = trim($m[2]); break; }
+    $max = 95;
+    if (preg_match('/raspberry|bcm27|bcm28/i', $model) || is_file('/usr/bin/vcgencmd')) $max = 85;
+    elseif (preg_match('/ryzen\s+\d\s+(pro\s+)?\d{4}(x3d|x)\b/i', $model)) $max = 90;      // desktop 5800X, 5600X …
+    elseif (preg_match('/ryzen.*\d{4}(u|h|hs|hx|g|ge)\b/i', $model)) $max = 95;               // laptop / mini-PC / APU
+    elseif (preg_match('/intel/i', $model)) $max = 100;
+    $r = ['max' => $max, 'warm' => $max - 20, 'hot' => $max - 5, 'cpu' => $model];
+    return $r;
+}
 function cpu_temp() {
     foreach (glob('/sys/class/hwmon/hwmon*/name') ?: [] as $n) {
         if (!in_array(read_file_trim($n), ['k10temp', 'coretemp', 'zenpower', 'cpu_thermal'], true)) continue;
@@ -2256,7 +2273,8 @@ function transfer_advice(array $e, $temp = null) {
         else $a[] = ['warn', "$n files failed ($w). Start again — they are tried again; if it repeats, tell me the reason shown."];
     }
     if (!empty($e['errors']) && !$why && empty($e['ok'])) $a[] = ['warn', ($e['errors']) . ' files failed. Start the same copy again — copied files are skipped, failed ones are tried again.'];
-    if ($temp !== null && $temp >= 85) $a[] = ['warn', "The server is running hot ({$temp} °C). Give it air (vents, fan) — very hot disks and CPUs cause errors and slow copies."];
+    $tl = temp_limits();
+    if ($temp !== null && $temp >= $tl['max']) $a[] = ['warn', "The processor is at its limit ({$temp} °C of {$tl['max']} °C) — it slows itself down. Give it air (vents, fan, not in a closed cupboard)."];
     if (!$a) $a[] = ['info', (string)($e['error'] ?? 'Finished.')];
     return $a;
 }

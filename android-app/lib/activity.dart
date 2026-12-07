@@ -430,8 +430,8 @@ class _CopyActivityScreenState extends State<CopyActivityScreen> {
             Padding(padding: const EdgeInsets.only(top: 6), child: Text('${h['problems7d']} copies with problems in the last 7 days — see the list below.',
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
           if (h['temp'] != null)
-            Padding(padding: const EdgeInsets.only(top: 6), child: Text('Server temperature: ${h['temp']} °C',
-                style: TextStyle(fontSize: 12, color: ((h['temp'] as num) >= 85) ? Colors.red : cs.onSurfaceVariant))),
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('Server temperature: ${h['temp']} °C · ${tempWord(h['temp'] as num)}',
+                style: TextStyle(fontSize: 12, color: ((h['temp'] as num) >= tLim['max']!) ? Colors.red : cs.onSurfaceVariant))),
         ]),
       ),
     );

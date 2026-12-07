@@ -388,6 +388,12 @@ class Api {
   }
 }
 
+/// what temperature is normal for the server's processor (the server tells: Ryzen 5000 laptop / mini-PC chips → 95 °C limit)
+Map<String, num> tLim = {'max': 95, 'warm': 75, 'hot': 90};
+void setTLim(dynamic m) { if (m is Map && m['max'] is num) tLim = {'max': m['max'], 'warm': m['warm'] ?? 75, 'hot': m['hot'] ?? 90}; }
+String tempWord(num? t) => t == null ? 'no sensor'
+    : t >= tLim['max']! ? '🔥 At the limit' : t >= tLim['hot']! ? 'Hot — normal at full load' : t >= tLim['warm']! ? 'Warm — busy' : 'Cool';
+
 String fmtSize(num b) {
   if (b <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];

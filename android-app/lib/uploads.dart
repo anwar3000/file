@@ -146,6 +146,7 @@ class Transfer extends ChangeNotifier {
       cpu = (j['cpu'] as num?)?.toInt();
       mem = (j['mem'] as num?)?.toInt();
       temp = (j['temp'] as num?)?.toInt();
+      setTLim(j['tlim']);
       load = (j['load'] as num?)?.toDouble();
       notifyListeners();
     } catch (_) {}
@@ -259,7 +260,7 @@ class LoadStrip extends StatelessWidget {
             Row(children: [
               chip(Icons.memory, 'CPU', t.cpu),
               chip(Icons.storage, 'RAM', t.mem),
-              chip(Icons.thermostat, 'Temp', t.temp, unit: '°C', maxV: 85),
+              chip(Icons.thermostat, 'Temp', t.temp, unit: '°C', maxV: tLim['max']!.toDouble()),
             ]),
           ]),
         );

@@ -152,6 +152,23 @@ print(json.dumps(out))' "$root" ;;
       sync; umount "$dir" 2>/dev/null || { fuser -km "$dir" >/dev/null 2>&1; sleep 2; umount "$dir" 2>/dev/null; } || umount -l "$dir" || { echo "disk is busy: $dir"; exit 1; }
     fi
     log "released $dir (drive moved; fstab entry commented out)" ;;
+  release-dev)
+    # a disk set up as a fixed drive (in /etc/fstab) that Pi Cloud no longer uses: stop mounting it at start-up
+    # and unmount it, so it can be formatted. Never the system disk.
+    [[ "$2" =~ ^[a-z0-9]+$ ]] && [ -b "/dev/$2" ] || { echo "unknown disk $2"; exit 2; }
+    pk=$(lsblk -no PKNAME "/dev/$2" 2>/dev/null | head -1)
+    if sysdisk | grep -qx -e "$2" -e "${pk:-none}"; then echo "that is the system disk"; exit 2; fi
+    cp -a /etc/fstab "/etc/fstab.picloud-$(date +%Y%m%d-%H%M%S)"
+    for p in $(lsblk -rno NAME "/dev/$2"); do
+      u=$(blkid -s UUID -o value "/dev/$p" 2>/dev/null); [ -n "$u" ] || continue
+      dir=$(awk -v u="$u" '$0 !~ /^[[:space:]]*#/ && ($1 == "UUID="u || $1 == "UUID=\""u"\"") {print $2}' /etc/fstab | head -1)
+      [ -n "$dir" ] || continue
+      case "$dir" in /|/boot*|/srv/picloud|/srv/picloud/*|/home*|/var*|/usr*) echo "refusing $dir"; exit 2;; esac
+      awk -v u="$u" -v d="$(date +%F)" '$0 !~ /^[[:space:]]*#/ && ($1 == "UUID="u || $1 == "UUID=\""u"\"") {print "# released by Pi Cloud " d ": " $0; next} {print}' /etc/fstab > /etc/fstab.new && mv /etc/fstab.new /etc/fstab
+      if mountpoint -q "$dir"; then sync; umount "$dir" 2>/dev/null || { fuser -km "$dir" >/dev/null 2>&1; sleep 2; umount "$dir"; } || { echo "disk is busy: $dir"; exit 1; }; fi
+      log "released fixed drive $dir (/dev/$p) so it can be formatted"
+    done
+    systemctl daemon-reload 2>/dev/null || true ;;
   scan)
     for k in $(lsblk -rno NAME); do add "$k"; done; cleanup ;;
   *) echo "Usage: $0 add|remove <sdX1> | eject <dir> | scan"; exit 1 ;;

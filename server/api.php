@@ -1114,6 +1114,25 @@ try {
         $drives[] = ['name' => $name, 'path' => $tgt, 'backup' => false];
         save_drives($drives);
         json_out(['ok' => true, 'path' => $tgt]);
+    case 'disk_release':
+        // a fixed drive's disk that Pi Cloud no longer uses → stop mounting it at start-up, so it can be formatted
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $dev = param('dev');
+        if (!preg_match('/^[a-z0-9]+$/', $dev)) fail('Bad disk name');
+        list(, $o) = root_run('picloud-automount', ['list']);
+        $mounts = [];
+        foreach (json_decode($o, true) ?: [] as $d) foreach ($d['parts'] as $p)
+            if (($d['name'] === $dev || $p['name'] === $dev || strpos($p['name'], $dev) === 0) && !empty($p['fixed']) && $p['mount'] !== '') $mounts[] = rtrim($p['mount'], '/');
+        // still a Pi Cloud drive? then it must be removed (or moved) first
+        foreach (stored_drives() as $sd) {
+            $sp = rtrim($sd['path'], '/');
+            foreach ($mounts as $m) if ($sp === $m || strpos($sp . '/', $m . '/') === 0)
+                fail('Still the Pi Cloud drive "' . $sd['name'] . '" (' . $sp . '). Remove that drive first (Server → Drives) — its files stay on the disk.');
+        }
+        list($rc, $out) = root_run('picloud-automount', ['release-dev', $dev], 120);
+        if ($rc !== 0) fail('Could not release the disk: ' . trim($out), 500);
+        json_out(['ok' => true]);
     case 'disk_format':
         // ERASES a disk or partition (never the system disk or a fixed drive). The app asks to type the disk name first.
         require_admin();
@@ -1694,7 +1713,7 @@ try {
         $running = [];
         $sj = sync_status(); if (!empty($sj['running'])) $running[] = 'Sync ' . ($sj['usb'] ?? '') . ' ⇄ Pi Cloud';
         $ij = imp_status(); if (!empty($ij['running'])) $running[] = 'Import ' . ($ij['src'] ?? '') . ' → ' . ($ij['dest'] ?? '');
-        json_out(['running' => $running, 'temp' => $temp, 'last' => $last, 'advice' => $last ? transfer_advice($last, $temp) : [], 'problems7d' => $bad7]);
+        json_out(['running' => $running, 'temp' => $temp, 'tlim' => temp_limits(), 'last' => $last, 'advice' => $last ? transfer_advice($last, $temp) : [], 'problems7d' => $bad7]);
     case 'copy_history':
         // finished copies / syncs / imports / uploads of the last 30 days, newest first
         $u = require_user();

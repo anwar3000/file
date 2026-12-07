@@ -16,7 +16,7 @@ import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.86';
+const kAppVersion = '1.9.87';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -305,15 +305,17 @@ class _ServerScreenState extends State<ServerScreen> {
     final load = (s['load'] as List).map((e) => (e as num).toDouble()).toList();
     final cores = (s['cores'] as num).toInt();
     final temp = (s['temp'] as num?)?.toDouble();
+    setTLim(s['tlim']);
     final mem = s['mem'] as Map<String, dynamic>;
     final memP = _pct(mem['used'], mem['total']);
     return [
       _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores', Icons.memory_rounded, const [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
       _card('Load', load[0].toStringAsFixed(2), (load[0] / cores * 100).clamp(0.0, 100.0).toDouble(), load.map((e) => e.toStringAsFixed(2)).join(' / '),
           Icons.speed_rounded, const [Color(0xFF06B6D4), Color(0xFF3B82F6)]),
-      _card('Temp', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : temp / 85 * 100,
-          temp == null ? 'no sensor' : (temp >= 80 ? '🔥 Too hot' : temp >= 70 ? 'Warm' : 'OK'), Icons.thermostat_rounded,
-          temp != null && temp >= 70 ? const [Color(0xFFF59E0B), Color(0xFFEF4444)] : const [Color(0xFF10B981), Color(0xFF059669)]),
+      _card('Temp', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : (temp / tLim['max']! * 100).clamp(0, 100).toDouble(),
+          '${tempWord(temp)}${temp == null ? '' : ' · limit ${tLim['max']}°'}', Icons.thermostat_rounded,
+          temp != null && temp >= tLim['max']! ? const [Color(0xFFF59E0B), Color(0xFFEF4444)]
+              : temp != null && temp >= tLim['hot']! ? const [Color(0xFFF59E0B), Color(0xFFF97316)] : const [Color(0xFF10B981), Color(0xFF059669)]),
       _card('RAM', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}', Icons.developer_board_rounded,
           const [Color(0xFFEC4899), Color(0xFF8B5CF6)]),
     ];
