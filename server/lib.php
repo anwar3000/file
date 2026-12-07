@@ -116,6 +116,9 @@ function user_record($name) {
     if (!isset($users[$name])) return null;
     $r = $users[$name];
     $r['name'] = $name;
+    // every user who is not an admin works in a folder of their own on each drive (BIG1/<name>):
+    // their uploads, phone backups and files never mix with the admin's
+    if (empty($r['admin']) && empty($r['home'])) $r['home'] = $name;
     return $r;
 }
 function check_token($tok, $allowTv = false) {
@@ -1263,7 +1266,8 @@ function auto_albums($u) {
     foreach ($out as $k => $a) if (count($a['items']) < 2) unset($out[$k]);   // a single stray photo is not an album
     // each family member / user with an own folder: their phone's photos and videos as one album "<name>'s photos"
     if (empty($u['home'])) foreach (load_users() as $n => $x) {
-        if ($n === $u['name'] || empty($x['home']) || in_array($x['photos'] ?? 'album', ['timeline', 'hidden'], true)) continue;
+        $x['home'] = !empty($x['home']) ? $x['home'] : (empty($x['admin']) ? $n : '');
+        if ($n === $u['name'] || $x['home'] === '' || in_array($x['photos'] ?? 'album', ['timeline', 'hidden'], true)) continue;
         $o = user_record($n); if (!$o) continue;
         $items = [];
         foreach (photo_roots($o) as $rel => $abs) {
@@ -1321,7 +1325,8 @@ function other_user_homes($u) {
     $out = [];
     $drives = user_drives($u);
     foreach (load_users() as $n => $x) {
-        if ($n === $u['name'] || empty($x['home'])) continue;
+        $x['home'] = !empty($x['home']) ? $x['home'] : (empty($x['admin']) ? $n : '');
+        if ($n === $u['name'] || $x['home'] === '') continue;
         $how = in_array($x['photos'] ?? '', ['album', 'timeline', 'hidden'], true) ? $x['photos'] : 'album';
         foreach ($drives as $dn => $_) $out[$dn . '/' . clean_rel($x['home'])] = $how;
     }

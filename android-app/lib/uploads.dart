@@ -278,11 +278,12 @@ class UpItem {
   final String folder;
   final int? mtime;
   final String? assetId;
+  final String? album;
   int size = 0;
   double progress = 0;
   String status = 'Waiting';
   bool done = false, skipped = false, failed = false;
-  UpItem(this.file, this.name, this.folder, {this.mtime, this.assetId});
+  UpItem(this.file, this.name, this.folder, {this.mtime, this.assetId, this.album});
 }
 
 class UploadCenter extends ChangeNotifier {
@@ -374,7 +375,7 @@ class UploadCenter extends ChangeNotifier {
             Transfer.I.label = 'Uploading ${it.name}';
             int last = 0;
             try {
-              await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime,
+              await Api.I.upload(it.file, it.folder, name: it.name, skipDuplicate: true, mtime: it.mtime, album: it.album,
                   id: Api.hashId('${it.folder}|${it.name}|${it.size}'), cancelled: () => _stop, onProgress: (s, t) {
                 Transfer.I.addBytes(max(0, s - last));
                 last = s;
@@ -631,6 +632,17 @@ class _MediaPickerState extends State<MediaPicker> {
               }),
               child: const Text('Select new'),
             ),
+          // the whole album (every photo and video in it, not only the ones loaded so far)
+          if (album != null)
+            TextButton(
+              onPressed: () async {
+                final n = await album!.assetCountAsync;
+                final all = await album!.getAssetListRange(start: 0, end: n);
+                if (!mounted) return;
+                setState(() { assets..clear()..addAll(all); more = false; sel..clear()..addAll(all.map((a) => a.id)); });
+              },
+              child: const Text('Whole album'),
+            ),
         ],
         bottom: albums.length > 1
             ? PreferredSize(
@@ -715,14 +727,14 @@ class _MediaPickerState extends State<MediaPicker> {
 }
 
 /// Turns picked gallery items into upload jobs (uses the original files, no copies).
-Future<List<UpItem>> itemsFromAssets(List<AssetEntity> list, String Function(AssetEntity a) folderFor) async {
+Future<List<UpItem>> itemsFromAssets(List<AssetEntity> list, String Function(AssetEntity a) folderFor, {String? album}) async {
   final out = <UpItem>[];
   for (final a in list) {
     final f = await a.originFile;
     if (f == null) continue;
     final t = (await a.titleAsync).trim();
     final name = t.isEmpty ? '${a.id}.${a.type == AssetType.video ? 'mp4' : 'jpg'}' : t;
-    out.add(UpItem(f, name, folderFor(a), mtime: a.createDateSecond, assetId: a.id));
+    out.add(UpItem(f, name, folderFor(a), mtime: a.createDateSecond, assetId: a.id, album: album));
   }
   return out;
 }

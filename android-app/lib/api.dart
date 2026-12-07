@@ -298,6 +298,7 @@ class Api {
     bool skipDuplicate = false,
     bool replace = false, // changed file: replace the server copy (old one kept 30 days in .picloud-versions)
     int? mtime,
+    String? album, // also put it into this Pi Cloud album (made if missing)
     void Function(int sent, int total)? onProgress,
     bool Function()? cancelled,
   }) async {
@@ -328,6 +329,7 @@ class Api {
             'mkdirs': '1',
             if (replace) 'dup': 'replace' else if (skipDuplicate) 'dup': 'skip',
             if (mtime != null) 'mtime': '$mtime',
+            if (album != null && album.isNotEmpty) 'album': album,
           })
           ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: 'chunk'));
         try {

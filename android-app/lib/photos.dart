@@ -161,10 +161,14 @@ class _PhotosPageState extends State<PhotosPage> {
     final picked = await Navigator.push<List>(context,
         MaterialPageRoute(builder: (_) => MediaPicker(title: 'Upload to cloud', isOnCloud: BackupService.I.isDone)));
     if (picked == null || picked.isEmpty) return;
+    if (!mounted) return;
+    final album = await pickAlbumFor(context, picked.length);
+    if (album == null) return;   // cancelled
     final d = await BackupService.I.targetDrive();
     if (d == null) return;
-    final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a));
+    final jobs = await itemsFromAssets(picked.cast<AssetEntity>(), (a) => BackupService.I.folderFor(d, a), album: album.isEmpty ? null : album);
     UploadCenter.I.addFiles(jobs);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Uploading ${jobs.length}${album.isEmpty ? '' : ' into “$album”'} — see the upload bar')));
   }
 
   int get _nFilters => (device.isNotEmpty ? 1 : 0) + (when.isNotEmpty ? 1 : 0) + (allDrives ? 1 : 0);
@@ -479,6 +483,12 @@ class _PhotosPageState extends State<PhotosPage> {
                   isLabelVisible: _nFilters > 0, label: Text('$_nFilters'), backgroundColor: Brand.gold, textColor: Brand.navy,
                   child: const Icon(Icons.tune_rounded, color: Colors.white),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Upload photos (into an album)',
+                visualDensity: VisualDensity.compact,
+                onPressed: _uploadFromGallery,
+                icon: const Icon(Icons.add_photo_alternate_rounded, color: Colors.white),
               ),
               const ConnChip(),
               PopupMenuButton<String>(
@@ -945,4 +955,43 @@ String _takenLine(CloudItem it) {
   const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   final t = '${d.day} ${m[d.month - 1]} ${d.year}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
   return (it.device ?? '').isEmpty || it.device == 'Unknown' ? t : '$t · ${it.device}';
+}
+
+
+/// "Which album?" after picking photos: an existing album of yours, a new one, or none ('' = just back up, null = cancel)
+Future<String?> pickAlbumFor(BuildContext context, int n) async {
+  List<Map<String, dynamic>> albums = [];
+  try { albums = (await Albums.list()).where((a) => !'${a['id']}'.startsWith('auto-')).toList(); } catch (_) {}
+  if (!context.mounted) return null;
+  final ctl = TextEditingController();
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (c) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+      child: SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * .8),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), children: [
+            Text('Put the $n ${n == 1 ? 'item' : 'items'} in an album?', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: TextField(controller: ctl, decoration: const InputDecoration(labelText: 'New album name', border: OutlineInputBorder(), isDense: true),
+                  onSubmitted: (v) { if (v.trim().isNotEmpty) Navigator.pop(c, v.trim()); })),
+              const SizedBox(width: 8),
+              FilledButton(onPressed: () { if (ctl.text.trim().isNotEmpty) Navigator.pop(c, ctl.text.trim()); }, child: const Text('Create')),
+            ]),
+            if (albums.isNotEmpty) const Padding(padding: EdgeInsets.fromLTRB(0, 14, 0, 4), child: Text('Or add to an album', style: TextStyle(color: Colors.grey))),
+            for (final a in albums)
+              ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.photo_album_rounded), title: Text('${a['name']}'),
+                  subtitle: Text('${a['count'] ?? 0} items'), onTap: () => Navigator.pop(c, '${a['name']}')),
+            const Divider(),
+            ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.cloud_upload_rounded), title: const Text('No album — just back up'),
+                onTap: () => Navigator.pop(c, '')),
+          ]),
+        ),
+      ),
+    ),
+  );
 }

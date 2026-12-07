@@ -212,10 +212,12 @@ try {
         if (file_exists($dst)) {
             if (param('dup') === 'skip' && is_file($dst) && fsize($dst) == $size) {
                 unlink($part);
+                if (param('album') !== '') album_add_named($u, param('album'), $rel . '/' . $name);
                 json_out(['ok' => true, 'done' => true, 'name' => $name, 'skipped' => true]);
             }
             if (param('dup') === 'replace' && is_file($dst) && fsize($dst) == $size && (int)param('mtime') > 0 && abs(filemtime($dst) - (int)param('mtime')) <= 2) {
                 unlink($part);   // unchanged (same size and date): nothing to do
+                if (param('album') !== '') album_add_named($u, param('album'), $rel . '/' . $name);
                 json_out(['ok' => true, 'done' => true, 'name' => $name, 'skipped' => true]);
             }
             if (param('dup') === 'replace' && is_file($dst)) {
@@ -240,6 +242,7 @@ try {
         hist_add(['user' => $u['name'], 'kind' => (param('src') === 'backup' || stripos((string)$relDst, 'Camera Backup') !== false) ? 'backup' : 'upload',
                   'path' => $relDst, 'bytes' => $size, 'media' => media_kind($dst), 'ok' => 1,
                   'secs' => isset($actRec['started']) ? max(1, time() - (int)$actRec['started']) : round(max(0.05, microtime(true) - ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true))), 2)]);
+        if (param('album') !== '') album_add_named($u, param('album'), $relDst);   // "upload into an album"
         json_out(['ok' => true, 'done' => true, 'name' => basename($dst)]);
 
     case 'exists':
@@ -1325,6 +1328,7 @@ try {
         $x = $isNew ? [] : $users[$name];
         if ($pass !== '') { $x['hash'] = password_hash($pass, PASSWORD_DEFAULT); $x['gen'] = bin2hex(random_bytes(6)); }
         $x['home'] = clean_rel(param('home'));
+        if ($x['home'] === '' && !(param('admin') === '1' || param('admin') === 'true')) $x['home'] = $name;   // own folder, always
         $dl = param_list('drives');
         $names = array_map(function ($d) { return $d['name']; }, all_drives());
         $x['drives'] = array_values(array_filter($dl, function ($d) use ($names) { return in_array($d, $names, true); }));

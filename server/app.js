@@ -1547,6 +1547,62 @@ $('#phGrid').onclick = (e) => {
   const c = e.target.closest('.ph'); if (c) { vList = PH.items; vIndex = +c.dataset.i; showViewer(); return; }
   const a = e.target.closest('.al'); if (a) phAlbum(PH.albums.find(x => x.id === a.dataset.id));
 };
+// ---- Upload photos (into an album): pick photos or a whole folder → <backup drive>/Camera Backup/Web uploads/… by date taken
+let phUpAlbum = '';
+$('#phUp').onclick = async () => {
+  const own = PH.albums.filter(a => !String(a.id).startsWith('auto-'));
+  const r = await dialog(`<h3>Upload photos &amp; videos</h3>
+    <label class="small muted">Album</label>
+    <select id="upAlb"><option value="">No album — just back up</option>${own.map(a => `<option value="${esc(a.name)}">${esc(a.name)} (${a.count || 0})</option>`).join('')}<option value="__new">＋ New album…</option></select>
+    <input id="upNew" class="hidden" placeholder="New album name" maxlength="60">
+    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn" data-v="dir">A whole folder</button><button class="btn primary" data-v="ok">Choose photos</button></div>`,
+    { init: () => { $('#upAlb').onchange = () => $('#upNew').classList.toggle('hidden', $('#upAlb').value !== '__new'); } });
+  // dialog() resolves true for "ok", null for the others — read the choice before it closes
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#dlgCard [data-v]'); if (!b || !document.getElementById('upAlb')) return;
+  const v = $('#upAlb').value; phUpAlbum = v === '__new' ? $('#upNew').value.trim() : v;
+  if (b.dataset.v === 'ok') $('#phFiles').click();
+  if (b.dataset.v === 'dir') $('#phDir').click();
+}, true);
+$('#phFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; phUpload(f, phUpAlbum); };
+$('#phDir').onchange = (e) => {
+  const all = [...e.target.files], f = all.filter(x => /\.(jpe?g|png|heic|heif|gif|webp|dng|arw|mp4|mov|m4v|mkv|insv|insp)$/i.test(x.name));
+  const folder = all[0] && all[0].webkitRelativePath ? all[0].webkitRelativePath.split('/')[0] : '';
+  e.target.value = '';
+  phUpload(f, phUpAlbum || folder);   // a whole folder with no album chosen → an album with the folder's name
+};
+async function phUpload(files, album) {
+  if (!files.length) return;
+  let drive = '';
+  try { const k = await api('ios_keys', null, 'GET'); drive = k.drive; if (!drive) return toast(k.why || 'No drive to back up to'); } catch (er) { return toast(er.message); }
+  const tot = files.reduce((a, f) => a + f.size, 0); let done = 0, ok = 0, skip = 0, bad = 0;
+  const show = (t) => { $('#phShow').classList.remove('hidden'); $('#phShow').innerHTML = t; };
+  for (const f of files) {
+    show(`⬆ Uploading ${ok + skip + bad + 1} of ${files.length} · ${fmtSize(done)} of ${fmtSize(tot)}${album ? ' · into “' + esc(album) + '”' : ''}`);
+    try {
+      const id = ('web' + f.name + f.size + f.lastModified).replace(/[^A-Za-z0-9]/g, '').slice(0, 60) + f.size;
+      const path = drive + '/Camera Backup/.incoming';
+      let off = 0;
+      for (;;) {
+        const fd = new FormData();
+        fd.append('path', path); fd.append('name', f.name); fd.append('id', id); fd.append('offset', off); fd.append('size', f.size);
+        fd.append('mtime', Math.floor(f.lastModified / 1000)); fd.append('mkdirs', '1'); fd.append('dup', 'rename');
+        fd.append('file', f.slice(off, Math.min(f.size, off + chunk)), f.name);
+        let j;
+        try { j = await api('upload', fd); } catch (er) { if (er.status === 409 && er.data && er.data.received !== undefined) { off = er.data.received; continue; } throw er; }
+        if (j.done) { const p = await api('ios_place', { path: path + '/' + (j.name || f.name), device: 'Web uploads', album }); p.status === 'skipped' ? skip++ : ok++; break; }
+        off = j.received;
+      }
+    } catch (er) { bad++; }
+    done += f.size;
+  }
+  show(`✓ Uploaded ${ok}${skip ? `, ${skip} already there` : ''}${bad ? `, <b style="color:var(--danger)">${bad} failed</b>` : ''}${album ? ' · album “' + esc(album) + '”' : ''} <button class="btn sm" id="phAll">OK</button>`);
+  $('#phAll').onclick = () => { $('#phShow').classList.add('hidden'); };
+  toast(`Uploaded ${ok}${skip ? `, ${skip} already there` : ''}${bad ? `, ${bad} failed` : ''}${album ? ' · album “' + album + '”' : ''}`, 6000);
+  api('albums', null, 'GET').then(j => { PH.albums = j.albums || []; phNav(); }).catch(() => {});
+  phLoad(true);
+}
 function phAlbums() {
   PH.album = null; $('#phShow').classList.add('hidden');
   const list = PH.albums.filter(a => !PH.q || a.name.toLowerCase().includes(PH.q.toLowerCase()));
