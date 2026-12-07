@@ -236,6 +236,19 @@ function all_drives() {
 function user_drives($u) {
     $out = [];
     $allow = isset($u['drives']) && is_array($u['drives']) && $u['drives'] ? $u['drives'] : null;
+    // a user who is not an admin sees ONE drive: their own folder (named after them), on the drive the admin
+    // ticked for them — else the photo-backup drive — else the first one. No other drives, no USB disks.
+    if (empty($u['admin'])) {
+        $pick = null;
+        foreach (stored_drives() as $d) {
+            if ($allow !== null && !in_array($d['name'], $allow, true)) continue;
+            if ($pick === null || (!empty($d['backup']) && $allow === null)) $pick = $d;
+            if ($allow !== null) break;
+        }
+        if ($pick === null) return [];
+        $label = ucfirst($u['name']);
+        return [$label => ['name' => $label, 'real' => $pick['name']] + $pick];
+    }
     foreach (all_drives() as $d) {
         if ($allow !== null && !in_array($d['name'], $allow, true)) continue;
         $out[$d['name']] = $d;
@@ -1272,7 +1285,9 @@ function auto_albums($u) {
         $items = [];
         foreach (photo_roots($o) as $rel => $abs) {
             list($dn) = split_rel($rel);
-            $adminRel = $dn . '/' . clean_rel($x['home']) . substr($rel, strlen($dn));   // the same folder as the admin sees it
+            $ud = user_drives($o);
+            $realDn = $ud[$dn]['real'] ?? $dn;   // their one drive "Ali" is BIG1/ali for the admin
+            $adminRel = $realDn . '/' . clean_rel($x['home']) . substr($rel, strlen($dn));   // the same folder as the admin sees it
             if (!is_dir($abs)) continue;
             $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
                 RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);

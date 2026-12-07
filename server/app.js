@@ -1444,10 +1444,10 @@ function renderHome() {
         <div class="hd-sum"><div class="ring" style="--p:${p};--c:${col(p)}"><div>${p}%</div></div><div><b>${fmtSize(used)} of ${fmtSize(total)}</b><small class="muted">${seen.size} disk${seen.size === 1 ? '' : 's'} · ${drives.length} drive${drives.length === 1 ? '' : 's'}</small></div></div>
         ${driveRows}</div>
       <div class="hd-card hd-acts">
-        <a data-nav="perf"><span style="--c:#db2777">${svg('chart')}</span>Performance</a>
+        ${ME && ME.admin ? `<a data-nav="perf"><span style="--c:#db2777">${svg('chart')}</span>Performance</a>` : `<a data-nav="photos"><span style="--c:#db2777">${svg('image')}</span>Photos</a>`}
         <a data-nav="tv"><span style="--c:#7c3aed">${svg('tv')}</span>TV videos</a>
         <a data-nav="dups"><span style="--c:#d97706">${svg('dups')}</span>Duplicates</a>
-        <a data-nav="server"><span style="--c:#2563eb">${svg('server')}</span>Server</a>
+        ${ME && ME.admin ? `<a data-nav="server"><span style="--c:#2563eb">${svg('server')}</span>Server</a>` : `<a data-nav="shares"><span style="--c:#2563eb">${svg('link')}</span>Share links</a>`}
       </div>
     </div>
     <div class="hd-col">

@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.9.97">
+<link rel="stylesheet" href="style.css?v=1.9.98">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.9.97</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.9.98</span></p>
   </form>
 </section>
 
@@ -37,12 +37,12 @@
     <nav class="nav">
       <button class="nav-i active" data-nav="files"><i data-ic="folder"></i>Files</button>
       <button class="nav-i" data-m="photos" data-nav="photos"><i data-ic="image"></i>Photos</button>
-      <button class="nav-i" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
-      <button class="nav-i" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
+      <button class="nav-i admin-menu" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
+      <button class="nav-i admin-menu" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
       <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
       <button class="nav-i" data-m="dups" data-nav="dups"><i data-ic="dups"></i>Duplicates</button>
       <button class="nav-i admin-menu" data-m="gdrive" data-nav="gdrive"><i data-ic="cloud"></i>Google Drive</button>
-      <button class="nav-i" data-m="shares"><i data-ic="link"></i>Share links</button>
+      <button class="nav-i" data-m="shares" data-nav="shares"><i data-ic="link"></i>Share links</button>
     </nav>
 
     <div class="side-h">Drives</div>
@@ -78,8 +78,8 @@
       </div>
       <div id="menu" class="menu hidden">
         <button data-m="photos"><i data-ic="image"></i>Photos &amp; albums</button>
-        <button data-m="server"><i data-ic="server"></i>Server &amp; drives</button>
-        <button data-m="perf"><i data-ic="chart"></i>Performance</button>
+        <button data-m="server" class="admin-menu"><i data-ic="server"></i>Server &amp; drives</button>
+        <button data-m="perf" class="admin-menu"><i data-ic="chart"></i>Performance</button>
         <button data-m="tv"><i data-ic="tv"></i>TV videos</button>
         <button data-m="dups"><i data-ic="dups"></i>Find duplicates</button>
         <button data-m="gdrive" class="admin-menu"><i data-ic="cloud"></i>Google Drive import</button>
@@ -114,7 +114,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.97</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.98</span></span>
     </footer>
   </div>
 </section>
@@ -267,6 +267,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.9.97"></script>
+<script src="app.js?v=1.9.98"></script>
 </body>
 </html>
