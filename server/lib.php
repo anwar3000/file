@@ -1237,7 +1237,8 @@ function auto_albums($u) {
     $skip = '/^(\d{4}(-\d{2})?|photos|videos|dcim|camera backup|camera import|\.thumbnails|thumbnails|cache|\.trash.*)$/i';
     foreach (photo_roots($u) as $rel => $abs) {
         $isBackup = preg_match('#/(Camera (Backup|Import)|Photos)$#', $rel);   // the first folder is the phone / camera, not an album
-        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
+        if (!is_dir($abs)) continue;
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
         $it->setMaxDepth(8);
         foreach ($it as $f) {
@@ -1268,6 +1269,7 @@ function auto_albums($u) {
         foreach (photo_roots($o) as $rel => $abs) {
             list($dn) = split_rel($rel);
             $adminRel = $dn . '/' . clean_rel($x['home']) . substr($rel, strlen($dn));   // the same folder as the admin sees it
+            if (!is_dir($abs)) continue;
             $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
                 RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
             $it->setMaxDepth(8);
@@ -1295,7 +1297,7 @@ function photo_roots($u) {
         if ($only && !in_array($dn, $only, true)) continue;
         $base = drive_root($u, $d);
         foreach (['Photos', 'Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";   // Photos = the organised library
-        foreach (photo_found($dn, $base) as $r) $roots["$dn/$r"] = "$base/$r";
+        foreach (photo_found($dn, $base) as $r) if (is_dir("$base/$r")) $roots["$dn/$r"] = "$base/$r";   // (remembered list: the folder may be gone)
     }
     // other people's own folders (a user with "Own folder", e.g. BIG1/Ali): their phone backups are not in this timeline —
     // they come as an album "Ali's photos" (or in the timeline / not at all: Users → Their photos in my Photos)

@@ -77,116 +77,53 @@
 </section>
 
 <div id="app" class="hidden">
-  <!-- add to home screen hint -->
-  <section id="a2hs" class="card hidden">
-    <h2>📲 Put it on your home screen</h2>
-    <p>Tap <b>Share</b> <span style="font-size:18px">⎋</span> at the bottom of Safari → <b>Add to Home Screen</b>. It then opens like an app.</p>
-  </section>
-
-  <!-- what this page does, in three taps -->
-  <section class="card">
-    <h2>What do you want to do?</h2>
-    <button class="btn gold" data-go="secPick">📷 Back up some photos now</button>
-    <button class="btn" data-go="secAlbum">📚 Back up a whole album</button>
-    <button class="btn" data-go="secAuto">🌙 Back up every night by itself</button>
-  </section>
-
-  <!-- upload photos / an album -->
+  <!-- 1 · the only thing most people need -->
   <section class="card" id="secPick">
-    <h2>📷 Back up photos &amp; videos</h2>
-    <p>Pick photos or videos. Ones already sent from this iPhone are skipped.</p>
-    <p style="font-size:13px">Tip: Safari's picker has no “Select All” — in an album, touch the first photo and <b>slide your finger</b> across and down to tick many at once. For a whole album in one go use the Photos app <b>Select All → Share → Pi Cloud</b> (see “Shortcut” below, B).</p>
-    <label>This iPhone's name</label>
-    <input id="dev" placeholder="Anwar iPhone">
-    <label>Into an album (optional)</label>
-    <input id="alb" list="albs" placeholder="e.g. Baku trip — empty: just back up">
+    <h2>Back up photos &amp; videos</h2>
+    <label>Album name <span class="muted">(optional)</span></label>
+    <input id="alb" list="albs" placeholder="e.g. Baku trip">
     <datalist id="albs"></datalist>
-    <p class="muted" id="dest" style="font-size:13px"></p>
-    <label class="btn gold" for="pick" id="pickBtn">＋ Choose photos &amp; videos</label>
+    <label class="btn gold" for="pick" id="pickBtn">📷 Choose photos &amp; videos</label>
     <input id="pick" type="file" multiple accept="image/*,video/*" class="hidden">
+    <p style="font-size:13px">To pick many: open the album in the picker, touch the first photo and <b>slide your finger</b> over the rest.</p>
     <div id="run" class="hidden">
       <div class="prog"><i id="bar"></i></div>
       <div id="now" class="muted" style="font-size:13.5px"></div>
-      <div class="stats"><div><b id="sOk">0</b><span>backed up</span></div><div><b id="sSkip">0</b><span>already there</span></div><div><b id="sBad">0</b><span>failed</span></div></div>
+      <div class="stats"><div><b id="sOk">0</b><span>sent</span></div><div><b id="sSkip">0</b><span>already there</span></div><div><b id="sBad">0</b><span>failed</span></div></div>
       <button class="btn" id="stop">Stop</button>
-      <p style="font-size:13px">Keep this page open and the iPhone unlocked until it finishes — iPhone stops web pages in the background.</p>
+      <p style="font-size:13px">Keep this screen open until it says Done.</p>
     </div>
     <div class="log" id="log"></div>
   </section>
 
-  <!-- automatic -->
-  <section class="card" id="secAuto">
-    <h2>🌙 Back up every night by itself</h2>
-    <p>iPhone does not let any web page read your photos by itself. The <b>Shortcuts</b> app can: once set up, it sends new photos and videos to Pi Cloud every night while charging — no taps needed.</p>
-    <div id="keys"></div>
-    <button class="btn" id="newKey">Make the upload key for this iPhone</button>
-    <div id="keyBox" class="hidden">
-      <p>Your upload key (it can only upload — not read or delete). <b>Copy it now</b>, it is shown once:</p>
-      <div class="key" id="keyTxt"></div>
-      <button class="btn small" id="copyKey">Copy key</button>
-    </div>
-    <details id="howto">
-      <summary>Set up the Shortcut (5 minutes, once)</summary>
+  <!-- 2 · whole albums from the Photos app, and every night: Shortcuts (set up once) -->
+  <section class="card" id="secMore">
+    <details id="more">
+      <summary>📚 Whole album from the Photos app · 🌙 every night by itself</summary>
+      <p>The iPhone Photos app can <b>Select All</b> and send to Pi Cloud with a small Shortcut. Set it up once:</p>
       <ol>
-        <li>Open <b>Shortcuts</b> → <b>＋</b> → name it <b>Pi Cloud backup</b>.</li>
-        <li>Add <b>Find Photos</b>. Tap <i>Add Filter</i> → <b>Date Added</b> · <b>is in the last</b> · <b>2 days</b>. (Photos and videos both come.)</li>
-        <li>Add <b>Repeat with Each</b> (it uses the photos found).</li>
-        <li>Inside the repeat add <b>Get Contents of URL</b>. Paste this address, then tap at its end and insert the variable <b>Repeat Item → Name</b>:
-          <div class="key" id="putUrl">…</div><button class="btn small" data-copy="putUrl">Copy address</button>
-          <br>Tap <b>Show More</b>: Method <b>PUT</b> · Request Body <b>File</b> · File: <b>Repeat Item</b>.</li>
-        <li>Run it once with ▶︎. Allow access to Photos and to the server when asked.</li>
-        <li><b>Automation</b> tab → <b>＋</b> → <b>Charger</b> → <i>Is Connected</i> → <b>Run Immediately</b> → pick <b>Pi Cloud backup</b>. (Or <b>Time of Day</b> 2:00 AM, daily.)</li>
+        <li>Tap <b>Copy setup link</b> below.</li>
+        <li>Open <b>Shortcuts</b> → <b>＋</b> → name it <b>Pi Cloud</b>.</li>
+        <li>Tap ⓘ → turn on <b>Show in Share Sheet</b>.</li>
+        <li>Add action <b>Repeat with Each</b> (Shortcut Input).</li>
+        <li>Inside it add <b>Get Contents of URL</b>: paste, and at the end add <b>Repeat Item</b> → <b>Name</b>. Tap <i>Show More</i>: <b>PUT</b>, Request Body <b>File</b>, <b>Repeat Item</b>. Done.</li>
       </ol>
-      <p style="font-size:13px">At home it uses the home address (fast, videos of any size). Away from home use <a id="pubLink" style="color:var(--blue)" href="#">the internet address</a> instead — videos over 100 MB only go at home.
-        Photos already on Pi Cloud are skipped, so the 2-day window is safe.</p>
+      <button class="btn gold" id="copyLink">Copy setup link</button>
+      <p style="font-size:13px"><b>Use it:</b> Photos → album → <b>Select</b> → <b>Select All</b> → Share → <b>Pi Cloud</b>.</p>
+      <p style="font-size:13px"><b>Every night:</b> Shortcuts → Automation → ＋ → <b>Charger</b> · Is Connected → Run Immediately → New shortcut: <b>Find Photos</b> (Date Added in the last 2 days) → <b>Repeat with Each</b> → the same <b>Get Contents of URL</b>.</p>
+      <div id="keys" style="margin-top:10px"></div>
     </details>
-  </section>
-
-  <!-- Shortcuts to send everything, one album, or a few photos you pick -->
-  <section class="card" id="secAlbum">
-    <h2>📚 A whole album (or everything)</h2>
-    <p>For big jobs (a whole album, or the whole iPhone) a Shortcut is best: it keeps going even with the screen off. Make the upload key above first.</p>
-    <label>Pi Cloud album to put them in (optional)</label>
-    <input id="scAlb" placeholder="e.g. Baku trip — empty: just back up">
-    <div class="key" id="albUrl">…</div><button class="btn small" data-copy="albUrl">Copy address</button>
-    <details>
-      <summary>A — one album (e.g. “Baku trip” on the iPhone)</summary>
-      <ol>
-        <li>Shortcuts → <b>＋</b> → name it <b>Pi Cloud · Baku trip</b>.</li>
-        <li>Add <b>Find Photos</b> → <i>Add Filter</i> → <b>Album</b> · <b>is</b> · pick the album.</li>
-        <li>Add <b>Repeat with Each</b>.</li>
-        <li>Inside: <b>Get Contents of URL</b> → paste the address above, tap its end, insert <b>Repeat Item → Name</b>. Show More: Method <b>PUT</b> · Request Body <b>File</b> · <b>Repeat Item</b>.</li>
-        <li>▶︎ Run. One shortcut per album — duplicate it (long-press → Duplicate) and change the album for the next one.</li>
-      </ol>
-    </details>
-    <details>
-      <summary>B — a whole album from the Photos app (Select All → Share)</summary>
-      <ol>
-        <li>New shortcut <b>Pi Cloud</b>. Tap ⓘ (bottom) → turn on <b>Show in Share Sheet</b>. At the top it now says <i>Receive Images and Media from Share Sheet</i> — keep that.</li>
-        <li>Add <b>Repeat with Each</b> → it uses <b>Shortcut Input</b>.</li>
-        <li>Inside: <b>Get Contents of URL</b> → paste the address above, insert <b>Repeat Item → Name</b> at its end. Show More: <b>PUT</b> · Request Body <b>File</b> · <b>Repeat Item</b>.</li>
-        <li><b>Use it:</b> Photos app → <b>Albums</b> → open the album → <b>Select</b> → <b>Select All</b> (top left) → <b>Share</b> → scroll down → <b>Pi Cloud</b>.</li>
-      </ol>
-      <p style="font-size:13px">Works for any album or any photos you select. Very big albums (thousands) can be too much for the share sheet — then use A for that album.</p>
-    </details>
-    <details>
-      <summary>C — everything on the iPhone (first full backup)</summary>
-      <ol>
-        <li>New shortcut <b>Pi Cloud · everything</b>.</li>
-        <li><b>Find Photos</b> with no filter · Sort by <b>Creation Date</b> · Oldest First · no limit.</li>
-        <li><b>Repeat with Each</b> → <b>Get Contents of URL</b> as in A (leave the album empty above).</li>
-        <li>Run it at home on Wi-Fi with the iPhone charging. Thousands of photos take hours; if it stops, just run it again — what is already on Pi Cloud is skipped.</li>
-      </ol>
-    </details>
-    <p style="font-size:13px">Photos keep their date: they go to Camera Backup / your iPhone / Photos or Videos / month taken, and into the Pi Cloud album when you typed one.</p>
   </section>
 
   <section class="card">
-    <div class="row"><div style="flex:1"><b id="whoName"></b><br><span class="muted" style="font-size:13px" id="whoSub"></span></div>
+    <div class="row"><div style="flex:1"><b id="whoName"></b><br><span class="muted" style="font-size:12.5px" id="dest"></span></div>
       <button class="btn small" id="out">Sign out</button></div>
+    <label>This iPhone's name</label>
+    <input id="dev" placeholder="Anwar iPhone">
+    <p id="a2hs" class="hidden" style="font-size:13px">Tip: Safari → Share → <b>Add to Home Screen</b> to open it like an app.</p>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.93</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.94</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -223,12 +160,11 @@ async function show() {
     $('#ver').textContent = me.version || $('#ver').textContent;
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
     $('#who').textContent = 'Signed in as ' + me.user;
-    $('#whoName').textContent = me.user; $('#whoSub').textContent = 'Backups go to the drive marked for photo backup';
+    $('#whoName').textContent = 'Signed in as ' + me.user;
     const k = await api('ios_keys', null, 'GET');
     drive = k.drive || '';
     info.lan = k.lan; info.pub = k.pub;
     renderKeys(k.keys);
-    setUrls();
     dest();
     api('albums', null, 'GET').then(j => { $('#albs').innerHTML = (j.albums || []).filter(a => !String(a.id).startsWith('auto-')).map(a => `<option value="${esc(a.name)}">`).join(''); }).catch(() => {});
   } catch (e) { if (!token) return; toast(e.message); }
@@ -246,10 +182,9 @@ $('#lp').onkeydown = (e) => { if (e.key === 'Enter') $('#lgo').click(); };
 
 // ---- this iPhone's name (the folder: Camera Backup / <name>)
 $('#dev').value = localStorage.getItem('pc_dev') || 'iPhone';
-$('#scAlb').oninput = () => setUrls();
-$('#dev').oninput = () => { localStorage.setItem('pc_dev', $('#dev').value.trim() || 'iPhone'); dest(); setUrls(); };
+$('#dev').oninput = () => { localStorage.setItem('pc_dev', $('#dev').value.trim() || 'iPhone'); dest(); };
 function devName() { return ($('#dev').value.trim() || 'iPhone').replace(/[\/\\]/g, '-'); }
-function dest() { $('#dest').textContent = drive ? `Goes to ${drive} / Camera Backup / ${devName()} / Photos or Videos / month taken` : ''; }
+function dest() { $('#dest').textContent = drive ? `Saved in ${drive} / Camera Backup / ${devName()}` : ''; }
 
 // ---- already sent from this iPhone (name + size + date), so a second pick of the same album only sends what is new
 function sentSet() { try { return new Set(JSON.parse(localStorage.getItem('pc_sent') || '[]')); } catch (e) { return new Set(); } }
@@ -320,40 +255,26 @@ async function sendOne(f, dev, album, onProg) {
   }
 }
 
-// ---- automatic: upload key + the Shortcut's address
-function setUrls(key) {
-  // the key made on this iPhone is kept here, so the addresses below always have it
-  const k = key || $('#putUrl').dataset.key || localStorage.getItem('pc_upkey') || 'MAKE-THE-KEY-FIRST';
-  $('#putUrl').dataset.key = k;
-  const base = (info.lan || location.origin);
-  $('#putUrl').textContent = `${base}/api.php?action=ios_put&plain=1&key=${k}&name=`;
-  const al = $('#scAlb').value.trim();
-  $('#albUrl').textContent = `${base}/api.php?action=ios_put&plain=1&key=${k}${al ? '&album=' + encodeURIComponent(al) : ''}&name=`;
-  $('#pubLink').onclick = (e) => { e.preventDefault(); $('#putUrl').textContent = `${info.pub || location.origin}/api.php?action=ios_put&plain=1&key=${k}&name=`; toast('Address changed to the internet one'); };
-}
+// ---- Shortcuts: one link with the upload key already in it (made the first time, kept on this iPhone)
+function linkFor(k) { return `${info.lan || location.origin}/api.php?action=ios_put&plain=1&key=${k}&name=`; }
 function renderKeys(keys) {
-  $('#keys').innerHTML = keys.length ? '<p>Upload keys:</p>' + keys.map(k => `<div class="row" style="margin:4px 0"><span class="pill">${esc(k.device || 'iPhone')}</span>
-    <span class="muted" style="font-size:12.5px;flex:1">${k.count || 0} sent${k.last ? ' · last ' + new Date(k.last * 1000).toLocaleString() : ' · not used yet'}</span>
+  $('#keys').innerHTML = keys.length ? '<p style="font-size:13px">Shortcuts using Pi Cloud:</p>' + keys.map(k => `<div class="row" style="margin:4px 0"><span class="pill">${esc(k.device || 'iPhone')}</span>
+    <span class="muted" style="font-size:12.5px;flex:1">${k.count || 0} sent${k.last ? ' · last ' + new Date(k.last * 1000).toLocaleDateString() : ''}</span>
     <button class="copy" data-del="${esc(k.id)}">Remove</button></div>`).join('') : '';
 }
 $('#keys').onclick = async (e) => {
   const b = e.target.closest('[data-del]'); if (!b) return;
-  if (!confirm('Remove this upload key? The Shortcut that uses it stops working.')) return;
-  try { await api('ios_key_del', { id: b.dataset.del }); const k = await api('ios_keys', null, 'GET'); renderKeys(k.keys); toast('Key removed'); } catch (er) { toast(er.message); }
+  if (!confirm('Remove? The Shortcut using it stops working.')) return;
+  try { await api('ios_key_del', { id: b.dataset.del }); localStorage.removeItem('pc_upkey'); const k = await api('ios_keys', null, 'GET'); renderKeys(k.keys); toast('Removed'); } catch (er) { toast(er.message); }
 };
-$('#newKey').onclick = async () => {
+$('#copyLink').onclick = async () => {
   try {
-    const j = await api('ios_key_new', { device: devName() });
-    $('#keyTxt').textContent = j.key; $('#keyBox').classList.remove('hidden');
-    localStorage.setItem('pc_upkey', j.key);
-    setUrls(j.key);
-    const k = await api('ios_keys', null, 'GET'); renderKeys(k.keys);
-    toast('Key made — it is already in the address below');
+    let k = localStorage.getItem('pc_upkey');
+    if (!k) { k = (await api('ios_key_new', { device: devName() })).key; localStorage.setItem('pc_upkey', k); api('ios_keys', null, 'GET').then(j => renderKeys(j.keys)).catch(() => {}); }
+    copy(linkFor(k));
   } catch (e) { toast(e.message); }
 };
-function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied'), () => toast('Select and copy it by hand')); }
-$('#copyKey').onclick = () => copy($('#keyTxt').textContent);
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (b) copy($('#' + b.dataset.copy).textContent); });
+function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Copied — now paste it in Shortcuts'), () => prompt('Copy this:', t)); }
 
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (!b) return;
   const sec = document.getElementById(b.dataset.go); sec.scrollIntoView({ behavior: 'smooth' });
