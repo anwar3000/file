@@ -14,6 +14,7 @@ if ! command -v php >/dev/null 2>&1 || ! command -v apache2 >/dev/null 2>&1; the
   apt-get install -y apache2 php libapache2-mod-php php-cli php-curl php-json 2>/dev/null || apt-get install -y apache2 php libapache2-mod-php php-cli php-curl
 fi
 apt-get install -y cron curl >/dev/null 2>&1 || true
+apt-get install -y libimage-exiftool-perl >/dev/null 2>&1 || true   # iPhone HEIC photos: the date they were taken
 # Thumbnails (gd, exif), folder zip download (zip), video thumbnails (ffmpeg)
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 apt-get install -y php${PHPV}-gd php${PHPV}-zip php${PHPV}-mbstring ffmpeg || apt-get install -y php-gd php-zip php-mbstring ffmpeg || true

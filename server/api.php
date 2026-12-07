@@ -1114,6 +1114,75 @@ try {
         $drives[] = ['name' => $name, 'path' => $tgt, 'backup' => false];
         save_drives($drives);
         json_out(['ok' => true, 'path' => $tgt]);
+    // ================= iPhone: web app uploads + Shortcuts automation =================
+    case 'ios_keys':
+        $u = require_user();
+        $out = [];
+        foreach ($u['upkeys'] ?? [] as $kh => $k) $out[] = ['id' => substr($kh, 0, 10), 'device' => $k['device'] ?? '', 'created' => $k['created'] ?? 0, 'last' => $k['last'] ?? 0, 'count' => $k['count'] ?? 0];
+        json_out(['keys' => $out, 'drive' => backup_drive_of($u), 'lan' => 'http://' . (explode(' ', trim((string)@shell_exec('hostname -I 2>/dev/null')))[0] ?: ($_SERVER['SERVER_ADDR'] ?? '')) . ':4046',
+                  'pub' => 'https://' . ($_SERVER['HTTP_HOST'] ?? '')]);
+    case 'ios_key_new':
+        // an upload-only key for the iPhone Shortcut (shown once; the phone never needs the password)
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $dev = trim(preg_replace('/[\/\\\\\x00-\x1f]/', '-', (string)param('device'))) ?: 'iPhone';
+        $key = 'pc_' . bin2hex(random_bytes(20));
+        $users = load_users();
+        $users[$u['name']]['upkeys'][hash('sha256', $key)] = ['device' => mb_substr($dev, 0, 40), 'created' => time()];
+        save_json('users.json', $users);
+        json_out(['key' => $key, 'device' => $dev]);
+    case 'ios_key_del':
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $users = load_users(); $id = (string)param('id');
+        foreach (array_keys($users[$u['name']]['upkeys'] ?? []) as $kh) if ($id !== '' && strpos($kh, $id) === 0) unset($users[$u['name']]['upkeys'][$kh]);
+        save_json('users.json', $users);
+        json_out(['ok' => true]);
+    case 'ios_have':
+        // already backed up? (name + size, any month folder of this device) — the Shortcut skips it then
+        $u = ios_key_user(param('key') ?: ($_SERVER['HTTP_X_PICLOUD_KEY'] ?? ''));
+        if (!$u) { $u = require_user(); $u['_dev'] = param('device') ?: 'iPhone'; }
+        $dn = backup_drive_of($u); $name = clean_name(param('name')); $size = (float)param('size');
+        $have = false;
+        if ($dn !== null && $name !== '') {
+            $base = abs_path($u, $dn . '/Camera Backup/' . $u['_dev']);
+            foreach (glob($base . '/*/*/' . str_replace(['*', '?', '['], ['\*', '\?', '\['], $name)) ?: [] as $f) if (!$size || fsize($f) == $size) { $have = true; break; }
+        }
+        if (param('plain') === '1') { header('Content-Type: text/plain'); echo $have ? 'yes' : 'no'; exit; }
+        json_out(['have' => $have]);
+    case 'ios_put':
+        // one photo / video from the iPhone Shortcut: the file is the request body (PUT or POST), the key in the address
+        $u = ios_key_user(param('key') ?: ($_SERVER['HTTP_X_PICLOUD_KEY'] ?? ''));
+        if (!$u) fail('Upload key not valid — make a new one in the iPhone page', 401);
+        @set_time_limit(0);
+        $tmp = SYS_DIR . '/tmp/ios-' . bin2hex(random_bytes(6));
+        if (!is_dir(dirname($tmp))) @mkdir(dirname($tmp), 0770, true);
+        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {   // sent as a form
+            move_uploaded_file($_FILES['file']['tmp_name'], $tmp);
+            $name = param('name') ?: $_FILES['file']['name'];
+        } else {
+            $in = fopen('php://input', 'rb'); $out = fopen($tmp, 'wb');
+            stream_copy_to_stream($in, $out); fclose($in); fclose($out);
+            $name = param('name');
+        }
+        if (!is_file($tmp) || fsize($tmp) == 0) { @unlink($tmp); fail('Empty file', 400); }
+        list($st, $rel) = ios_file_in($u, $tmp, $name, $u['_dev'], (string)param('date'));
+        if (param('album') !== '') album_add_named($u, param('album'), $rel);
+        $users = load_users(); $k = &$users[$u['name']]['upkeys'][$u['_kh']];
+        $k['last'] = time(); $k['count'] = ($k['count'] ?? 0) + ($st === 'saved' ? 1 : 0); unset($k);
+        save_json('users.json', $users);
+        if (param('plain') === '1') { header('Content-Type: text/plain'); echo $st; exit; }
+        json_out(['ok' => true, 'status' => $st, 'path' => $rel]);
+    case 'ios_place':
+        // the iPhone web app uploaded a file (chunked) into a staging folder: file it by the date it was taken
+        $u = require_user();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $src = abs_path($u, clean_rel(param('path')));
+        if (!is_file($src) || strpos(clean_rel(param('path')), '/Camera Backup/.incoming/') === false) fail('Not found', 404);
+        list($st, $rel) = ios_file_in($u, $src, basename($src), (string)param('device'), (string)param('date'));
+        if (param('album') !== '') album_add_named($u, param('album'), $rel);
+        json_out(['ok' => true, 'status' => $st, 'path' => $rel]);
+
     case 'top':
         // the programs using the processor / memory right now, grouped (Immich, Jellyfin, Pi Cloud jobs …)
         require_admin();

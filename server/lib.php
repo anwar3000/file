@@ -2718,3 +2718,79 @@ function proc_top() {
     usort($apps, function ($a, $b) { return $b['cpu'] <=> $a['cpu'] ?: $b['mem'] <=> $a['mem']; });
     return ['cores' => $cores, 'apps' => array_slice($apps, 0, 25), 'time' => time()];
 }
+
+// ================= iPhone: upload keys (for the Shortcuts automation) and filing a photo into Camera Backup =================
+/** the user's photo-backup drive: the one marked for backup, else the first drive that works */
+function backup_drive_of($u) {
+    $first = null;
+    foreach (user_drives($u) as $dn => $d) {
+        if (!empty($d['usb']) || drive_unmounted($d)) continue;
+        if (!empty($d['backup'])) return $dn;
+        if ($first === null) $first = $dn;
+    }
+    return $first;
+}
+/** a key that only uploads (no password on the phone): kept as a hash, shown once */
+function ios_key_user($key) {
+    $key = trim((string)$key);
+    if (strlen($key) < 20) return null;
+    $h = hash('sha256', $key);
+    foreach (load_users() as $n => $x) foreach ($x['upkeys'] ?? [] as $kh => $info) if (hash_equals($kh, $h)) { $u = user_record($n); $u['_dev'] = $info['device'] ?? 'iPhone'; $u['_kh'] = $kh; return $u; }
+    return null;
+}
+/** when was it taken: the date the phone sent, else EXIF / video tags, else now */
+function ios_taken($abs, $name, $hint) {
+    if ($hint !== '' && ($t = strtotime($hint)) && $t > 315532800 && $t <= time() + 86400) return $t;
+    $t = taken_of($abs, $name, (int)@filemtime($abs));
+    if ($t && $t > 315532800 && abs($t - (int)@filemtime($abs)) > 5) return $t;
+    if (is_executable('/usr/bin/exiftool')) {   // HEIC
+        $o = trim((string)@shell_exec('/usr/bin/exiftool -s3 -d %s -DateTimeOriginal -CreateDate ' . escapeshellarg($abs) . ' 2>/dev/null'));
+        foreach (explode("\n", $o) as $l) if (ctype_digit(trim($l)) && (int)$l > 315532800) return (int)$l;
+    }
+    return $t ?: time();
+}
+/** put an uploaded file into <backup drive>/Camera Backup/<device>/Photos|Videos/YYYY-MM (same layout as the Android app).
+ *  Same name and size already there → it is dropped (already backed up). Returns [status, rel path] */
+function ios_file_in($u, $tmp, $name, $device, $hint = '') {
+    $name = clean_name($name);
+    // the Shortcut may send "IMG_1234" without the ending: tell it from the file itself
+    if (pathinfo($name, PATHINFO_EXTENSION) === '' || $name === '.') {
+        $mt = function_exists('mime_content_type') ? (string)@mime_content_type($tmp) : '';
+        $ext = ['image/heic' => 'HEIC', 'image/heif' => 'HEIC', 'image/jpeg' => 'JPG', 'image/png' => 'PNG', 'image/gif' => 'GIF', 'image/webp' => 'WEBP',
+                'video/quicktime' => 'MOV', 'video/mp4' => 'MP4', 'video/x-m4v' => 'M4V'][$mt] ?? (strpos($mt, 'video/') === 0 ? 'MOV' : 'JPG');
+        $base = trim($name, '. ') !== '' ? trim($name, '. ') : 'IMG-' . date('Ymd-His');
+        $name = $base . '.' . $ext;
+    }
+    $dn = backup_drive_of($u);
+    if ($dn === null) { @unlink($tmp); fail('No drive to back up to', 500); }
+    $t = ios_taken($tmp, $name, $hint);
+    $kind = media_kind($name) === 'video' ? 'Videos' : 'Photos';
+    $device = trim(preg_replace('/[\/\\\\\x00-\x1f]/', '-', $device)) ?: 'iPhone';
+    $rel = $dn . '/Camera Backup/' . $device . '/' . $kind . '/' . date('Y-m', $t);
+    $dir = abs_path($u, $rel);
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) { @unlink($tmp); fail('Could not create ' . $rel, 500); }
+    $size = fsize($tmp);
+    $dst = $dir . '/' . $name;
+    if (is_file($dst) && fsize($dst) == $size) { @unlink($tmp); return ['skipped', $rel . '/' . $name]; }
+    if (file_exists($dst)) {   // same name, different photo (iPhone names repeat after IMG_9999)
+        $pi = pathinfo($name); $i = 2;
+        do { $n2 = $pi['filename'] . " ($i)" . (isset($pi['extension']) ? '.' . $pi['extension'] : ''); $i++; } while (file_exists("$dir/$n2") && !(is_file("$dir/$n2") && fsize("$dir/$n2") == $size));
+        if (is_file("$dir/$n2")) { @unlink($tmp); return ['skipped', "$rel/$n2"]; }
+        $name = $n2; $dst = "$dir/$n2";
+    }
+    if (!@rename($tmp, $dst)) { if (!@copy($tmp, $dst)) { @unlink($tmp); fail('Could not save the file', 500); } @unlink($tmp); }
+    @chmod($dst, 0664); @touch($dst, $t);
+    @touch(SYS_DIR . '/autoalbums/.stale');
+    if (function_exists('hist_add')) hist_add(['kind' => 'backup', 'user' => $u['name'], 'files' => 1, 'bytes' => $size, 'photos' => $kind === 'Photos' ? 1 : 0, 'videos' => $kind === 'Videos' ? 1 : 0, 'src' => $device]);
+    return ['saved', $rel . '/' . $name];
+}
+/** add a file to the user's album of that name (made if missing) */
+function album_add_named($u, $album, $rel) {
+    $album = trim((string)$album);
+    if ($album === '' || mb_strlen($album) > 60) return;
+    $list = albums_of($u); $i = null;
+    foreach ($list as $k => $a) if (mb_strtolower($a['name']) === mb_strtolower($album)) $i = $k;
+    if ($i === null) { $list[] = ['id' => b64url(random_bytes(6)), 'name' => $album, 'items' => [], 'cover' => '', 'created' => time()]; $i = count($list) - 1; }
+    if (!in_array($rel, $list[$i]['items'], true)) $list[$i]['items'][] = $rel;
+    albums_put($u, $list);
+}
