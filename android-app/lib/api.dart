@@ -131,6 +131,8 @@ class Api {
   }
 
   String url(String rel) => '$base/$rel';
+  /// links for other people: always the internet address (the home address only works at home)
+  String publicUrl(String rel) => '${server.isNotEmpty ? server : base}/$rel';
   Uri _u(String action, [Map<String, String>? q]) =>
       Uri.parse('$base/api.php').replace(queryParameters: {'action': action, ...?q});
   Map<String, String> get _h => {if (token.isNotEmpty) 'Authorization': 'Bearer $token'};
@@ -257,7 +259,7 @@ class Api {
 
   Future<String> shareLink(String path) async {
     final j = await post('share_create', {'path': path});
-    return url(j['url']);
+    return publicUrl('${j['url']}');
   }
 
   Future<String> downloadUrl(String path) async {

@@ -10,6 +10,7 @@ import 'liveload.dart';
 import 'localdrive.dart';
 import 'main.dart' show signOut;
 import 'perf.dart';
+import 'sharelinks.dart';
 import 'settings.dart';
 import 'theme.dart';
 import 'usbdisks.dart' show UsbActions;
@@ -309,6 +310,8 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
             child: Text('Plug in a USB drive, SD card or camera — it appears at the top.', style: TextStyle(fontSize: 11, color: Colors.grey)),
           ),
         _section('App'),
+        _item(icon: Icons.link_rounded, color: Colors.indigo, label: 'Share links', sub: 'Shared by link · copy, send, remove',
+            onTap: () => _push(() => const ShareLinksScreen())),
         _item(icon: Icons.settings_rounded, color: Colors.teal, label: 'Settings', sub: 'Server, connection, update, disks…',
             onTap: () => _push(() => const SettingsScreen())),
         const SizedBox(height: 8),
