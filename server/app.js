@@ -827,9 +827,13 @@ async function userDialog(u) {
     <div class="muted small">Drives this user can see (none ticked = all):</div>
     ${drives.map(d => `<label class="chk"><input type="checkbox" class="usDrv" value="${esc(d.name)}" ${u && u.drives.includes(d.name) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')}
     <label class="chk"><input type="checkbox" id="usAdmin" ${u && u.admin ? 'checked' : ''}> Admin (can manage drives &amp; users)</label>
+    <div class="muted small">Their phone's photos in my Photos (needs an own folder):</div>
+    <select id="usPhotos"><option value="album" ${!u || (u.photos || 'album') === 'album' ? 'selected' : ''}>As an album with their name (not in my timeline)</option>
+      <option value="timeline" ${u && u.photos === 'timeline' ? 'selected' : ''}>Mixed into my timeline</option>
+      <option value="hidden" ${u && u.photos === 'hidden' ? 'selected' : ''}>Don't show</option></select>
     <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Save</button></div>`,
     { value: () => ({ name: u ? u.name : $('#usName').value.trim(), pass: $('#usPass').value, home: $('#usHome').value.trim(),
-        drives: [...document.querySelectorAll('.usDrv:checked')].map(x => x.value), admin: $('#usAdmin').checked ? '1' : '0' }) });
+        drives: [...document.querySelectorAll('.usDrv:checked')].map(x => x.value), admin: $('#usAdmin').checked ? '1' : '0', photos: $('#usPhotos').value }) });
   if (!r) return;
   try { await api('user_save', r); toast('User saved'); loadUsers(); } catch (e) { toast(e.message); }
 }

@@ -16,7 +16,7 @@ import 'perf.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.87';
+const kAppVersion = '1.9.88';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -494,6 +494,7 @@ class _ServerScreenState extends State<ServerScreen> {
     final home = TextEditingController(text: u?['home'] ?? '');
     final drives = <String>{...((u?['drives'] as List?)?.cast<String>() ?? [])};
     bool admin = u?['admin'] == true;
+    String photos = '${u?['photos'] ?? 'album'}';
     final allDrives = ((st?['drives'] as List?) ?? []).map((d) => d['name'] as String).toList();
     final res = await showDialog<bool>(
       context: context,
@@ -515,6 +516,11 @@ class _ServerScreenState extends State<ServerScreen> {
                 ),
               SwitchListTile(contentPadding: EdgeInsets.zero, value: admin, onChanged: (v) => set(() => admin = v),
                   title: const Text('Admin'), subtitle: const Text('Can manage drives and users')),
+              const SizedBox(height: 8),
+              const Text('Their phone\'s photos in my Photos', style: TextStyle(color: Colors.grey)),
+              const Text('Needs an own folder (e.g. their name). Their backups go there.', style: TextStyle(color: Colors.grey, fontSize: 11.5)),
+              for (final (v, t) in const [('album', 'As an album with their name — not in my timeline'), ('timeline', 'Mixed into my timeline'), ('hidden', 'Don\'t show')])
+                RadioListTile<String>(contentPadding: EdgeInsets.zero, dense: true, value: v, groupValue: photos, title: Text(t), onChanged: (x) => set(() => photos = x!)),
             ]),
           ),
           actions: [
@@ -526,7 +532,7 @@ class _ServerScreenState extends State<ServerScreen> {
     );
     if (res != true) return;
     try {
-      await Api.I.userSave({'name': name.text.trim(), 'pass': pass.text, 'home': home.text.trim(), 'drives': drives.toList(), 'admin': admin ? '1' : '0'});
+      await Api.I.userSave({'name': name.text.trim(), 'pass': pass.text, 'home': home.text.trim(), 'drives': drives.toList(), 'admin': admin ? '1' : '0', 'photos': photos});
       _toast('User saved');
       _load(full: true);
     } catch (e) {

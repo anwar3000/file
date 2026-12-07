@@ -1235,7 +1235,7 @@ try {
         $out = [];
         foreach (load_users() as $n => $x) {
             $out[] = ['name' => $n, 'home' => isset($x['home']) ? $x['home'] : '', 'admin' => !empty($x['admin']),
-                      'drives' => !empty($x['drives']) ? $x['drives'] : []];
+                      'drives' => !empty($x['drives']) ? $x['drives'] : [], 'photos' => $x['photos'] ?? 'album'];
         }
         json_out(['users' => $out]);
 
@@ -1254,6 +1254,8 @@ try {
         $dl = param_list('drives');
         $names = array_map(function ($d) { return $d['name']; }, all_drives());
         $x['drives'] = array_values(array_filter($dl, function ($d) use ($names) { return in_array($d, $names, true); }));
+        // their phone's photos in the admins' Photos: as an album (default) / in the timeline / not at all
+        if (in_array(param('photos'), ['album', 'timeline', 'hidden'], true)) { $x['photos'] = param('photos'); @touch(SYS_DIR . '/autoalbums/.stale'); }
         $adm = param('admin') === '1' || param('admin') === 'true';
         if ($name === $me['name'] && !$adm) fail('You cannot remove your own admin rights');
         $x['admin'] = $adm;

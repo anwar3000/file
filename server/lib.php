@@ -1260,6 +1260,25 @@ function auto_albums($u) {
         }
     }
     foreach ($out as $k => $a) if (count($a['items']) < 2) unset($out[$k]);   // a single stray photo is not an album
+    // each family member / user with an own folder: their phone's photos and videos as one album "<name>'s photos"
+    if (empty($u['home'])) foreach (load_users() as $n => $x) {
+        if ($n === $u['name'] || empty($x['home']) || in_array($x['photos'] ?? 'album', ['timeline', 'hidden'], true)) continue;
+        $o = user_record($n); if (!$o) continue;
+        $items = [];
+        foreach (photo_roots($o) as $rel => $abs) {
+            list($dn) = split_rel($rel);
+            $adminRel = $dn . '/' . clean_rel($x['home']) . substr($rel, strlen($dn));   // the same folder as the admin sees it
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($abs, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
+            $it->setMaxDepth(8);
+            foreach ($it as $f) {
+                if (!$f->isFile() || media_kind($f->getFilename()) === '' || strpos($f->getPathname(), '/Duplicates (review)/') !== false) continue;
+                $items[$adminRel . '/' . substr($f->getPathname(), strlen($abs) + 1)] = $f->getMTime();
+                if (count($items) >= 50000) break 2;
+            }
+        }
+        if ($items) $out['user:' . mb_strtolower($n)] = ['name' => ucfirst($n) . "'s photos", 'items' => $items, 'user' => $n];
+    }
     if (!is_dir(dirname($cf))) @mkdir(dirname($cf), 0775, true);
     @file_put_contents($cf, json_encode($out), LOCK_EX);
     return $out;
@@ -1278,6 +1297,12 @@ function photo_roots($u) {
         foreach (['Photos', 'Camera Backup', 'Camera Import'] as $f) if (is_dir("$base/$f")) $roots["$dn/$f"] = "$base/$f";   // Photos = the organised library
         foreach (photo_found($dn, $base) as $r) $roots["$dn/$r"] = "$base/$r";
     }
+    // other people's own folders (a user with "Own folder", e.g. BIG1/Ali): their phone backups are not in this timeline —
+    // they come as an album "Ali's photos" (or in the timeline / not at all: Users → Their photos in my Photos)
+    foreach (other_user_homes($u) as $pfx => $how) {
+        if ($how === 'timeline') continue;
+        foreach (array_keys($roots) as $r) if (strpos($r . '/', $pfx . '/') === 0) unset($roots[$r]);
+    }
     foreach ($mine as $r) { if ($only && !in_array(explode('/', $r)[0], $only, true)) continue; $a = resolve($u, $r); if ($a !== null && is_dir($a)) $roots[$r] = $a; }
     // a folder inside another one is already covered
     ksort($roots);
@@ -1285,6 +1310,18 @@ function photo_roots($u) {
     foreach ($roots as $r => $a) {
         foreach ($out as $r2 => $_) if (strpos($r . '/', $r2 . '/') === 0) continue 2;
         $out[$r] = $a;
+    }
+    return $out;
+}
+/** for a user who sees whole drives: the own folders of the other users, as "Drive/home" => album | timeline | hidden */
+function other_user_homes($u) {
+    if (!empty($u['home'])) return [];
+    $out = [];
+    $drives = user_drives($u);
+    foreach (load_users() as $n => $x) {
+        if ($n === $u['name'] || empty($x['home'])) continue;
+        $how = in_array($x['photos'] ?? '', ['album', 'timeline', 'hidden'], true) ? $x['photos'] : 'album';
+        foreach ($drives as $dn => $_) $out[$dn . '/' . clean_rel($x['home'])] = $how;
     }
     return $out;
 }
