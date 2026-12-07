@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.9.94">
+<link rel="stylesheet" href="style.css?v=1.9.95">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.9.94</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.9.95</span></p>
   </form>
 </section>
 
@@ -55,7 +55,7 @@
       </div>
       <div class="themes" id="themes" title="Colour theme"><button data-th="auto">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div>
       <a class="side-link" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk"><i data-ic="phone"></i>Android app</a>
-      <a class="side-link" href="iphone/"><i data-ic="phone"></i>iPhone web app</a>
+      <a class="side-link ios-only hidden" href="iphone/" id="iosLink"><i data-ic="phone"></i>Back up this iPhone</a>
       <div class="side-user">
         <div class="avatar" id="avatar">?</div>
         <div class="who"><b id="whoName"></b><small id="whoRole"></small></div>
@@ -114,7 +114,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.94</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.95</span></span>
     </footer>
   </div>
 </section>
@@ -264,6 +264,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.9.94"></script>
+<script src="app.js?v=1.9.95"></script>
 </body>
 </html>

@@ -3,6 +3,10 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 const API = 'api.php';
+// On an iPhone / iPad the simple backup page opens first (it has a link back here: "Open full Pi Cloud")
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (IS_IOS && !localStorage.getItem('pc_full') && !location.hash) { location.replace('iphone/'); return; }
+if (IS_IOS) document.addEventListener('DOMContentLoaded', () => { const l = document.getElementById('iosLink'); if (l) { l.classList.remove('hidden'); l.onclick = () => localStorage.removeItem('pc_full'); } });
 let token = localStorage.getItem('pc_token') || '';
 let cwd = '';
 let items = [];

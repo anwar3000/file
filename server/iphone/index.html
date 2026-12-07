@@ -118,12 +118,13 @@
   <section class="card">
     <div class="row"><div style="flex:1"><b id="whoName"></b><br><span class="muted" style="font-size:12.5px" id="dest"></span></div>
       <button class="btn small" id="out">Sign out</button></div>
+    <a class="btn" href="../" id="full">🗂 Open full Pi Cloud (files, photos, albums)</a>
     <label>This iPhone's name</label>
     <input id="dev" placeholder="Anwar iPhone">
     <p id="a2hs" class="hidden" style="font-size:13px">Tip: Safari → Share → <b>Add to Home Screen</b> to open it like an app.</p>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.94</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.95</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -150,6 +151,7 @@ async function api(action, data, method) {
   return j;
 }
 function signOut() { token = ''; localStorage.removeItem('pc_token'); show(); }
+$('#full').onclick = () => localStorage.setItem('pc_full', '1');
 $('#out').onclick = () => { if (confirm('Sign out of Pi Cloud on this iPhone?')) signOut(); };
 
 async function show() {
