@@ -123,12 +123,52 @@
     </details>
   </section>
 
+  <!-- Shortcuts to send everything, one album, or a few photos you pick -->
+  <section class="card">
+    <h2>📚 Shortcut: send all photos or one album</h2>
+    <p>For big jobs (a whole album, or the whole iPhone) a Shortcut is best: it keeps going even with the screen off. Make the upload key above first.</p>
+    <label>Pi Cloud album to put them in (optional)</label>
+    <input id="scAlb" placeholder="e.g. Baku trip — empty: just back up">
+    <div class="key" id="albUrl">…</div><button class="btn small" data-copy="albUrl">Copy address</button>
+    <details>
+      <summary>A — one album (e.g. “Baku trip” on the iPhone)</summary>
+      <ol>
+        <li>Shortcuts → <b>＋</b> → name it <b>Pi Cloud · Baku trip</b>.</li>
+        <li>Add <b>Find Photos</b> → <i>Add Filter</i> → <b>Album</b> · <b>is</b> · pick the album.</li>
+        <li>Add <b>Repeat with Each</b>.</li>
+        <li>Inside: <b>Get Contents of URL</b> → paste the address above, tap its end, insert <b>Repeat Item → Name</b>. Show More: Method <b>PUT</b> · Request Body <b>File</b> · <b>Repeat Item</b>.</li>
+        <li>▶︎ Run. One shortcut per album — duplicate it (long-press → Duplicate) and change the album for the next one.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>B — choose the photos each time (any album, select all)</summary>
+      <ol>
+        <li>New shortcut <b>Pi Cloud · pick photos</b>.</li>
+        <li>Add <b>Select Photos</b> → Show More → <b>Select Multiple</b> on.</li>
+        <li><b>Repeat with Each</b> → <b>Get Contents of URL</b> as in A.</li>
+        <li>When it runs: open <b>Albums</b> in the picker, pick the album, tap <b>Select</b> and slide over the photos you want → Add.</li>
+        <li>Add it to the share sheet: shortcut ⓘ → <b>Show in Share Sheet</b>. Then in Photos: select photos → Share → <b>Pi Cloud · pick photos</b>.
+          (For share-sheet use, put <b>Shortcut Input</b> instead of “Select Photos”.)</li>
+      </ol>
+    </details>
+    <details>
+      <summary>C — everything on the iPhone (first full backup)</summary>
+      <ol>
+        <li>New shortcut <b>Pi Cloud · everything</b>.</li>
+        <li><b>Find Photos</b> with no filter · Sort by <b>Creation Date</b> · Oldest First · no limit.</li>
+        <li><b>Repeat with Each</b> → <b>Get Contents of URL</b> as in A (leave the album empty above).</li>
+        <li>Run it at home on Wi-Fi with the iPhone charging. Thousands of photos take hours; if it stops, just run it again — what is already on Pi Cloud is skipped.</li>
+      </ol>
+    </details>
+    <p style="font-size:13px">Photos keep their date: they go to Camera Backup / your iPhone / Photos or Videos / month taken, and into the Pi Cloud album when you typed one.</p>
+  </section>
+
   <section class="card">
     <div class="row"><div style="flex:1"><b id="whoName"></b><br><span class="muted" style="font-size:13px" id="whoSub"></span></div>
       <button class="btn small" id="out">Sign out</button></div>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.90</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.91</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -170,7 +210,7 @@ async function show() {
     drive = k.drive || '';
     info.lan = k.lan; info.pub = k.pub;
     renderKeys(k.keys);
-    setUrls('KEY');
+    setUrls();
     dest();
     api('albums', null, 'GET').then(j => { $('#albs').innerHTML = (j.albums || []).filter(a => !String(a.id).startsWith('auto-')).map(a => `<option value="${esc(a.name)}">`).join(''); }).catch(() => {});
   } catch (e) { if (!token) return; toast(e.message); }
@@ -188,6 +228,7 @@ $('#lp').onkeydown = (e) => { if (e.key === 'Enter') $('#lgo').click(); };
 
 // ---- this iPhone's name (the folder: Camera Backup / <name>)
 $('#dev').value = localStorage.getItem('pc_dev') || 'iPhone';
+$('#scAlb').oninput = () => setUrls();
 $('#dev').oninput = () => { localStorage.setItem('pc_dev', $('#dev').value.trim() || 'iPhone'); dest(); setUrls(); };
 function devName() { return ($('#dev').value.trim() || 'iPhone').replace(/[\/\\]/g, '-'); }
 function dest() { $('#dest').textContent = drive ? `Goes to ${drive} / Camera Backup / ${devName()} / Photos or Videos / month taken` : ''; }
@@ -263,10 +304,13 @@ async function sendOne(f, dev, album, onProg) {
 
 // ---- automatic: upload key + the Shortcut's address
 function setUrls(key) {
-  const k = key || $('#putUrl').dataset.key || 'YOUR-KEY';
+  // the key made on this iPhone is kept here, so the addresses below always have it
+  const k = key || $('#putUrl').dataset.key || localStorage.getItem('pc_upkey') || 'MAKE-THE-KEY-FIRST';
   $('#putUrl').dataset.key = k;
   const base = (info.lan || location.origin);
   $('#putUrl').textContent = `${base}/api.php?action=ios_put&plain=1&key=${k}&name=`;
+  const al = $('#scAlb').value.trim();
+  $('#albUrl').textContent = `${base}/api.php?action=ios_put&plain=1&key=${k}${al ? '&album=' + encodeURIComponent(al) : ''}&name=`;
   $('#pubLink').onclick = (e) => { e.preventDefault(); $('#putUrl').textContent = `${info.pub || location.origin}/api.php?action=ios_put&plain=1&key=${k}&name=`; toast('Address changed to the internet one'); };
 }
 function renderKeys(keys) {
@@ -283,6 +327,7 @@ $('#newKey').onclick = async () => {
   try {
     const j = await api('ios_key_new', { device: devName() });
     $('#keyTxt').textContent = j.key; $('#keyBox').classList.remove('hidden');
+    localStorage.setItem('pc_upkey', j.key);
     setUrls(j.key);
     const k = await api('ios_keys', null, 'GET'); renderKeys(k.keys);
     toast('Key made — it is already in the address below');
