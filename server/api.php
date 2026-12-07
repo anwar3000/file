@@ -1114,6 +1114,10 @@ try {
         $drives[] = ['name' => $name, 'path' => $tgt, 'backup' => false];
         save_drives($drives);
         json_out(['ok' => true, 'path' => $tgt]);
+    case 'top':
+        // the programs using the processor / memory right now, grouped (Immich, Jellyfin, Pi Cloud jobs …)
+        require_admin();
+        json_out(proc_top());
     case 'disk_release':
         // a fixed drive's disk that Pi Cloud no longer uses → stop mounting it at start-up, so it can be formatted
         require_admin();

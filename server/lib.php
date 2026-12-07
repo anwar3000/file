@@ -2677,3 +2677,44 @@ function immich_sync_library($u) {
     immich_api('POST', '/libraries/' . $lib['id'] . '/scan', new stdClass());
     return ['id' => $lib['id'], 'paths' => $paths];
 }
+
+// ================= What is using the processor: running programs, grouped into the apps you know =================
+function proc_app($user, $cmd) {
+    $c = strtolower($cmd);
+    $rules = [
+        ['/taken\.php/', 'Pi Cloud · reading photo dates'], ['/import\.php/', 'Pi Cloud · copying / import'], ['/props\.php/', 'Pi Cloud · counting files (Properties)'],
+        ['/organize\.php/', 'Pi Cloud · organising the library'], ['/fpscan\.php/', 'Pi Cloud · finding duplicates'], ['/places\.php/', 'Pi Cloud · finding places'],
+        ['/reels\.php/', 'Pi Cloud · making a reel'], ['/gdrive_cron|rclone/', 'Pi Cloud · Google Drive import'], ['/tvsync\.php|minidlna/', 'TV (DLNA)'],
+        ['/jellyfin/', 'Jellyfin (videos for TV)'],
+        ['/immich|machine.learning|immich_ml|gunicorn.*app\.main/', 'Immich (photos app)'],
+        ['/^postgres|postgres:/', 'Immich · database'], ['/redis|valkey/', 'Immich · cache'],
+        ['/ffmpeg|ffprobe|vipsthumbnail|heif-convert|convert |magick|exiftool/', 'Pi Cloud · making previews'],
+        ['/apache2|httpd|php-fpm/', 'Pi Cloud · web server (Apache)'], ['/cloudflared/', 'Cloudflare tunnel'], ['/smbd|nmbd/', 'Windows share (SMB)'],
+        ['/dockerd|containerd/', 'Docker'], ['/sshd/', 'SSH'], ['/^\[?(kworker|ksoftirqd|kswapd|migration|rcu_|jbd2|irq\/|kthreadd|systemd|journald|udevd|exfat|ntfs|usb-storage)/', 'System (Linux)'],
+    ];
+    foreach ($rules as $r) if (preg_match($r[0], $c)) return $r[1];
+    $b = basename(strtok($cmd, ' ') ?: $cmd);
+    return $b !== '' ? $b : $cmd;
+}
+function proc_top() {
+    $cores = 0; foreach (explode("\n", read_file_trim('/proc/cpuinfo')) as $l) if (strpos($l, 'processor') === 0) $cores++;
+    $cores = max(1, $cores);
+    $out = (string)@shell_exec('top -b -n 2 -d 1 -c -w 512 -o %CPU 2>/dev/null');
+    $blocks = preg_split('/^top - /m', $out);
+    $last = end($blocks);
+    $apps = []; $head = false;
+    foreach (explode("\n", (string)$last) as $line) {
+        if (!$head) { if (preg_match('/^\s*PID\s+USER/', $line)) $head = true; continue; }
+        if (!preg_match('/^\s*(\d+)\s+(\S+)\s+\S+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S\s+([\d.,]+)\s+([\d.,]+)\s+\S+\s+(.+)$/', $line, $m)) continue;
+        $cpu = (float)str_replace(',', '.', $m[4]); $rss = $m[3];
+        $kb = preg_match('/^([\d.]+)([mgt]?)$/i', $rss, $x) ? (float)$x[1] * ['' => 1, 'm' => 1024, 'g' => 1048576, 't' => 1073741824][strtolower($x[2])] : 0;
+        $name = proc_app($m[2], $m[6]);
+        if (!isset($apps[$name])) $apps[$name] = ['name' => $name, 'cpu' => 0, 'mem' => 0, 'n' => 0, 'top' => []];
+        $apps[$name]['cpu'] += $cpu; $apps[$name]['mem'] += $kb * 1024; $apps[$name]['n']++;
+        if ($cpu > 0 && count($apps[$name]['top']) < 3) $apps[$name]['top'][] = ['pid' => (int)$m[1], 'user' => $m[2], 'cpu' => round($cpu / $cores, 1), 'cmd' => mb_substr($m[6], 0, 160)];
+    }
+    foreach ($apps as &$a) { $a['cpu'] = round($a['cpu'] / $cores, 1); $a['mem'] = (int)$a['mem']; } unset($a);
+    $apps = array_values($apps);
+    usort($apps, function ($a, $b) { return $b['cpu'] <=> $a['cpu'] ?: $b['mem'] <=> $a['mem']; });
+    return ['cores' => $cores, 'apps' => array_slice($apps, 0, 25), 'time' => time()];
+}

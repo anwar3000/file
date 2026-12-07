@@ -13,10 +13,11 @@ import 'computers.dart';
 import 'sync.dart';
 import 'usbdisks.dart';
 import 'perf.dart';
+import 'topapps.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.9.88';
+const kAppVersion = '1.9.89';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.
@@ -79,7 +80,10 @@ class _ServerScreenState extends State<ServerScreen> {
 
   // ---------- UI helpers ----------
 
-  Widget _card(String label, String value, double? p, String sub, IconData ic, List<Color> g) => Container(
+  Widget _card(String label, String value, double? p, String sub, IconData ic, List<Color> g, {VoidCallback? onTap}) => onTap == null
+      ? _cardBox(label, value, p, sub, ic, g)
+      : GestureDetector(onTap: onTap, child: _cardBox('$label ›', value, p, sub, ic, g));
+  Widget _cardBox(String label, String value, double? p, String sub, IconData ic, List<Color> g) => Container(
         margin: const EdgeInsets.all(3),
         padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
         decoration: BoxDecoration(
@@ -309,7 +313,8 @@ class _ServerScreenState extends State<ServerScreen> {
     final mem = s['mem'] as Map<String, dynamic>;
     final memP = _pct(mem['used'], mem['total']);
     return [
-      _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores', Icons.memory_rounded, const [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+      _card('CPU', cpu == null ? '–' : '${cpu.toStringAsFixed(0)}%', cpu ?? 0, '$cores cores', Icons.memory_rounded, const [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+          onTap: () => showTopApps(context, 'cpu')),
       _card('Load', load[0].toStringAsFixed(2), (load[0] / cores * 100).clamp(0.0, 100.0).toDouble(), load.map((e) => e.toStringAsFixed(2)).join(' / '),
           Icons.speed_rounded, const [Color(0xFF06B6D4), Color(0xFF3B82F6)]),
       _card('Temp', temp == null ? '–' : '${temp.toStringAsFixed(1)} °C', temp == null ? 0 : (temp / tLim['max']! * 100).clamp(0, 100).toDouble(),
@@ -317,7 +322,8 @@ class _ServerScreenState extends State<ServerScreen> {
           temp != null && temp >= tLim['max']! ? const [Color(0xFFF59E0B), Color(0xFFEF4444)]
               : temp != null && temp >= tLim['hot']! ? const [Color(0xFFF59E0B), Color(0xFFF97316)] : const [Color(0xFF10B981), Color(0xFF059669)]),
       _card('RAM', '${memP.toStringAsFixed(0)}%', memP, '${fmtSize(mem['used'])} of ${fmtSize(mem['total'])}', Icons.developer_board_rounded,
-          const [Color(0xFFEC4899), Color(0xFF8B5CF6)]),
+          const [Color(0xFFEC4899), Color(0xFF8B5CF6)],
+          onTap: () => showTopApps(context, 'mem')),
     ];
   }
 

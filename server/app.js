@@ -489,6 +489,28 @@ function tWord(t) {
   return t >= TLIM.max ? '🔥 At the limit — it slows itself down' : t >= TLIM.hot ? 'Hot — normal at full load' : t >= TLIM.warm ? 'Warm — busy' : 'Cool';
 }
 function tBar(t) { const p = t === null ? 0 : Math.min(100, Math.round(t / TLIM.max * 100)); return `<div class="meter ${t >= TLIM.max ? 'bad' : t >= TLIM.hot ? 'warn' : ''}"><i style="width:${p}%"></i></div>`; }
+// ---- what is using the processor / memory (click the CPU or Memory card)
+$('#cards').addEventListener('click', (e) => { const c = e.target.closest('[data-top]'); if (c) showTop(c.dataset.top); });
+async function showTop(by) {
+  let timer, sort = by || 'cpu';
+  const draw = async () => {
+    const box = document.getElementById('topList'); if (!box) { clearInterval(timer); return; }
+    let j; try { j = await api('top', null, 'GET'); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+    const apps = j.apps.slice().sort((a, b) => sort === 'mem' ? b.mem - a.mem : b.cpu - a.cpu || b.mem - a.mem).slice(0, 15);
+    const maxMem = Math.max(1, ...apps.map(a => a.mem));
+    box.innerHTML = apps.map(a => `<div class="tp"><div class="tph"><b>${esc(a.name)}</b><span>${a.cpu.toFixed(1)}% CPU · ${fmtSize(a.mem)}${a.n > 1 ? ` · ${a.n} parts` : ''}</span></div>
+      <div class="meter ${a.cpu >= 50 ? 'bad' : a.cpu >= 20 ? 'warn' : ''}"><i style="width:${sort === 'mem' ? Math.round(a.mem / maxMem * 100) : Math.min(100, a.cpu)}%"></i></div>
+      ${a.top.length ? `<details><summary class="muted small">details</summary>${a.top.map(t => `<div class="small mono">${t.pid} · ${esc(t.user)} · ${t.cpu}% · ${esc(t.cmd)}</div>`).join('')}</details>` : ''}</div>`).join('')
+      + `<p class="muted small">% of the whole processor (${j.cores} threads) · refreshes every 3 s</p>`;
+  };
+  dialog(`<h3>What is using the ${sort === 'mem' ? 'memory' : 'processor'}</h3>
+    <div class="phkinds" style="background:var(--card);margin-bottom:10px"><button data-ts="cpu" class="${sort === 'cpu' ? 'on' : ''}">By CPU</button><button data-ts="mem" class="${sort === 'mem' ? 'on' : ''}">By memory</button></div>
+    <div id="topList" class="toplist"><p class="muted">Measuring for a second…</p></div>
+    <div class="acts"><button class="btn" data-v="no">Close</button></div>`, { init: () => {
+      $('#dlgCard').querySelectorAll('[data-ts]').forEach(b => b.onclick = () => { sort = b.dataset.ts; $('#dlgCard').querySelectorAll('[data-ts]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
+    } }).then(() => clearInterval(timer));
+  draw(); timer = setInterval(draw, 3000);
+}
 async function pollLoad() {
   let j; try { j = await api('load', null, 'GET'); } catch (e) { return; }
   setTLim(j.tlim);
@@ -738,10 +760,10 @@ async function loadStatus(full) {
   const loadP = Math.round(st.load[0] / st.cores * 100);
   const t = st.temp; setTLim(st.tlim);
   $('#cards').innerHTML = `
-    <div class="cardx"><div class="lbl">CPU</div><div class="val">${st.cpu === null ? '–' : st.cpu + '%'}</div>${bar(st.cpu || 0)}<div class="sub">${st.cores} cores</div></div>
+    <div class="cardx tap" data-top="cpu" title="See what is using it"><div class="lbl">CPU ›</div><div class="val">${st.cpu === null ? '–' : st.cpu + '%'}</div>${bar(st.cpu || 0)}<div class="sub">${st.cores} cores</div></div>
     <div class="cardx"><div class="lbl">Load (1 / 5 / 15 min)</div><div class="val">${st.load[0]}</div>${bar(Math.min(100, loadP))}<div class="sub">${st.load.join(' / ')}</div></div>
     <div class="cardx"><div class="lbl">Temperature</div><div class="val">${t === null ? '–' : t + ' °C'}</div>${tBar(t)}<div class="sub">${tWord(t)}${t !== null ? ` · limit ${TLIM.max} °C` : ''}</div></div>
-    <div class="cardx"><div class="lbl">Memory</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
+    <div class="cardx tap" data-top="mem" title="See what is using it"><div class="lbl">Memory ›</div><div class="val">${memP}%</div>${bar(memP)}<div class="sub">${fmtSize(st.mem.used)} of ${fmtSize(st.mem.total)}</div></div>
     <div class="cardx"><div class="lbl">Uptime</div><div class="val">${fmtUp(st.uptime)}</div><div class="sub">${esc(st.model)}</div></div>`;
   $('#srvInfo').innerHTML = (st.missing && st.missing.length ? '<div class="card2" style="color:#b45309"><b>⚠ Server check</b><br>' + st.missing.map(esc).join('<br>') + '</div>' : '') + esc(`${st.os} · PHP ${st.php}${st.throttled && st.throttled !== 'throttled=0x0' ? ' · ⚠ Pi power/heat throttling: ' + st.throttled : ''} · Pi Cloud v${ME.version || ''} · refreshes every 5 s`);
   $('#impCard').innerHTML = importCard(st.import);

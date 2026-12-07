@@ -500,3 +500,11 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .phalb .al small{color:var(--muted)}
 .phmore{text-align:center;padding:20px;color:var(--muted)}
 @media (max-width:900px){.phwrap{flex-direction:column}.phnav{position:static;width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.phnav.closed .pnbody{display:none}.phq{max-width:none}.phead{flex-wrap:wrap}}
+
+.cardx.tap{cursor:pointer}.cardx.tap:hover{transform:translateY(-2px)}
+.toplist{max-height:60vh;overflow:auto;overflow-x:hidden}
+#dlgCard .phkinds button:not(.on){color:var(--muted)}
+.tp{padding:8px 0;border-bottom:1px solid var(--line)}
+.tph{display:flex;justify-content:space-between;gap:10px;margin-bottom:5px}
+.tph{flex-wrap:wrap}.tph span{color:var(--muted);font-size:12.5px}
+.mono{font-family:ui-monospace,monospace;word-break:break-all;opacity:.8}
