@@ -56,6 +56,16 @@
 <body>
 <header><img src="../logo.png" alt=""><div><b>Pi Cloud</b><small id="who">for iPhone</small></div></header>
 
+<!-- opened on a computer: this page is for the iPhone -->
+<section id="desk" class="card hidden" style="text-align:center">
+  <h2>Open this on your iPhone</h2>
+  <p>This page backs up an iPhone's photos to Pi Cloud. Point the iPhone camera at the code, or type the address in Safari on the iPhone:</p>
+  <div id="qr" style="background:#fff;display:inline-block;padding:12px;border-radius:14px;margin:12px auto"></div>
+  <div class="key" id="deskUrl" style="text-align:center"></div>
+  <p style="font-size:13px;margin-top:12px">On the iPhone: open it → sign in → Share → <b>Add to Home Screen</b>.</p>
+  <button class="btn" id="deskGo">Show the page here anyway</button>
+</section>
+
 <!-- sign in -->
 <section id="login" class="card hidden">
   <h2>Sign in</h2>
@@ -73,9 +83,17 @@
     <p>Tap <b>Share</b> <span style="font-size:18px">⎋</span> at the bottom of Safari → <b>Add to Home Screen</b>. It then opens like an app.</p>
   </section>
 
-  <!-- upload photos / an album -->
+  <!-- what this page does, in three taps -->
   <section class="card">
-    <h2>Back up photos &amp; videos</h2>
+    <h2>What do you want to do?</h2>
+    <button class="btn gold" data-go="secPick">📷 Back up some photos now</button>
+    <button class="btn" data-go="secAlbum">📚 Back up a whole album</button>
+    <button class="btn" data-go="secAuto">🌙 Back up every night by itself</button>
+  </section>
+
+  <!-- upload photos / an album -->
+  <section class="card" id="secPick">
+    <h2>📷 Back up photos &amp; videos</h2>
     <p>Pick photos or videos. Ones already sent from this iPhone are skipped.</p>
     <p style="font-size:13px">Tip: Safari's picker has no “Select All” — in an album, touch the first photo and <b>slide your finger</b> across and down to tick many at once. For a whole album in one go use the Photos app <b>Select All → Share → Pi Cloud</b> (see “Shortcut” below, B).</p>
     <label>This iPhone's name</label>
@@ -97,8 +115,8 @@
   </section>
 
   <!-- automatic -->
-  <section class="card">
-    <h2>⚡ Automatic backup</h2>
+  <section class="card" id="secAuto">
+    <h2>🌙 Back up every night by itself</h2>
     <p>iPhone does not let any web page read your photos by itself. The <b>Shortcuts</b> app can: once set up, it sends new photos and videos to Pi Cloud every night while charging — no taps needed.</p>
     <div id="keys"></div>
     <button class="btn" id="newKey">Make the upload key for this iPhone</button>
@@ -107,7 +125,7 @@
       <div class="key" id="keyTxt"></div>
       <button class="btn small" id="copyKey">Copy key</button>
     </div>
-    <details id="howto" open>
+    <details id="howto">
       <summary>Set up the Shortcut (5 minutes, once)</summary>
       <ol>
         <li>Open <b>Shortcuts</b> → <b>＋</b> → name it <b>Pi Cloud backup</b>.</li>
@@ -125,8 +143,8 @@
   </section>
 
   <!-- Shortcuts to send everything, one album, or a few photos you pick -->
-  <section class="card">
-    <h2>📚 Shortcut: send all photos or one album</h2>
+  <section class="card" id="secAlbum">
+    <h2>📚 A whole album (or everything)</h2>
     <p>For big jobs (a whole album, or the whole iPhone) a Shortcut is best: it keeps going even with the screen off. Make the upload key above first.</p>
     <label>Pi Cloud album to put them in (optional)</label>
     <input id="scAlb" placeholder="e.g. Baku trip — empty: just back up">
@@ -141,7 +159,7 @@
         <li>▶︎ Run. One shortcut per album — duplicate it (long-press → Duplicate) and change the album for the next one.</li>
       </ol>
     </details>
-    <details open>
+    <details>
       <summary>B — a whole album from the Photos app (Select All → Share)</summary>
       <ol>
         <li>New shortcut <b>Pi Cloud</b>. Tap ⓘ (bottom) → turn on <b>Show in Share Sheet</b>. At the top it now says <i>Receive Images and Media from Share Sheet</i> — keep that.</li>
@@ -168,7 +186,7 @@
       <button class="btn small" id="out">Sign out</button></div>
   </section>
 </div>
-<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.91</span></div>
+<div class="foot">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.92</span></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -337,7 +355,22 @@ function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Pro
 $('#copyKey').onclick = () => copy($('#keyTxt').textContent);
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-copy]'); if (b) copy($('#' + b.dataset.copy).textContent); });
 
-show();
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (!b) return;
+  const sec = document.getElementById(b.dataset.go); sec.scrollIntoView({ behavior: 'smooth' });
+  sec.querySelectorAll('details').forEach((d, i) => { if (i === 0 && b.dataset.go !== 'secPick') d.open = true; }); });
+
+// on a computer: show where to open it instead of the iPhone page
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (!isIOS && !sessionStorage.getItem('pc_here')) {
+  const url = location.origin + location.pathname;
+  $('#desk').classList.remove('hidden'); $('#deskUrl').textContent = url;
+  const sc = document.createElement('script');
+  sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+  sc.onload = () => { try { new QRCode($('#qr'), { text: url, width: 200, height: 200 }); } catch (e) { $('#qr').classList.add('hidden'); } };
+  sc.onerror = () => $('#qr').classList.add('hidden');
+  document.head.appendChild(sc);
+  $('#deskGo').onclick = () => { sessionStorage.setItem('pc_here', '1'); $('#desk').classList.add('hidden'); show(); };
+} else show();
 })();
 </script>
 </body>
