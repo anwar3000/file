@@ -76,7 +76,8 @@
   <!-- upload photos / an album -->
   <section class="card">
     <h2>Back up photos &amp; videos</h2>
-    <p>Pick photos, videos or a whole album. Ones already sent from this iPhone are skipped.</p>
+    <p>Pick photos or videos. Ones already sent from this iPhone are skipped.</p>
+    <p style="font-size:13px">Tip: Safari's picker has no “Select All” — in an album, touch the first photo and <b>slide your finger</b> across and down to tick many at once. For a whole album in one go use the Photos app <b>Select All → Share → Pi Cloud</b> (see “Shortcut” below, B).</p>
     <label>This iPhone's name</label>
     <input id="dev" placeholder="Anwar iPhone">
     <label>Into an album (optional)</label>
@@ -140,16 +141,15 @@
         <li>▶︎ Run. One shortcut per album — duplicate it (long-press → Duplicate) and change the album for the next one.</li>
       </ol>
     </details>
-    <details>
-      <summary>B — choose the photos each time (any album, select all)</summary>
+    <details open>
+      <summary>B — a whole album from the Photos app (Select All → Share)</summary>
       <ol>
-        <li>New shortcut <b>Pi Cloud · pick photos</b>.</li>
-        <li>Add <b>Select Photos</b> → Show More → <b>Select Multiple</b> on.</li>
-        <li><b>Repeat with Each</b> → <b>Get Contents of URL</b> as in A.</li>
-        <li>When it runs: open <b>Albums</b> in the picker, pick the album, tap <b>Select</b> and slide over the photos you want → Add.</li>
-        <li>Add it to the share sheet: shortcut ⓘ → <b>Show in Share Sheet</b>. Then in Photos: select photos → Share → <b>Pi Cloud · pick photos</b>.
-          (For share-sheet use, put <b>Shortcut Input</b> instead of “Select Photos”.)</li>
+        <li>New shortcut <b>Pi Cloud</b>. Tap ⓘ (bottom) → turn on <b>Show in Share Sheet</b>. At the top it now says <i>Receive Images and Media from Share Sheet</i> — keep that.</li>
+        <li>Add <b>Repeat with Each</b> → it uses <b>Shortcut Input</b>.</li>
+        <li>Inside: <b>Get Contents of URL</b> → paste the address above, insert <b>Repeat Item → Name</b> at its end. Show More: <b>PUT</b> · Request Body <b>File</b> · <b>Repeat Item</b>.</li>
+        <li><b>Use it:</b> Photos app → <b>Albums</b> → open the album → <b>Select</b> → <b>Select All</b> (top left) → <b>Share</b> → scroll down → <b>Pi Cloud</b>.</li>
       </ol>
+      <p style="font-size:13px">Works for any album or any photos you select. Very big albums (thousands) can be too much for the share sheet — then use A for that album.</p>
     </details>
     <details>
       <summary>C — everything on the iPhone (first full backup)</summary>
