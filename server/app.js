@@ -298,8 +298,8 @@ async function del(paths) {
   if (!ok) return;
   try { const j = await busy('Deleting…', () => api('delete', { paths })); toast('Deleted ' + j.deleted); load(); } catch (e) { toast(e.message); }
 }
-async function pickFolder(title) {
-  let at = cwd;
+async function pickFolder(title, start) {
+  let at = start !== undefined && start !== null ? start : cwd;
   return dialog(`<h3>${esc(title)}</h3><div id="pkPath" class="muted"></div><div class="picker" id="pk"></div>
     <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Here</button></div>`,
     { value: () => (at ? at : null), init: async function initPk() {
@@ -637,7 +637,7 @@ async function runUpload(job) {
     }
   }
 }
-$('#fileInput').onchange = (e) => { addUploads([...e.target.files], cwd); e.target.value = ''; };
+$('#fileInput').onchange = (e) => { if (cwd) upRemember(cwd); addUploads([...e.target.files], cwd); e.target.value = ''; };
 $('#dirInput').onchange = (e) => { addUploads([...e.target.files], cwd); e.target.value = ''; };
 $('#upClose').onclick = () => { if (!active && !queue.length) { $('#upPanel').classList.add('hidden'); $('#upList').innerHTML = ''; } else $('#upPanel').classList.add('hidden'); };
 window.addEventListener('beforeunload', (e) => { if (active || queue.length) { e.preventDefault(); e.returnValue = ''; } });
@@ -718,10 +718,51 @@ async function runMenu(m) {
     if (t === 'jellyfin') setTimeout(() => { const c = $('#jfCard'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 400);
   }
 }
-// ---- Upload file: into the folder you are in, or pick one first
-async function sideUpload() {
-  if (!cwd) { const d = await pickFolder('Upload into which folder?'); if (!d) return; await go(d); }
-  $('#fileInput').click();
+// ---- Upload: a default place (the last one used), change it if needed, then Files / Photos / Videos / a folder
+const UP_REC = 'pc_upRecent';
+function upRecent() { try { return JSON.parse(localStorage.getItem(UP_REC) || '[]'); } catch (e) { return []; } }
+function upRemember(p) { const r = [p, ...upRecent().filter(x => x !== p)].slice(0, 6); localStorage.setItem(UP_REC, JSON.stringify(r)); }
+function upDefault() {
+  const r = upRecent(); if (r.length) return r[0];
+  if (cwd) return cwd;
+  const d = (ME.drives || []).find(x => x.backup && !x.usb) || (ME.drives || []).find(x => !x.usb);
+  return d ? d.name + '/Uploads' : '';
+}
+// pick the files straight away (inside the click, so the browser allows it), upload into dest, then open that folder
+function upPick(kind, dest) {
+  if (!dest) return toast('Choose where to upload first');
+  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+  if (kind === 'photo') inp.accept = 'image/*';
+  if (kind === 'video') inp.accept = 'video/*';
+  if (kind === 'folder') inp.webkitdirectory = true;
+  inp.onchange = () => {
+    const files = [...inp.files]; inp.remove();
+    if (!files.length) return;
+    upRemember(dest);
+    addUploads(files, dest);
+    closePanels();
+    // open that folder (made if it is new, e.g. Main/Uploads)
+    const parts = dest.split('/'), name = parts.pop();
+    api('mkdir', { path: parts.join('/'), name }).catch(() => {}).finally(() => go(dest));
+  };
+  document.body.appendChild(inp); inp.click();
+}
+async function sideUpload(dest) {
+  dest = dest || upDefault();
+  const rec = upRecent().filter(x => x !== dest).slice(0, 5);
+  const r = await dialog(`<h3>Upload</h3>
+    <div class="updest"><span class="muted small">To</span><b>/${esc(dest || '…')}</b><button class="btn sm" data-u="chg">Change</button></div>
+    ${rec.length ? `<div class="uprec"><span class="muted small">Last used</span>${rec.map(p => `<button class="chip" data-r="${esc(p)}">📁 ${esc(p.split('/').pop())}<small>/${esc(p)}</small></button>`).join('')}</div>` : ''}
+    <div class="upkinds">
+      <button data-k="file"><span>📄</span>Files</button><button data-k="photo"><span>🖼️</span>Photos</button>
+      <button data-k="video"><span>🎬</span>Videos</button><button data-k="folder"><span>📁</span>A whole folder</button></div>
+    <div class="acts"><button class="btn" data-v="no">Cancel</button></div>`, { init: (close) => {
+      $('#dlgCard').querySelectorAll('[data-k]').forEach(b => b.onclick = () => { close(null); upPick(b.dataset.k, dest); });
+      $('#dlgCard').querySelectorAll('[data-r]').forEach(b => b.onclick = () => close('r:' + b.dataset.r));
+      $('#dlgCard').querySelector('[data-u=chg]').onclick = () => close('chg');
+    } });
+  if (r === 'chg') { const d = await pickFolder('Upload into…', dest || ''); return sideUpload(d || dest); }
+  if (r && r.startsWith('r:')) return sideUpload(r.slice(2));
 }
 // ---- Drive compare: two folders → counts, what is missing, copy the missing ones
 async function toolCompare() {
@@ -1522,6 +1563,8 @@ function renderHome() {
       <div class="hd-hero"><h2>${greet}, ${esc(ME.user)}</h2>
         <div class="hd-on"><i></i>Server online${r ? ' · up ' + upT(r.uptime) : ''}${r && r.host ? ' · ' + esc(r.host) : ''}</div>
         <div class="hd-chips"><span>CPU ${l && l.cpu != null ? l.cpu : '–'}%</span><span>RAM ${l && l.mem != null ? l.mem : '–'}%</span>${l && l.temp != null ? `<span>${l.temp}°C</span>` : ''}</div></div>
+      <div class="hd-card hd-up"><h4>Upload <a id="hdUpTo" class="small">to /${esc(upDefault())} · change</a></h4>
+        <div class="upkinds"><button data-hk="file"><span>📄</span>File</button><button data-hk="photo"><span>🖼️</span>Photo</button><button data-hk="video"><span>🎬</span>Video</button></div></div>
       <div class="hd-card"><h4>Storage <span style="color:${col(p)}">${fmtSize(free)} free</span></h4>
         <div class="hd-sum"><div class="ring" style="--p:${p};--c:${col(p)}"><div>${p}%</div></div><div><b>${fmtSize(used)} of ${fmtSize(total)}</b><small class="muted">${seen.size} disk${seen.size === 1 ? '' : 's'} · ${drives.length} drive${drives.length === 1 ? '' : 's'}</small></div></div>
         ${driveRows}</div>
@@ -1541,6 +1584,8 @@ function renderHome() {
     </div></div>`;
   list.querySelectorAll('.hd-row[data-p]').forEach(e => e.onclick = () => go(e.dataset.p));
   list.querySelectorAll('[data-rm]').forEach(b => b.onclick = (e) => { e.stopPropagation(); toggleFav(b.dataset.rm); });
+  list.querySelectorAll('[data-hk]').forEach(b => b.onclick = () => upPick(b.dataset.hk, upDefault()));
+  const hu = document.getElementById('hdUpTo'); if (hu) hu.onclick = () => sideUpload();
   list.querySelectorAll('.hd-acts a').forEach(a => a.onclick = () => { const b = document.querySelector('.nav-i[data-nav="' + a.dataset.nav + '"]'); if (b) b.click(); });
   list.querySelectorAll('.hd-recent a').forEach(a => a.onclick = async () => {
     const x = r.recent[+a.dataset.i];

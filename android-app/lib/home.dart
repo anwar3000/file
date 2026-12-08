@@ -16,6 +16,7 @@ import 'perf.dart';
 import 'photos.dart';
 import 'theme.dart';
 import 'tv.dart';
+import 'uploadflow.dart';
 
 String _ago(int secs) {
   if (secs <= 0) return 'never';
@@ -171,7 +172,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width > 760;
-    final left = [_plugged(), _hero(), _storage(), _actions()];
+    final left = [_plugged(), _hero(), _upload(), _storage(), _actions()];
     final right = [_recap(), _favorites(), _recent()];
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
@@ -229,6 +230,46 @@ class _HomeDashboardState extends State<HomeDashboard> {
           chip(Icons.storage_rounded, 'RAM ${l?['mem'] ?? '–'}%'),
           if (l?['temp'] != null) chip(Icons.thermostat_rounded, '${l!['temp']}°C'),
           chip(Api.I.usingLocal ? Icons.home_rounded : Icons.cloud_rounded, Api.I.usingLocal ? 'Home network' : 'Via internet'),
+        ]),
+      ]),
+    );
+  }
+
+  // ---------- upload: File / Photo / Video into the folder used last (tap "change" to pick another) ----------
+  String _upTo = '';
+  Widget _upload() {
+    if (_upTo.isEmpty) UpPlaces.byDefault().then((d) { if (mounted && d != _upTo) setState(() => _upTo = d); });
+    Widget b(String k, IconData ic, String t, Color c) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => uploadKind(context, k, _upTo, widget.open).then((_) => setState(() => _upTo = '')),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(color: c.withOpacity(.14), borderRadius: BorderRadius.circular(14)),
+              child: Column(children: [Icon(ic, color: c), const SizedBox(height: 4), Text(t, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13))]),
+            ),
+          ),
+        );
+    return _card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Text('Upload', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          const Spacer(),
+          Flexible(
+            child: InkWell(
+              onTap: () => showUploadSheet(context, open: widget.open).then((_) => setState(() => _upTo = '')),
+              child: Text(_upTo.isEmpty ? 'choose folder' : 'to /$_upTo · change', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          b('file', Icons.upload_file_rounded, 'File', const Color(0xFF2563EB)),
+          const SizedBox(width: 8),
+          b('photo', Icons.photo_rounded, 'Photo', const Color(0xFF059669)),
+          const SizedBox(width: 8),
+          b('video', Icons.videocam_rounded, 'Video', const Color(0xFF7C3AED)),
         ]),
       ]),
     );

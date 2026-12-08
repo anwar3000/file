@@ -559,7 +559,8 @@ class UploadSheet extends StatelessWidget {
 class MediaPicker extends StatefulWidget {
   final String title;
   final bool Function(AssetEntity a)? isOnCloud;
-  const MediaPicker({super.key, this.title = 'Choose photos & videos', this.isOnCloud});
+  final RequestType type; // photos only, videos only, or both
+  const MediaPicker({super.key, this.title = 'Choose photos & videos', this.isOnCloud, this.type = RequestType.common});
   @override
   State<MediaPicker> createState() => _MediaPickerState();
 }
@@ -588,7 +589,7 @@ class _MediaPickerState extends State<MediaPicker> {
       setState(() { error = 'Allow access to photos & videos'; loading = false; });
       return;
     }
-    albums = await PhotoManager.getAssetPathList(type: RequestType.common);
+    albums = await PhotoManager.getAssetPathList(type: widget.type);
     if (albums.isEmpty) {
       setState(() { loading = false; more = false; });
       return;

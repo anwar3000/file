@@ -29,6 +29,7 @@ import 'update.dart';
 import 'offline.dart';
 import 'activity.dart';
 import 'props.dart';
+import 'uploadflow.dart';
 import 'photonav.dart';
 import 'photos.dart';
 import 'places.dart';
@@ -41,7 +42,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.10.0';
+const appVersion = '1.10.1';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -258,7 +259,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           current: cur,
           onExpand: () => homeShellKey.currentState?.openDrawer(),
           onHide: inDrawer ? null : () => _setRail('hidden'),
-          onUpload: () { _onTab(0); WidgetsBinding.instance.addPostFrameCallback((_) => filesKey.currentState?.uploadHere()); },
+          onUpload: () => showUploadSheet(context, current: filesPath.value, open: _openCloud),
         ),
       );
 
@@ -692,6 +693,7 @@ class FilesPageState extends State<FilesPage> {
       if (v == null) return;
       keep = v;
     }
+    UpPlaces.remember(folder);
     UploadCenter.I.addFiles(await itemsFromAssets(assets, (a) => keep ? '$folder/${BackupService.albumOf(a) ?? 'Other'}' : folder));
   }
 
@@ -699,6 +701,7 @@ class FilesPageState extends State<FilesPage> {
     final r = await FilePicker.platform.pickFiles(allowMultiple: true);
     if (r == null) return;
     final folder = path;
+    UpPlaces.remember(folder);
     UploadCenter.I.addFiles([
       for (final f in r.files.where((f) => f.path != null)) UpItem(File(f.path!), f.name, folder),
     ]);

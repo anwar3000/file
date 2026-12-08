@@ -526,3 +526,16 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .cmpbig div{border-radius:12px;padding:12px;font-size:13px}
 .cmpbig b{display:block;font-size:22px}
 .cmpbig .ok{background:rgba(34,197,94,.14)}.cmpbig .miss{background:rgba(249,115,22,.16)}
+
+/* ---------- Upload dialog / home upload row ---------- */
+.updest{display:flex;align-items:center;gap:10px;background:var(--card2,rgba(127,127,127,.08));border-radius:12px;padding:10px 12px;margin:6px 0 10px}
+.updest b{flex:1;word-break:break-all}
+.uprec{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.uprec .chip{display:flex;flex-direction:column;align-items:flex-start;border:1px solid var(--line);background:none;border-radius:10px;padding:6px 10px;cursor:pointer;color:inherit;font:inherit;font-size:13px}
+.uprec .chip small{color:var(--muted);font-size:11px}
+.upkinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+.upkinds button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 8px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:inherit;font:600 14px var(--font);cursor:pointer}
+.upkinds button:hover{border-color:var(--gold)}
+.upkinds button span{font-size:26px}
+.hd-up h4 a{font-weight:500;color:var(--muted);cursor:pointer;margin-left:6px}
+.hd-up h4 a:hover{color:var(--gold)}
