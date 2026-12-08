@@ -7,7 +7,7 @@
 <title>Pi Cloud · Oxygen IoT</title>
 <link rel="icon" href="logo.png">
 <script>try{var t=localStorage.getItem('pc_theme');if(t&&t!=='auto')document.documentElement.dataset.theme=t;}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=1.9.99">
+<link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
 
@@ -22,7 +22,7 @@
     <label class="field"><span>Password</span><input id="lPass" type="password" autocomplete="current-password" required></label>
     <button class="btn primary big" type="submit">Sign in</button>
     <p id="lErr" class="err"></p>
-    <p class="login-ver">Pi Cloud v<span class="verText">1.9.99</span></p>
+    <p class="login-ver">Pi Cloud v<span class="verText">1.10.0</span></p>
   </form>
 </section>
 
@@ -34,19 +34,49 @@
       <div><b>Pi Cloud</b><small>by Oxygen IoT</small></div>
     </div>
 
+    <div class="side-scroll">
     <nav class="nav">
+      <button class="nav-i nav-up" data-m="upload"><i data-ic="upload"></i>Upload file</button>
       <button class="nav-i active" data-nav="files"><i data-ic="folder"></i>Files</button>
       <button class="nav-i" data-m="photos" data-nav="photos"><i data-ic="image"></i>Photos</button>
-      <button class="nav-i admin-menu" data-m="server" data-nav="server"><i data-ic="server"></i>Server</button>
-      <button class="nav-i admin-menu" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
-      <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
-      <button class="nav-i" data-m="dups" data-nav="dups"><i data-ic="dups"></i>Duplicates</button>
-      <button class="nav-i admin-menu" data-m="gdrive" data-nav="gdrive"><i data-ic="cloud"></i>Google Drive</button>
-      <button class="nav-i" data-m="shares" data-nav="shares"><i data-ic="link"></i>Share links</button>
     </nav>
 
     <div class="side-h">Drives</div>
     <div id="sideDrives" class="side-drives"></div>
+
+    <!-- Tools: compare, copy / backup, Google Drive -->
+    <button class="side-grp" data-grp="tools"><span>Tools</span><i class="chev">›</i></button>
+    <nav class="nav sub" data-of="tools">
+      <button class="nav-i" data-m="compare"><i data-ic="dups"></i>Drive compare</button>
+      <button class="nav-i nav-grp" data-grp="copy"><i data-ic="copy"></i>Copy / Backup<i class="chev">›</i></button>
+      <div class="sub2" data-of="copy">
+        <button class="nav-i" data-m="cp-sd">SD card / camera → HDD</button>
+        <button class="nav-i" data-m="cp-clone">HDD → HDD clone</button>
+        <button class="nav-i" data-m="cp-any">From → To</button>
+      </div>
+      <button class="nav-i admin-menu" data-m="gdrive" data-nav="gdrive"><i data-ic="cloud"></i>Google Drive sync</button>
+    </nav>
+
+    <!-- Settings -->
+    <button class="side-grp" data-grp="set"><span>Settings</span><i class="chev">›</i></button>
+    <nav class="nav sub" data-of="set">
+      <button class="nav-i admin-menu" data-m="srv-speed"><i data-ic="move"></i>Speed test</button>
+      <button class="nav-i admin-menu" data-m="srv-drives"><i data-ic="drive"></i>Drives — edit / remove</button>
+      <button class="nav-i admin-menu" data-m="srv-disks"><i data-ic="server"></i>Disk format</button>
+      <button class="nav-i admin-menu" data-m="srv-network"><i data-ic="cloud"></i>Network</button>
+      <button class="nav-i admin-menu" data-m="srv-jellyfin"><i data-ic="tv"></i>Jellyfin</button>
+      <button class="nav-i admin-menu" data-m="srv-users"><i data-ic="key"></i>Users &amp; access</button>
+      <button class="nav-i" data-m="dups" data-nav="dups"><i data-ic="dups"></i>Duplicate finder</button>
+      <button class="nav-i" data-m="shares" data-nav="shares"><i data-ic="link"></i>Share links</button>
+      <button class="nav-i admin-menu" data-m="server" data-nav="server"><i data-ic="server"></i>Server status</button>
+      <button class="nav-i" data-m="apps"><i data-ic="phone"></i>Apps — new version</button>
+    </nav>
+
+    <nav class="nav">
+      <button class="nav-i" data-m="tv" data-nav="tv"><i data-ic="tv"></i>TV videos</button>
+      <button class="nav-i admin-menu" data-m="perf" data-nav="perf"><i data-ic="chart"></i>Performance</button>
+    </nav>
+    </div>
 
     <div class="side-foot">
       <div class="side-load" id="sideLoad">
@@ -54,7 +84,6 @@
         <div><span>RAM</span><b id="slRam">–</b><div class="meter sm"><i id="slRamBar"></i></div></div>
       </div>
       <div class="themes" id="themes" title="Colour theme"><button data-th="auto">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div>
-      <a class="side-link" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk"><i data-ic="phone"></i>Android app</a>
       <a class="side-link ios-only hidden" href="iphone/" id="iosLink"><i data-ic="phone"></i>Back up this iPhone</a>
       <div class="side-user">
         <div class="avatar" id="avatar">?</div>
@@ -114,7 +143,7 @@
 
     <footer class="foot">
       <span id="disk"></span>
-      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.9.99</span></span>
+      <span class="ver">A product of Oxygen IoT · Pi Cloud v<span id="ver">1.10.0</span></span>
     </footer>
   </div>
 </section>
@@ -267,6 +296,6 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=1.9.99"></script>
+<script src="app.js?v=1.10.0"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 import 'dart:math';
 
@@ -166,6 +167,21 @@ class Api {
     }
     if (r.statusCode >= 400) throw ApiError(j['error']?.toString() ?? 'Error ${r.statusCode}', r.statusCode, j);
     return j;
+  }
+
+  /// speed test: MB/s from the server (download) and to it (upload)
+  Future<double> speedDown(int mb) async {
+    final sw = Stopwatch()..start();
+    final r = await _client.get(_u('speedtest', {'mb': '$mb'}), headers: _h).timeout(const Duration(minutes: 3));
+    if (r.statusCode >= 400) throw ApiError('Speed test failed (${r.statusCode})', r.statusCode, const {});
+    return r.bodyBytes.length / 1048576 / (sw.elapsedMilliseconds / 1000);
+  }
+  Future<double> speedUp(int mb) async {
+    final body = Uint8List(mb * 1048576);
+    final sw = Stopwatch()..start();
+    final r = await _client.post(_u('speedtest'), headers: {..._h, 'Content-Type': 'application/octet-stream'}, body: body).timeout(const Duration(minutes: 3));
+    if (r.statusCode >= 400) throw ApiError('Speed test failed (${r.statusCode})', r.statusCode, const {});
+    return mb / (sw.elapsedMilliseconds / 1000);
   }
 
   /// plain-text answer (e.g. name_sizes: one line per file)

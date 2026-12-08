@@ -13,7 +13,14 @@ import 'perf.dart';
 import 'sharelinks.dart';
 import 'settings.dart';
 import 'theme.dart';
-import 'usbdisks.dart' show UsbActions;
+import 'usbdisks.dart' show UsbActions, DisksScreen;
+import 'duplicates.dart';
+import 'gdrive.dart';
+import 'jellyfin.dart';
+import 'netsettings.dart';
+import 'server.dart' show ServerScreen, kAppVersion;
+import 'sidetools.dart';
+import 'smb.dart';
 
 /// The one side menu: Browse · Pi Cloud drives · This phone · Manage.
 /// [compact] = slim rail of icons (big screen); otherwise the full menu with names (drawer / extra-wide screen).
@@ -26,6 +33,7 @@ class SideNav extends StatefulWidget {
   final String current; // folder open in Files (highlighted)
   final VoidCallback? onExpand;
   final VoidCallback? onHide; // big screen: tuck the side menu away
+  final VoidCallback? onUpload; // "Upload file": into the folder open in Files
   const SideNav({
     super.key,
     required this.compact,
@@ -36,6 +44,7 @@ class SideNav extends StatefulWidget {
     this.current = '',
     this.onExpand,
     this.onHide,
+    this.onUpload,
   });
   @override
   State<SideNav> createState() => _SideNavState();
@@ -97,6 +106,32 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
     if (widget.inDrawer) nav.pop();
     nav.push(MaterialPageRoute(builder: (_) => page())).then((_) => _vols());
   }
+
+  // Tools / Settings open and close (kept while the app runs)
+  static final _open = <String>{};
+  void _tool(Future<void> Function() f) { if (widget.inDrawer) Navigator.of(context).pop(); f(); }
+  Widget _group(String id, String title, IconData icon, List<Widget> items) {
+    if (widget.compact) return _item(icon: icon, color: Colors.teal, label: title, onTap: () {});
+    final open = _open.contains(id);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      InkWell(
+        onTap: () => setState(() => open ? _open.remove(id) : _open.add(id)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 18, 6),
+          child: Row(children: [
+            Expanded(child: Text(title.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.2, color: Theme.of(context).hintColor))),
+            AnimatedRotation(turns: open ? .25 : 0, duration: const Duration(milliseconds: 150), child: Icon(Icons.chevron_right_rounded, size: 20, color: Theme.of(context).hintColor)),
+          ]),
+        ),
+      ),
+      if (open) ...items,
+    ]);
+  }
+  Widget _subhead(String id, String title, IconData icon) => _item(
+        icon: icon, color: const Color(0xFFF59E0B), label: title,
+        trailing: Icon(_open.contains(id) ? Icons.expand_more_rounded : Icons.chevron_right_rounded),
+        onTap: () => setState(() => _open.contains(id) ? _open.remove(id) : _open.add(id)),
+      );
 
   void _openVol(PhoneVol v) => _push(() => v.primary ? LocalDriveScreen(name: 'Phone storage', root: v.path) : DriveBrowser(name: v.name, root: v.path));
 
@@ -279,13 +314,13 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
             _item(icon: Icons.eject_rounded, color: orange, label: 'Eject', sub: 'Safely remove a USB drive',
                 onTap: () => ejectDrive(context, usb.length == 1 ? usb.first.name : 'the drive')),
         ],
-        _section('Browse'),
-        _item(icon: Icons.home_rounded, color: Brand.gold, label: 'Home', on: t == 0 && cur.isEmpty, onTap: () => _do(() => widget.openCloud(''))),
+        // ---- Upload · Files · Photos ----
+        _item(icon: Icons.upload_rounded, color: Brand.gold, label: widget.compact ? 'Upload' : 'Upload file', sub: 'Into the folder you are in',
+            onTap: () => _do(() => widget.onUpload?.call())),
+        _item(icon: Icons.folder_rounded, color: Brand.gold, label: 'Files', on: t == 0 && cur.isEmpty, onTap: () => _do(() => widget.openCloud(''))),
         _item(icon: Icons.photo_library_rounded, color: const Color(0xFFEC4899), label: 'Photos', on: t == 1, onTap: () => _do(() => widget.onTab(1))),
-        _item(icon: Icons.movie_filter_rounded, color: const Color(0xFFE11D48), label: 'Reels', sub: 'Describe it, it makes it', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
-        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV', on: t == 3, onTap: () => _do(() => widget.onTab(3))),
-        _item(icon: Icons.sd_card_rounded, color: orange, label: 'Import', sub: 'Camera / SD card → drive / Pi Cloud', on: t == 4, onTap: () => _do(() => widget.onTab(4))),
-        _section('Pi Cloud'),
+        // ---- Drives ----
+        _section('Drives'),
         for (final d in drives.where((d) => d.kind != 'usb'))
           _item(
             icon: Icons.storage_rounded,
@@ -298,22 +333,62 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
         for (final p in Favorites.I.paths.take(widget.compact ? 4 : 20))
           _item(icon: Icons.star_rounded, color: Brand.gold, label: widget.compact ? _short(p.split('/').last) : p.split('/').last,
               sub: p.split('/').first, on: t == 0 && cur == p, onTap: () => _do(() => widget.openCloud(p))),
+        // ---- Tools ----
+        _group('tools', 'Tools', Icons.handyman_rounded, [
+          _item(icon: Icons.compare_arrows_rounded, color: const Color(0xFF0EA5E9), label: 'Drive compare', sub: 'What is already there, what is missing',
+              onTap: () => _tool(() => compareTool(context))),
+          _subhead('copy', 'Copy / Backup', Icons.copy_all_rounded),
+          if (_open.contains('copy')) ...[
+            _item(icon: Icons.sd_card_rounded, color: orange, label: 'SD card / camera → HDD', sub: 'Photos & videos by month taken',
+                onTap: () => _do(() => widget.onTab(4))),
+            _item(icon: Icons.content_copy_rounded, color: orange, label: 'HDD → HDD clone', sub: 'A whole drive, same folders',
+                onTap: () => _tool(() => copyTool(context, clone: true))),
+            _item(icon: Icons.east_rounded, color: orange, label: 'From → To', sub: 'Any folder to any folder',
+                onTap: () => _tool(() => copyTool(context, clone: false))),
+          ],
+          if (Api.I.admin)
+            _item(icon: Icons.add_to_drive_rounded, color: const Color(0xFF4285F4), label: 'Google Drive sync', sub: 'Google Drive & Takeout import',
+                onTap: () => _push(() => const GDriveScreen())),
+        ]),
+        // ---- Settings ----
+        _group('set', 'Settings', Icons.settings_rounded, [
+          _item(icon: Icons.speed_rounded, color: const Color(0xFF10B981), label: 'Speed test', sub: 'Phone ⇄ server', onTap: () => _push(() => const SpeedTestScreen())),
+          if (Api.I.admin) ...[
+            _item(icon: Icons.storage_rounded, color: green, label: 'Drives — edit / remove', sub: 'Add, rename, remove, photo backup drive',
+                onTap: () => _push(() => const ServerScreen())),
+            _item(icon: Icons.album_rounded, color: const Color(0xFFF97316), label: 'Disk format', sub: 'Disks plugged into the server',
+                onTap: () => _push(() => const DisksScreen())),
+            _item(icon: Icons.lan_rounded, color: const Color(0xFF2563EB), label: 'Network', sub: 'Server IP address', onTap: () => _push(() => const NetScreen())),
+          ],
+          _item(icon: Icons.folder_shared_rounded, color: const Color(0xFF8B5CF6), label: 'Network share', sub: 'Mac / Windows / iPhone Files app',
+              onTap: () => _push(() => const SmbScreen())),
+          if (Api.I.admin)
+            _item(icon: Icons.live_tv_rounded, color: const Color(0xFF7C3AED), label: 'Jellyfin', sub: 'Videos on the TV',
+                onTap: () => _push(() => Scaffold(appBar: AppBar(title: const Text('Jellyfin')), body: const Padding(padding: EdgeInsets.all(12), child: JellyfinCard())))),
+          _item(icon: Icons.content_copy_rounded, color: const Color(0xFFEC4899), label: 'Duplicate finder', sub: 'Free space', onTap: () => _push(() => const DuplicatesScreen())),
+          _item(icon: Icons.link_rounded, color: Colors.indigo, label: 'Share links', sub: 'Copy, send, remove', onTap: () => _push(() => const ShareLinksScreen())),
+          _item(icon: Icons.show_chart_rounded, color: const Color(0xFF6366F1), label: 'Performance', sub: 'CPU, RAM, disks, temperature', onTap: () => _push(() => const PerfScreen())),
+          _item(icon: Icons.system_update_rounded, color: Brand.gold, label: 'Apps — new version', sub: 'You have v$kAppVersion · download the newest',
+              onTap: () => _tool(() => openLatestApp(context))),
+          _item(icon: Icons.tune_rounded, color: Colors.teal, label: 'All settings', sub: 'Server, connection, photos, public page…',
+              onTap: () => _push(() => const SettingsScreen())),
+        ]),
+        // ---- TV · Performance · this phone ----
+        const SizedBox(height: 6),
+        _item(icon: Icons.tv_rounded, color: const Color(0xFF8B5CF6), label: 'TV videos', on: t == 3, onTap: () => _do(() => widget.onTab(3))),
+        _item(icon: Icons.show_chart_rounded, color: const Color(0xFF6366F1), label: 'Performance', onTap: () => _push(() => const PerfScreen())),
+        _item(icon: Icons.movie_filter_rounded, color: const Color(0xFFE11D48), label: 'Reels', sub: 'Describe it, it makes it', on: t == 2, onTap: () => _do(() => widget.onTab(2))),
         _section('This phone'),
         for (final v in vols.where((v) => v.primary))
           _item(icon: Icons.smartphone_rounded, color: Colors.blueGrey, label: widget.compact ? 'Phone' : 'Phone storage',
               sub: '${fmtSize(v.free)} free of ${fmtSize(v.total)}', onTap: () => _openVol(v)),
-        _item(icon: Icons.cloud_upload_rounded, color: const Color(0xFF3B82F6), label: 'Backup', sub: 'Phone → Pi Cloud / USB',
+        _item(icon: Icons.cloud_upload_rounded, color: const Color(0xFF3B82F6), label: 'Phone backup', sub: 'Phone → Pi Cloud / USB',
             onTap: () => _push(() => const BackupScreen())),
         if (usb.isEmpty && !widget.compact)
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 2, 16, 0),
             child: Text('Plug in a USB drive, SD card or camera — it appears at the top.', style: TextStyle(fontSize: 11, color: Colors.grey)),
           ),
-        _section('App'),
-        _item(icon: Icons.link_rounded, color: Colors.indigo, label: 'Share links', sub: 'Shared by link · copy, send, remove',
-            onTap: () => _push(() => const ShareLinksScreen())),
-        _item(icon: Icons.settings_rounded, color: Colors.teal, label: 'Settings', sub: 'Server, connection, update, disks…',
-            onTap: () => _push(() => const SettingsScreen())),
         const SizedBox(height: 8),
       ]),
     );

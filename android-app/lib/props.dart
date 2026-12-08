@@ -48,7 +48,8 @@ Future<Map<String, dynamic>?> editDisk(BuildContext context, String key, {bool f
 class PropsScreen extends StatefulWidget {
   final String path;
   final String? phoneRoot; // opened from a drive on the phone: compare that drive with this folder straight away
-  const PropsScreen({super.key, required this.path, this.phoneRoot});
+  final String? compareWith; // Tools → Drive compare: the other folder, compared at once
+  const PropsScreen({super.key, required this.path, this.phoneRoot, this.compareWith});
   @override
   State<PropsScreen> createState() => _PropsScreenState();
 }
@@ -64,6 +65,7 @@ class _PropsScreenState extends State<PropsScreen> {
   void initState() {
     super.initState();
     if (widget.phoneRoot != null) { phone = widget.phoneRoot; askedSuggest = true; }
+    if (widget.compareWith != null) { compare = widget.compareWith!; askedSuggest = true; }
     _load().then((_) { if (widget.phoneRoot != null && mounted) _comparePhone(); });
   }
   @override

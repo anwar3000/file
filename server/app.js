@@ -680,6 +680,17 @@ function setNav(n) { document.querySelectorAll('.nav-i').forEach(b => b.classLis
 function closeSide() { $('#side').classList.remove('open'); $('#scrim').classList.add('hidden'); }
 $('#sideBtn').onclick = () => { $('#side').classList.add('open'); $('#scrim').classList.remove('hidden'); };
 $('#scrim').onclick = closeSide;
+// Tools / Settings groups open and close (remembered)
+function grpSet(g, open) {
+  document.querySelectorAll(`[data-grp="${g}"]`).forEach(x => x.classList.toggle('open', open));
+  document.querySelectorAll(`[data-of="${g}"]`).forEach(x => x.classList.toggle('open', open));
+  try { localStorage.setItem('pc_grp_' + g, open ? '1' : '0'); } catch (e) {}
+}
+['tools', 'copy', 'set'].forEach(g => grpSet(g, localStorage.getItem('pc_grp_' + g) === '1'));
+$('#side').addEventListener('click', (e) => {
+  const g = e.target.closest('[data-grp]'); if (!g) return;
+  e.stopPropagation(); grpSet(g.dataset.grp, !g.classList.contains('open'));
+}, true);
 $('#side').onclick = async (e) => {
   const b = e.target.closest('[data-m],[data-nav]'); if (!b) return;
   closeSide();
@@ -697,6 +708,77 @@ async function runMenu(m) {
   if (m === 'gdrive') openGDrive();
   if (m === 'perf') openPerf();
   if (m === 'photos') openPhotos();
+  if (m === 'upload') sideUpload();
+  if (m === 'compare') toolCompare();
+  if (m === 'cp-sd' || m === 'cp-clone' || m === 'cp-any') toolCopy(m);
+  if (m === 'apps') appsDialog();
+  if (m.startsWith('srv-')) {
+    const t = m.slice(4);
+    openServer(t === 'jellyfin' ? 'overview' : t);
+    if (t === 'jellyfin') setTimeout(() => { const c = $('#jfCard'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 400);
+  }
+}
+// ---- Upload file: into the folder you are in, or pick one first
+async function sideUpload() {
+  if (!cwd) { const d = await pickFolder('Upload into which folder?'); if (!d) return; await go(d); }
+  $('#fileInput').click();
+}
+// ---- Drive compare: two folders → counts, what is missing, copy the missing ones
+async function toolCompare() {
+  const a = await pickFolder('Compare — first drive or folder'); if (!a) return;
+  const b = await pickFolder('…with which drive or folder?'); if (!b) return;
+  if (a === b) return toast('Pick two different folders');
+  let timer;
+  const draw = async () => {
+    const box = document.getElementById('cmpBox'); if (!box) return clearInterval(timer);
+    let j; try { j = await api('props', { path: a, compare: b }, 'GET'); } catch (e) { box.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return clearInterval(timer); }
+    const p = j.props || {}, c = p.cmp;
+    if (p.running) { box.innerHTML = `<p class="muted"><span class="spin"></span> ${esc(p.phase || 'Counting…')}</p>`; return; }
+    clearInterval(timer);
+    if (p.cmpError) { box.innerHTML = `<p class="bad">${esc(p.cmpError)}</p>`; return; }
+    box.innerHTML = `<p><b>/${esc(a)}</b>: ${(p.files || 0).toLocaleString()} files · ${fmtSize(p.bytes || 0)} — ${(p.photos || 0).toLocaleString()} pictures, ${(p.videos || 0).toLocaleString()} videos, ${(p.others || 0).toLocaleString()} other</p>
+      <div class="cmpbig"><div class="ok"><b>${(c.there || 0).toLocaleString()}</b>already in /${esc(b)}</div><div class="${c.missing ? 'miss' : 'ok'}"><b>${(c.missing || 0).toLocaleString()}</b>still to copy · ${fmtSize(c.mbytes || 0)}</div></div>
+      ${c.missing ? `<p class="small muted">${c.mphotos} pictures · ${c.mvideos} videos · ${c.mothers} other</p>
+        <div class="small">${Object.entries(c.byFolder || {}).slice(0, 8).map(([f, n]) => `📁 ${esc(f)} — ${n}`).join('<br>')}</div>
+        <button class="btn primary" id="cmpCopy" style="margin-top:10px">Copy the ${c.missing.toLocaleString()} missing files to /${esc(b)}</button>` : '<p><b>✓ Everything is already there.</b></p>'}
+      <p class="small muted">A file counts as there when /${esc(b)} has one with the same name and size (in any folder).</p>`;
+    const cb = document.getElementById('cmpCopy');
+    if (cb) cb.onclick = async () => {
+      if (!await confirmBox('Copy the missing files?', `From /${esc(a)} to /${esc(b)}. Folders are kept, files already there are skipped, nothing is deleted. It runs on the server.`, 'Copy')) return;
+      try { await api('d2d_start', { from: a, to: b, both: '0' }); toast('Copying on the server — see "running" at the top'); } catch (e) { toast(e.message); }
+    };
+  };
+  dialog(`<h3>Compare</h3><p class="muted small">/${esc(a)} ⇄ /${esc(b)}</p><div id="cmpBox"><p class="muted">Counting…</p></div><div class="acts"><button class="btn" data-v="no">Close</button></div>`).then(() => clearInterval(timer));
+  draw(); timer = setInterval(draw, 2500);
+}
+// ---- Copy / Backup
+async function toolCopy(kind) {
+  let from;
+  if (kind === 'cp-sd') {
+    // a card / camera plugged into the SERVER (orange USB drives)
+    const usb = (ME.drives || []).filter(d => d.usb);
+    if (!usb.length) return toast('No card or camera is plugged into the server. Plug it in, wait 10 seconds, try again.');
+    const pick = usb.length === 1 ? usb[0].name : await dialog(`<h3>Copy from which card?</h3>${usb.map(d => `<button class="btn" style="width:100%;margin:4px 0" data-u="${esc(d.name)}">${esc(d.name)}</button>`).join('')}<div class="acts"><button class="btn" data-v="no">Cancel</button></div>`,
+      { init: (close) => $('#dlgCard').querySelectorAll('[data-u]').forEach(x => x.onclick = () => close(x.dataset.u)) });
+    if (!pick) return;
+    const to = await pickFolder(`Copy the photos & videos of ${pick} to…`); if (!to) return;
+    if (!await confirmBox('Copy the card?', `Photos and videos of <b>${esc(pick)}</b> go to <b>/${esc(to)}</b>, sorted by the month they were taken. Ones already there are skipped. Nothing is deleted from the card.`, 'Copy')) return;
+    try { await api('usb_import', { name: pick, target: to, layout: 'camera', all: '0' }); toast('Copying on the server — see "running" at the top'); } catch (e) { toast(e.message); }
+    return;
+  }
+  from = await pickFolder(kind === 'cp-clone' ? 'Clone — which drive?' : 'Copy from…'); if (!from) return;
+  const to = await pickFolder(kind === 'cp-clone' ? `Clone /${from} into…` : `Copy /${from} to…`); if (!to) return;
+  if (to === from || to.startsWith(from + '/')) return toast('The target cannot be inside the source');
+  if (!await confirmBox(kind === 'cp-clone' ? 'Clone the drive?' : 'Copy?', `Everything in <b>/${esc(from)}</b> is copied to <b>/${esc(to)}</b>, with the same folders. Files already there are skipped. Nothing is deleted on either side. It runs on the server — you can close this page.`, 'Start')) return;
+  try { await api('d2d_start', { from, to, both: '0' }); toast('Copying on the server — see "running" at the top'); } catch (e) { toast(e.message); }
+}
+// ---- Apps: the newest versions
+function appsDialog() {
+  dialog(`<h3>Apps — newest version</h3>
+    <a class="btn primary" style="width:100%;margin:6px 0" href="https://github.com/anwar3000/file/releases/latest/download/PiCloud.apk">${svg('phone')} Android app (APK)</a>
+    <a class="btn" style="width:100%;margin:6px 0" href="iphone/">${svg('phone')} iPhone backup page</a>
+    <p class="muted small">On the Android phone: open the APK → Install / Update. On the iPhone: open the page in Safari → Share → Add to Home Screen.<br>This server runs Pi Cloud v${esc(ME.version || '')}.</p>
+    <div class="acts"><button class="btn" data-v="no">Close</button></div>`);
 }
 async function changePassword() {
   const r = await dialog(`<h3>Change password</h3><input id="pOld" type="password" placeholder="Current password"><input id="pNew" type="password" placeholder="New password (min 6)">

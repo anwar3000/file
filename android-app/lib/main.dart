@@ -41,7 +41,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.9.99';
+const appVersion = '1.10.0';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -258,6 +258,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           current: cur,
           onExpand: () => homeShellKey.currentState?.openDrawer(),
           onHide: inDrawer ? null : () => _setRail('hidden'),
+          onUpload: () { _onTab(0); WidgetsBinding.instance.addPostFrameCallback((_) => filesKey.currentState?.uploadHere()); },
         ),
       );
 
@@ -701,6 +702,18 @@ class FilesPageState extends State<FilesPage> {
     UploadCenter.I.addFiles([
       for (final f in r.files.where((f) => f.path != null)) UpItem(File(f.path!), f.name, folder),
     ]);
+  }
+
+  /// side menu "Upload file": into the folder you are in — or pick one first
+  Future<void> uploadHere() async {
+    if (path.isEmpty || query.isNotEmpty) {
+      final p = await showDialog<String>(context: context, builder: (_) => const FolderPicker(start: '', title: 'Upload into which folder?'));
+      if (p == null || p.isEmpty || !mounted) return;
+      openPath(p);
+      await Future.delayed(const Duration(milliseconds: 600));   // let the folder open
+      if (!mounted) return;
+    }
+    _addMenu();
   }
 
   void _addMenu() {
