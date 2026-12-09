@@ -13,6 +13,8 @@ import java.io.File
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.storage.StorageManager
@@ -22,6 +24,66 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // ---- "Share → Pi Cloud" from Gallery, Files, a browser…: the files are copied in, the app asks where to upload ----
+    private var shareCh: MethodChannel? = null
+    private val shared = mutableListOf<Map<String, Any>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) takeShare(intent)
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeShare(intent)
+    }
+    private fun takeShare(i: Intent?) {
+        if (i == null || (i.action != Intent.ACTION_SEND && i.action != Intent.ACTION_SEND_MULTIPLE)) return
+        val uris = ArrayList<Uri>()
+        try {
+            if (i.action == Intent.ACTION_SEND) {
+                @Suppress("DEPRECATION") (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+            } else {
+                @Suppress("DEPRECATION") i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+            }
+            val cd = i.clipData
+            if (cd != null) for (k in 0 until cd.itemCount) cd.getItemAt(k).uri?.let { if (!uris.contains(it)) uris.add(it) }
+        } catch (_: Exception) {}
+        i.action = Intent.ACTION_MAIN   // not again when the screen turns
+        if (uris.isEmpty()) return
+        io.execute {
+            val base = File(cacheDir, "shared")
+            // old shares (a day and more) go away
+            base.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86400000L) it.deleteRecursively() }
+            val dir = File(base, System.currentTimeMillis().toString()); dir.mkdirs()
+            val out = mutableListOf<Map<String, Any>>()
+            for ((n, u) in uris.withIndex()) {
+                try {
+                    var name = "shared-$n"; var mtime = 0L
+                    contentResolver.query(u, null, null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (ni >= 0) c.getString(ni)?.let { name = it }
+                            for (col in arrayOf("datetaken", "last_modified", "date_modified")) {
+                                val ci = c.getColumnIndex(col)
+                                if (ci >= 0 && !c.isNull(ci)) { var t = c.getLong(ci); if (col == "date_modified") t *= 1000; if (t > 0) { mtime = t; break } }
+                            }
+                        }
+                    }
+                    name = name.replace('/', '-')
+                    var f = File(dir, name); var k = 2
+                    while (f.exists()) { f = File(dir, "${name.substringBeforeLast('.')} ($k)${if (name.contains('.')) "." + name.substringAfterLast('.') else ""}"); k++ }
+                    contentResolver.openInputStream(u)?.use { ins -> f.outputStream().use { ins.copyTo(it, 1 shl 20) } }
+                    if (mtime > 0) f.setLastModified(mtime)
+                    out.add(mapOf("path" to f.absolutePath, "name" to f.name, "size" to f.length(), "mtime" to (if (mtime > 0) mtime / 1000 else 0L)))
+                } catch (_: Exception) {}
+            }
+            main.post {
+                synchronized(shared) { shared.addAll(out) }
+                shareCh?.invokeMethod("shared", out.size)
+            }
+        }
+    }
+
     private var channel: MethodChannel? = null
     private var pickResult: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
@@ -47,6 +109,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val sc = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "picloud/share")
+        shareCh = sc
+        sc.setMethodCallHandler { call, result ->
+            if (call.method == "sharedFiles") synchronized(shared) { result.success(ArrayList(shared)); shared.clear() }
+            else result.notImplemented()
+        }
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "picloud/bg")
         channel = ch
         ch.setMethodCallHandler { call, result ->

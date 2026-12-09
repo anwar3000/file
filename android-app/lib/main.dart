@@ -42,7 +42,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.10.1';
+const appVersion = '1.10.2';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -202,6 +202,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _net = Connectivity().onConnectivityChanged.listen((_) => Api.I.detectLocal());
     _check();
     LiveLoad.I.start(); // live server CPU / RAM bars
+    // files shared to Pi Cloud from other apps (Gallery, Files, browser…)
+    WidgetsBinding.instance.addPostFrameCallback((_) => ShareIn.start(() => context, _openCloud));
     // once: notification permission + no battery restriction, so uploads keep going in the background
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) BgService.askOnce(context); });
     // New version on GitHub? offer it (checked at most every 6 hours)
@@ -213,6 +215,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) ShareIn.check();
     if (s == AppLifecycleState.resumed) Api.I.detectLocal();
   }
 
