@@ -109,7 +109,13 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
 
   // Tools / Settings open and close (kept while the app runs)
   static final _open = <String>{};
-  void _tool(Future<void> Function() f) { if (widget.inDrawer) Navigator.of(context).pop(); f(); }
+  /// run a tool from the menu. The drawer closes first, which ends this menu's context, so the tool gets the
+  /// app's navigator context instead (it stays alive for the whole dialog → dialog → screen flow).
+  void _tool(Future<void> Function(BuildContext) f) {
+    final nav = Navigator.of(context);
+    if (widget.inDrawer) nav.pop();
+    f(nav.context);
+  }
   Widget _group(String id, String title, IconData icon, List<Widget> items) {
     if (widget.compact) return _item(icon: icon, color: Colors.teal, label: title, onTap: () {});
     final open = _open.contains(id);
@@ -336,15 +342,15 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
         // ---- Tools ----
         _group('tools', 'Tools', Icons.handyman_rounded, [
           _item(icon: Icons.compare_arrows_rounded, color: const Color(0xFF0EA5E9), label: 'Drive compare', sub: 'What is already there, what is missing',
-              onTap: () => _tool(() => compareTool(context))),
+              onTap: () => _tool((c) => compareTool(c))),
           _subhead('copy', 'Copy / Backup', Icons.copy_all_rounded),
           if (_open.contains('copy')) ...[
             _item(icon: Icons.sd_card_rounded, color: orange, label: 'SD card / camera → HDD', sub: 'Photos & videos by month taken',
                 onTap: () => _do(() => widget.onTab(4))),
             _item(icon: Icons.content_copy_rounded, color: orange, label: 'HDD → HDD clone', sub: 'A whole drive, same folders',
-                onTap: () => _tool(() => copyTool(context, clone: true))),
+                onTap: () => _tool((c) => copyTool(c, clone: true))),
             _item(icon: Icons.east_rounded, color: orange, label: 'From → To', sub: 'Any folder to any folder',
-                onTap: () => _tool(() => copyTool(context, clone: false))),
+                onTap: () => _tool((c) => copyTool(c, clone: false))),
           ],
           if (Api.I.admin)
             _item(icon: Icons.add_to_drive_rounded, color: const Color(0xFF4285F4), label: 'Google Drive sync', sub: 'Google Drive & Takeout import',
@@ -369,7 +375,7 @@ class _SideNavState extends State<SideNav> with WidgetsBindingObserver {
           _item(icon: Icons.link_rounded, color: Colors.indigo, label: 'Share links', sub: 'Copy, send, remove', onTap: () => _push(() => const ShareLinksScreen())),
           _item(icon: Icons.show_chart_rounded, color: const Color(0xFF6366F1), label: 'Performance', sub: 'CPU, RAM, disks, temperature', onTap: () => _push(() => const PerfScreen())),
           _item(icon: Icons.system_update_rounded, color: Brand.gold, label: 'Apps — new version', sub: 'You have v$kAppVersion · download the newest',
-              onTap: () => _tool(() => openLatestApp(context))),
+              onTap: () => _tool((c) => openLatestApp(c))),
           _item(icon: Icons.tune_rounded, color: Colors.teal, label: 'All settings', sub: 'Server, connection, photos, public page…',
               onTap: () => _push(() => const SettingsScreen())),
         ]),
