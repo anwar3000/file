@@ -306,7 +306,8 @@ try {
         $items = [];
         foreach ($c['items'] as $id => $it) $items[] = $it + ['id' => $id, 'mine' => $it['user'] === $u['name']];
         $out = ['on' => !empty($c['on']), 'sharing' => !empty($c['sharing']), 'title' => $c['title'], 'items' => $items, 'url' => $c['url'], 'links' => $c['links'], 'showApp' => !empty($c['showApp'])];
-        if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']), 'hasPass' => $c['hash'] !== ''];
+        if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']),
+            'senders' => array_values(array_map(function ($x) { return ['name' => $x['name'], 'added' => (int)($x['added'] ?? 0), 'last' => (int)($x['last'] ?? 0), 'count' => (int)($x['count'] ?? 0), 'note' => $x['note'] ?? '']; }, $c['senders']))];
         json_out($out);
     case 'pub_set':
         $u = require_admin();
@@ -343,9 +344,32 @@ try {
                 $c['links'][] = ['title' => mb_substr($t, 0, 60), 'url' => $lu, 'note' => $note];
             }
         }
-        $pass = param('pass');
-        if ($pass !== '') { if (strlen($pass) < 6) fail('Passcode: at least 6 characters'); $c['hash'] = password_hash($pass, PASSWORD_DEFAULT); }
+        $c['hash'] = '';   // the old shared passcode is gone: senders sign in with their own name + password
         pub_save($c);
+        json_out(['ok' => true]);
+    case 'pub_sender_set':
+        // add a sender for the public page, or give one a new password (admin)
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $name = trim(preg_replace('/\s+/', ' ', (string)param('name')));
+        if (!preg_match('/^[\p{L}\p{N} ._@-]{2,40}$/u', $name)) fail('Name: 2–40 letters or numbers');
+        $pass = (string)param('pass');
+        $c = pub_cfg(); $key = mb_strtolower($name); $old = $c['senders'][$key] ?? null;
+        if (!$old && $pass === '') fail('Give a password');
+        if ($pass !== '' && strlen($pass) < 8) fail('Password: at least 8 characters');
+        $r = $old ?: ['name' => $name, 'added' => time()];
+        $r['name'] = $name;
+        if ($pass !== '') $r['hash'] = password_hash($pass, PASSWORD_DEFAULT);
+        if (param('note', null) !== null) $r['note'] = mb_substr(trim((string)param('note')), 0, 80);
+        $c['senders'][$key] = $r;
+        pub_save($c);
+        json_out(['ok' => true, 'new' => !$old]);
+    case 'pub_sender_del':
+        require_admin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
+        $c = pub_cfg(); $key = mb_strtolower(trim((string)param('name')));
+        if (!isset($c['senders'][$key])) fail('No such sender', 404);
+        unset($c['senders'][$key]); pub_save($c);
         json_out(['ok' => true]);
     case 'disk_phone':
         // the phone tells which drive was plugged into it, so the server knows it next time too

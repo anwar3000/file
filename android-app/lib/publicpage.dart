@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 
@@ -21,7 +22,7 @@ Future<void> refreshPublicPage() async {
 }
 
 /// PUBLIC PAGE: what anyone sees at the web address without signing in.
-/// Admin: switch on/off, which folder is open, upload passcode. Everyone: what they put on it (remove with confirmation).
+/// Admin: switch on/off, which folder is open, who can send files (name + password each). Everyone: what they put on it (remove with confirmation).
 class PublicPageScreen extends StatefulWidget {
   const PublicPageScreen({super.key});
   @override
@@ -32,9 +33,9 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
   Map<String, dynamic>? j;
   String? err;
   bool busy = false, on = false, upload = true, showApp = true;
-  final path = TextEditingController(), title = TextEditingController(), pass = TextEditingController(), addr = TextEditingController();
+  final path = TextEditingController(), title = TextEditingController(), addr = TextEditingController();
+  List<Map<String, dynamic>> senders = [];
   List<Map<String, String>> links = [];
-  bool showPass = false;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -48,6 +49,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
         publicPageOn.value = on;
         publicSharing.value = r['sharing'] != false;
         addr.text = r['url'] ?? '';
+        senders = ((r['senders'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
         links = ((r['links'] as List?) ?? const []).map((e) => (e as Map).map((k, v) => MapEntry('$k', '$v'))).toList();
         path.text = (r['path'] ?? '') == '' ? 'Main/Public' : r['path'];
         title.text = r['title'] ?? 'Pi Cloud';
@@ -58,13 +60,95 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
   Future<void> _save() async {
     setState(() => busy = true);
     try {
-      await Api.I.post('pub_set', {'on': on ? '1' : '0', 'upload': upload ? '1' : '0', 'path': path.text.trim(), 'title': title.text.trim(), 'pass': pass.text,
+      await Api.I.post('pub_set', {'on': on ? '1' : '0', 'upload': upload ? '1' : '0', 'path': path.text.trim(), 'title': title.text.trim(),
         'url': addr.text.trim(), 'showApp': showApp ? '1' : '0', 'links': jsonEncode(links)});
-      pass.clear();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved')));
       await _load();
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
     if (mounted) setState(() => busy = false);
+  }
+
+  String _when(int t) {
+    if (t <= 0) return 'never';
+    final d = DateTime.fromMillisecondsSinceEpoch(t * 1000);
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${m[d.month - 1]} ${d.year}';
+  }
+
+  String _newPassword() {
+    const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final r = Random.secure();
+    return List.generate(10, (_) => a[r.nextInt(a.length)]).join();
+  }
+
+  /// add a sender (name + password) or give one a new password
+  Future<void> _editSender(Map<String, dynamic>? s) async {
+    final name = TextEditingController(text: s?['name'] ?? ''), pw = TextEditingController(), note = TextEditingController(text: s?['note'] ?? '');
+    var show = true;
+    String? msg;
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, ss) => AlertDialog(
+      title: Text(s == null ? 'Add someone who can send files' : 'Change ${s['name']}'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, enabled: s == null, autofocus: s == null,
+            decoration: const InputDecoration(labelText: 'Name (they type this)', helperText: 'e.g. ahmed or site-team', border: OutlineInputBorder(), isDense: true)),
+        const SizedBox(height: 10),
+        TextField(controller: pw, obscureText: !show,
+            decoration: InputDecoration(labelText: s == null ? 'Password (8 or more)' : 'New password (empty = keep)', border: const OutlineInputBorder(), isDense: true,
+              suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(tooltip: 'Make one', icon: const Icon(Icons.casino_outlined), onPressed: () => ss(() { pw.text = _newPassword(); show = true; })),
+                IconButton(icon: Icon(show ? Icons.visibility_off : Icons.visibility), onPressed: () => ss(() => show = !show)),
+              ]))),
+        const SizedBox(height: 10),
+        TextField(controller: note, decoration: const InputDecoration(labelText: 'Note (optional)', helperText: 'Who it is, e.g. supplier ABC', border: OutlineInputBorder(), isDense: true)),
+        if (msg != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(msg!, style: TextStyle(color: Theme.of(c).colorScheme.error))),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () async {
+          final n = name.text.trim(), p = pw.text;
+          if (n.length < 2) { ss(() => msg = 'Give a name'); return; }
+          if (s == null && p.length < 8) { ss(() => msg = 'Password: at least 8 characters'); return; }
+          if (s != null && p.isNotEmpty && p.length < 8) { ss(() => msg = 'Password: at least 8 characters'); return; }
+          try {
+            await Api.I.post('pub_sender_set', {'name': n, 'pass': p, 'note': note.text.trim()});
+            if (c.mounted) Navigator.pop(c, true);
+          } catch (e) { ss(() => msg = '$e'); }
+        }, child: const Text('Save')),
+      ],
+    )));
+    if (ok != true || !mounted) return;
+    final n = name.text.trim(), p = pw.text;
+    await _load();
+    if (!mounted || p.isEmpty) return;
+    // show once so it can be sent to the person (it is never shown again)
+    final link = addr.text.trim();
+    final text = 'Pi Cloud: send files${link.isEmpty ? '' : ' at $link'}\nName: $n\nPassword: $p';
+    await showDialog(context: context, builder: (c) => AlertDialog(
+      title: const Text('Saved'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Send these to the person now. The password is not shown again.'),
+        const SizedBox(height: 10),
+        SelectableText(text, style: const TextStyle(fontFamily: 'monospace')),
+      ]),
+      actions: [
+        TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: text)); Navigator.pop(c); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied'))); }, child: const Text('Copy')),
+        FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
+      ],
+    ));
+  }
+
+  Future<void> _removeSender(Map<String, dynamic> s) async {
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: Text('Remove ${s['name']}?'),
+      content: const Text('They will no longer be able to send files to the public page. Files they already sent stay.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error), onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
+      ],
+    ));
+    if (ok != true) return;
+    try { await Api.I.post('pub_sender_del', {'name': s['name']}); await _load(); }
+    catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
   }
 
   Future<void> _editLink(int i) async {
@@ -210,16 +294,23 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
                 const SizedBox(height: 10),
                 TextField(controller: path, decoration: const InputDecoration(labelText: 'Open folder (drive/folder)', helperText: 'Created if missing, e.g. Main/Public', border: OutlineInputBorder(), isDense: true)),
                 const SizedBox(height: 6),
-                SwitchListTile(value: upload, onChanged: (v) => setState(() => upload = v), title: const Text('Allow uploads with passcode'),
-                    subtitle: const Text('Into the open folder only · 10 wrong tries = 15 min lock')),
-                TextField(
-                  controller: pass, obscureText: !showPass,
-                  decoration: InputDecoration(
-                    labelText: j!['hasPass'] == true ? 'New upload passcode (leave empty to keep)' : 'Upload passcode (not set yet)',
-                    border: const OutlineInputBorder(), isDense: true,
-                    suffixIcon: IconButton(icon: Icon(showPass ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => showPass = !showPass)),
-                  ),
-                ),
+                SwitchListTile(value: upload, onChanged: (v) => setState(() => upload = v), title: const Text('Let people send files'),
+                    subtitle: const Text('Into the open folder only · each person signs in with a name + password · 10 wrong tries = 15 min lock')),
+                if (upload) ...[
+                  Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 4), child: Text('Who can send files', style: Theme.of(context).textTheme.titleSmall)),
+                  if (senders.isEmpty)
+                    const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Nobody yet. Until you add someone, the page shows no Send files box.')),
+                  for (final x in senders)
+                    Card(child: ListTile(
+                      dense: true, leading: const Icon(Icons.person_outline_rounded),
+                      title: Text('${x['name']}'),
+                      subtitle: Text([if ('${x['note'] ?? ''}'.isNotEmpty) '${x['note']}', 'last sent: ${_when((x['last'] ?? 0) as int)}', if (((x['count'] ?? 0) as int) > 0) '${x['count']} files'].join(' · '),
+                          maxLines: 2, overflow: TextOverflow.ellipsis),
+                      onTap: () => _editSender(x),
+                      trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => _removeSender(x)),
+                    )),
+                  Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => _editSender(null), icon: const Icon(Icons.person_add_alt_1_rounded), label: const Text('Add a person'))),
+                ],
                 const SizedBox(height: 10),
                 TextField(controller: addr, keyboardType: TextInputType.url, onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(labelText: 'Public address (optional)', helperText: 'e.g. https://share.thepetals.cc — Cloudflare → http://localhost:8088',

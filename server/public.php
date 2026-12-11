@@ -2,7 +2,7 @@
 // PUBLIC PAGE — served on its own port 8088 (no sign-in there, the login site and API are not reachable on that port).
 //   /?p=SUB               browse the open folder          /?i=ID&f=SUB   browse something staff shared
 //   &dl=1 download · &view=1 open in browser · &th=1 small preview
-//   POST ?p=SUB&up=1  (pass, file | mkdir) → JSON, one file per request; passcode set in Settings → Public page
+//   POST ?p=SUB&up=1  (user, pass, file | mkdir) → JSON, one file per request; senders (name + password) are made in Settings → Public page
 require __DIR__ . '/lib.php';
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
@@ -32,19 +32,21 @@ $base = $inItem ? pub_item_path($c, $id) : pub_root($c);
 $target = $base === null ? null : ($sub === '' ? $base : $base . '/' . $sub);
 $q = function ($s) use ($inItem, $id) { return $inItem ? 'i=' . urlencode($id) . '&f=' . urlencode($s) : 'p=' . urlencode($s); };
 
-// ----- upload (open folder only, passcode) -----
+// ----- upload (open folder only, sender name + password) -----
 if (isset($_GET['up'])) {
     if ($inItem || $target === null || !is_dir($target)) fail('This folder is not available', 404);
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
-    if (($e = pub_check_pass($c, param('pass'))) !== '') fail($e, 403);
+    list($e, $who) = pub_check_login($c, param('user'), param('pass'));
+    if ($e !== '') fail($e, 403);
     if (isset($_GET['check'])) json_out(['ok' => true]);
     $mk = trim(param('mkdir'));
-    if ($mk !== '') { $n = pub_free_name($target, $mk); if (!@mkdir("$target/$n", 0775)) fail('Could not create the folder', 500); json_out(['ok' => true, 'name' => $n]); }
+    if ($mk !== '') { $n = pub_free_name($target, $mk); if (!@mkdir("$target/$n", 0775)) fail('Could not create the folder', 500); hist_add(['user' => 'public', 'kind' => 'upload', 'label' => "Public new folder by $who: " . ($sub === '' ? '' : "$sub/") . $n . ' · ' . client_ip(), 'ok' => 1]); json_out(['ok' => true, 'name' => $n]); }
     if (empty($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) fail('Upload failed (max 80 MB per file)', 400);
     $n = pub_free_name($target, $_FILES['file']['name']);
     if (!move_uploaded_file($_FILES['file']['tmp_name'], "$target/$n")) fail('Could not save the file', 500);
     @chmod("$target/$n", 0664);
-    hist_add(['user' => 'public', 'kind' => 'upload', 'label' => 'Public upload: ' . ($sub === '' ? '' : "$sub/") . $n . ' · ' . client_ip(), 'ok' => 1]);
+    hist_add(['user' => 'public', 'kind' => 'upload', 'label' => "Public upload by $who: " . ($sub === '' ? '' : "$sub/") . $n . ' · ' . client_ip(), 'ok' => 1]);
+    pub_sender_used($who);
     json_out(['ok' => true, 'name' => $n]);
 }
 
@@ -128,7 +130,7 @@ foreach ($c['links'] as $k => $l) {
     $apps[] = $l;
 }
 $platform = function ($ext) { return $ext === 'APK' ? 'Android' : (in_array($ext, ['EXE', 'MSI'], true) ? 'Windows' : ($ext === 'DMG' || $ext === 'PKG' ? 'Mac' : ($ext === '' ? 'Web link' : $ext))); };
-$canUp = !$inItem && $found === null && $target !== null && !empty($c['upload']) && $c['hash'] !== '';
+$canUp = !$inItem && $found === null && $target !== null && !empty($c['upload']) && !empty($c['senders']);
 $crumbs = []; $acc = '';
 foreach ($sub === '' ? [] : explode('/', $sub) as $part) { $acc = $acc === '' ? $part : "$acc/$part"; $crumbs[] = [$part, $acc]; }
 $rootName = $inItem ? ($c['items'][$id]['name'] ?? 'Shared') : 'Public folder';
@@ -274,7 +276,7 @@ tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--bg)}
 /* send files */
 .drop{background:var(--paper);border:1.5px dashed var(--line2);border-radius:14px;padding:26px}
 .drop.over{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 8%,var(--paper))}
-.drop .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.drop .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.drop .row input{flex:1 1 180px}
 .drop input[type=password]{flex:1 1 220px;min-width:0;padding:12px 14px;border-radius:10px;border:1px solid var(--line2);background:var(--paper);color:var(--ink);font:inherit}
 .btn{border:0;border-radius:10px;padding:12px 18px;font:600 15px var(--sans);cursor:pointer;background:var(--act);color:#fff}.btn:hover{background:var(--act2)}
 .btn.alt{background:transparent;color:var(--act);border:1px solid var(--line2)}
@@ -334,7 +336,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
       <a href="?p=#files" class="<?= !$inItem && $sub === '' && $found === null ? '' : '' ?>"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Public folder</a>
       <div class="sub"><?php foreach (array_slice($subdirs, 0, 14) as $d): ?><a href="?p=<?= $h(urlencode($d)) ?>#files" class="<?= !$inItem && ($sub === $d || strpos($sub, "$d/") === 0) ? 'on' : '' ?>"><?= $h($d) ?></a><?php endforeach; ?></div>
     </div><?php endif; ?>
-    <?php if ($canUp || (!empty($c['upload']) && $c['hash'] !== '')): ?><div class="group"><h3>Share with us</h3><a href="<?= $canUp ? '#send' : './#send' ?>"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v4h14v-4"/></svg>Send files</a></div><?php endif; ?>
+    <?php if ($canUp || (!empty($c['upload']) && !empty($c['senders']))): ?><div class="group"><h3>Share with us</h3><a href="<?= $canUp ? '#send' : './#send' ?>"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v4h14v-4"/></svg>Send files</a></div><?php endif; ?>
   </nav></aside>
 
   <main>
@@ -400,9 +402,10 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
     <section id="send">
       <div class="drop" id="drop">
         <h2>Send files to <?= $h($here) ?></h2>
-        <p style="margin:6px 0 0;color:var(--soft)">Drag files onto this box or choose them. Enter the passcode you were given. Up to 80 MB per file.</p>
-        <div class="row"><input type="password" id="pc" placeholder="Passcode" autocomplete="off" aria-label="Passcode">
-          <button class="btn" id="pick" type="button">Choose files</button><button class="btn alt" id="mk" type="button">New folder</button></div>
+        <p style="margin:6px 0 0;color:var(--soft)">Sign in with the name and password you were given, then choose files or drag them onto this box. Up to 80 MB per file.</p>
+        <form class="row" id="who" onsubmit="return false"><input id="un" name="username" placeholder="Name" autocomplete="username" autocapitalize="off" aria-label="Name">
+          <input type="password" id="pc" name="password" placeholder="Password" autocomplete="current-password" aria-label="Password"></form>
+        <div class="row"><button class="btn" id="pick" type="button">Choose files</button><button class="btn alt" id="mk" type="button">New folder</button></div>
         <input type="file" id="files-in" multiple hidden>
         <div id="msg" role="status"></div><ul class="prog" id="prog"></ul>
       </div>
@@ -451,17 +454,19 @@ document.addEventListener('keydown', e => { if (cur < 0) return; if (e.key === '
 let tx = 0; $('#lb').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
 $('#lb').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 60) show(cur + (d < 0 ? 1 : -1)); });
 <?php if ($canUp): ?>
-const upUrl = '?<?= $h($q($sub)) ?>&up=1', pc = $('#pc'), msg = $('#msg');
-try { pc.value = sessionStorage.getItem('pc') || ''; } catch (e) {}
+const upUrl = '?<?= $h($q($sub)) ?>&up=1', pc = $('#pc'), un = $('#un'), msg = $('#msg');
+try { un.value = sessionStorage.getItem('pun') || ''; pc.value = sessionStorage.getItem('pc') || ''; } catch (e) {}
+function cred(f) { f.append('user', un.value.trim()); f.append('pass', pc.value); return f; }
 function say(t, k) { msg.textContent = t; msg.className = k || ''; }
 async function check() {
-  if (!pc.value) { say('Enter the passcode first.', 'bad'); pc.focus(); return false; }
-  const f = new FormData(); f.append('pass', pc.value);
+  if (!un.value.trim()) { say('Enter your name first.', 'bad'); un.focus(); return false; }
+  if (!pc.value) { say('Enter your password first.', 'bad'); pc.focus(); return false; }
+  const f = cred(new FormData());
   let r, j = {};
   try { r = await fetch(upUrl + '&check=1', { method: 'POST', body: f }); j = await r.json().catch(() => ({})); }
   catch (e) { say('No connection to the server. Check your internet and try again.', 'bad'); return false; }
-  if (!r.ok) { say(j.error === 'Wrong passcode' ? 'That passcode is not right. Check it and try again.' : (j.error || 'Sending is not allowed right now.'), 'bad'); return false; }
-  say(''); try { sessionStorage.setItem('pc', pc.value); } catch (e) {} return true;
+  if (!r.ok) { say(j.error === 'Wrong name or password' ? 'That name or password is not right. Check them and try again.' : (j.error || 'Sending is not allowed right now.'), 'bad'); return false; }
+  say(''); try { sessionStorage.setItem('pun', un.value.trim()); sessionStorage.setItem('pc', pc.value); } catch (e) {} return true;
 }
 async function send(list) {
   if (!list.length || !(await check())) return; let ok = 0, bad = 0;
@@ -469,7 +474,7 @@ async function send(list) {
     const li = document.createElement('li'); li.innerHTML = '<i></i><span></span>'; $('#prog').appendChild(li);
     const lab = li.querySelector('span'), fill = li.querySelector('i'); lab.textContent = file.name;
     await new Promise(res => {
-      const f = new FormData(); f.append('pass', pc.value); f.append('file', file);
+      const f = cred(new FormData()); f.append('file', file);
       const x = new XMLHttpRequest(); x.open('POST', upUrl);
       x.upload.onprogress = ev => { const p = Math.round(ev.loaded / ev.total * 100); fill.style.width = p + '%'; lab.textContent = `${file.name}: ${p}%`; };
       x.onload = () => { if (x.status === 200) { ok++; li.className = 'ok'; lab.textContent = `Sent: ${file.name}`; } else { bad++; let m = 'not sent'; try { m = JSON.parse(x.responseText).error; } catch (e) {} li.className = 'bad'; lab.textContent = `Not sent: ${file.name} (${m})`; } res(); };
@@ -480,14 +485,15 @@ async function send(list) {
   say(bad ? `${ok} sent, ${bad} not sent.` : `${ok} ${ok === 1 ? 'file' : 'files'} sent. Updating the list…`, bad ? 'bad' : 'ok');
   if (ok && !bad) setTimeout(() => location.reload(), 1200);
 }
-// open the picker straight away (phones block it after waiting for the server); the passcode is checked before sending
-$('#pick').onclick = () => { if (!pc.value) { say('Enter the passcode first.', 'bad'); pc.focus(); return; } say(''); $('#files-in').click(); };
+// open the picker straight away (phones block it after waiting for the server); name + password are checked before sending
+$('#pick').onclick = () => { if (!un.value.trim()) { say('Enter your name first.', 'bad'); un.focus(); return; } if (!pc.value) { say('Enter your password first.', 'bad'); pc.focus(); return; } say(''); $('#files-in').click(); };
 $('#files-in').onchange = e => { const l = [...e.target.files]; e.target.value = ''; send(l); };
-pc.addEventListener('keydown', async e => { if (e.key === 'Enter') { e.preventDefault(); if (await check()) say('Passcode accepted. Now tap Choose files.', 'ok'); } });
-pc.addEventListener('change', async () => { if (pc.value && await check()) say('Passcode accepted. Now tap Choose files.', 'ok'); });
+const signIn = async () => { if (un.value.trim() && pc.value && await check()) say(`Signed in as ${un.value.trim()}. Now tap Choose files.`, 'ok'); };
+pc.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); signIn(); } });
+pc.addEventListener('change', signIn);
 $('#mk').onclick = async () => {
   if (!(await check())) return; const n = prompt('Name for the new folder'); if (!n) return;
-  const f = new FormData(); f.append('pass', pc.value); f.append('mkdir', n);
+  const f = cred(new FormData()); f.append('mkdir', n);
   const r = await fetch(upUrl, { method: 'POST', body: f }); const j = await r.json().catch(() => ({}));
   if (r.ok) location.href = '?<?= $h($q($sub === '' ? '' : $sub . '/')) ?>' + encodeURIComponent(j.name) + '#files'; else say(j.error || 'Could not create the folder.', 'bad');
 };

@@ -2229,7 +2229,7 @@ function recap($u, $days = 7) {
 function pub_cfg() {
     $c = load_json('public.json');
     return $c + ['on' => false, 'title' => 'Pi Cloud', 'owner' => '', 'path' => '', 'upload' => true, 'hash' => '', 'items' => [],
-                 'url' => '', 'links' => [], 'showApp' => true, 'sharing' => true];
+                 'url' => '', 'links' => [], 'showApp' => true, 'sharing' => true, 'senders' => []];
 }
 /** true when this request came in on the public port (8088 vhost sets PICLOUD_PUBLIC) */
 function pub_port() {
@@ -2254,13 +2254,23 @@ function pub_item_path($c, $id, $sub = '') {
     if ($sub !== '' && !is_dir($base)) return null;
     return $sub === '' ? $base : $base . '/' . $sub;
 }
-/** the passcode guard for public uploads (shares the login lock-out: too many wrong tries = 15 min wait) */
-function pub_check_pass($c, $pass) {
+/** sign-in for public uploads: a name + password the admin made (Settings → Public page → Who can send files).
+ *  Shares the login lock-out: too many wrong tries = 15 min wait. Returns [error, name]. */
+function pub_check_login($c, $user, $pass) {
     $ip = client_ip();
-    if (login_fails($ip) >= MAX_LOGIN_FAILS) return 'Too many wrong passcodes. Try again in 15 minutes.';
-    if (empty($c['upload']) || $c['hash'] === '') return 'Uploading is switched off';
-    if (!password_verify((string)$pass, $c['hash'])) { add_login_fail($ip); return 'Wrong passcode'; }
-    return '';
+    if (login_fails($ip) >= MAX_LOGIN_FAILS) return ['Too many wrong tries. Try again in 15 minutes.', ''];
+    if (empty($c['upload']) || empty($c['senders'])) return ['Sending files is switched off', ''];
+    $key = mb_strtolower(trim((string)$user));
+    $s = $key === '' ? null : ($c['senders'][$key] ?? null);
+    // same work for unknown names, so a wrong name and a wrong password look the same
+    $ok = password_verify((string)$pass, $s['hash'] ?? '$2y$10$UfvzI/WFlQzwzJvnuNIj3O.peN4glOhQsbuz/T.itRKlELr8CkzaS');
+    if (!$s || !$ok || !empty($s['off'])) { add_login_fail($ip); return ['Wrong name or password', '']; }
+    return ['', $s['name']];
+}
+/** mark when a sender last sent something */
+function pub_sender_used($key) {
+    $c = pub_cfg(); $key = mb_strtolower($key);
+    if (isset($c['senders'][$key])) { $c['senders'][$key]['last'] = time(); $c['senders'][$key]['count'] = (int)($c['senders'][$key]['count'] ?? 0) + 1; pub_save($c); }
 }
 /** a free file name in $dir ("photo.jpg" → "photo (2).jpg") */
 function pub_free_name($dir, $name) {
