@@ -456,7 +456,9 @@ function say(t, k) { msg.textContent = t; msg.className = k || ''; }
 async function check() {
   if (!pc.value) { say('Enter the passcode first.', 'bad'); pc.focus(); return false; }
   const f = new FormData(); f.append('pass', pc.value);
-  const r = await fetch(upUrl + '&check=1', { method: 'POST', body: f }); const j = await r.json().catch(() => ({}));
+  let r, j = {};
+  try { r = await fetch(upUrl + '&check=1', { method: 'POST', body: f }); j = await r.json().catch(() => ({})); }
+  catch (e) { say('No connection to the server. Check your internet and try again.', 'bad'); return false; }
   if (!r.ok) { say(j.error === 'Wrong passcode' ? 'That passcode is not right. Check it and try again.' : (j.error || 'Sending is not allowed right now.'), 'bad'); return false; }
   say(''); try { sessionStorage.setItem('pc', pc.value); } catch (e) {} return true;
 }
@@ -477,8 +479,11 @@ async function send(list) {
   say(bad ? `${ok} sent, ${bad} not sent.` : `${ok} ${ok === 1 ? 'file' : 'files'} sent. Updating the list…`, bad ? 'bad' : 'ok');
   if (ok && !bad) setTimeout(() => location.reload(), 1200);
 }
-$('#pick').onclick = async () => { if (await check()) $('#files-in').click(); };
-$('#files-in').onchange = e => send([...e.target.files]);
+// open the picker straight away (phones block it after waiting for the server); the passcode is checked before sending
+$('#pick').onclick = () => { if (!pc.value) { say('Enter the passcode first.', 'bad'); pc.focus(); return; } say(''); $('#files-in').click(); };
+$('#files-in').onchange = e => { const l = [...e.target.files]; e.target.value = ''; send(l); };
+pc.addEventListener('keydown', async e => { if (e.key === 'Enter') { e.preventDefault(); if (await check()) say('Passcode accepted. Now tap Choose files.', 'ok'); } });
+pc.addEventListener('change', async () => { if (pc.value && await check()) say('Passcode accepted. Now tap Choose files.', 'ok'); });
 $('#mk').onclick = async () => {
   if (!(await check())) return; const n = prompt('Name for the new folder'); if (!n) return;
   const f = new FormData(); f.append('pass', pc.value); f.append('mkdir', n);
