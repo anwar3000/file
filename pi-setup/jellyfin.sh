@@ -38,6 +38,15 @@ docker run -d --name jellyfin --restart unless-stopped --network host \
   -v /var/lib/picloud-dlna:/media/TV:ro \
   $DEV jellyfin/jellyfin:latest >/dev/null
 
+# hardware transcoding on the graphics chip (AMD Vega / Intel): switch it on once, unless already chosen in Jellyfin
+if [ -n "$RENDER_GID" ] && [ -e /dev/dri/renderD128 ]; then
+  for i in $(seq 1 30); do [ -f /srv/jellyfin/config/config/encoding.xml ] || [ -f /srv/jellyfin/config/encoding.xml ] && break; sleep 2; done
+  E=$(ls /srv/jellyfin/config/config/encoding.xml /srv/jellyfin/config/encoding.xml 2>/dev/null | head -1)
+  if ! grep -q '<HardwareAccelerationType>vaapi\|<HardwareAccelerationType>qsv' "$E" 2>/dev/null; then
+    picloud-jellyfin fast 2>/dev/null || bash "$(dirname "$0")/picloud-jellyfin" fast || true
+  fi
+fi
+
 IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
 echo
 echo "Jellyfin is starting (first start takes ~1 minute)."

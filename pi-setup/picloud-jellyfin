@@ -1,5 +1,9 @@
 #!/bin/bash
-# Jellyfin control for the Pi Cloud apps (run as root via picloud-rootq): status | start | stop | remove
+# Jellyfin control for the Pi Cloud apps (run as root via picloud-rootq): status | start | stop | remove | check | fast
+#   check  why playback stutters: graphics chip, hardware transcoding, recent transcodes (speed < 1x = stutter), CPU, disks
+#   fast   switch Jellyfin to hardware transcoding on the AMD/Intel graphics (VAAPI) and restart it
+CFG=/srv/jellyfin/config
+enc_file() { for f in "$CFG/config/encoding.xml" "$CFG/encoding.xml"; do [ -f "$f" ] && { echo "$f"; return; }; done; echo "$CFG/config/encoding.xml"; }
 case "$1" in
   status)
     if ! command -v docker >/dev/null || ! docker inspect jellyfin >/dev/null 2>&1; then echo '{"installed":false}'; exit 0; fi
@@ -9,5 +13,72 @@ case "$1" in
   start)  docker update --restart unless-stopped jellyfin >/dev/null && docker start jellyfin >/dev/null && echo started ;;
   stop)   docker update --restart no jellyfin >/dev/null && docker stop jellyfin >/dev/null && echo stopped ;;   # stays stopped after a restart
   remove) docker rm -f jellyfin >/dev/null && echo removed ;;   # settings in /srv/jellyfin and all videos stay
-  *) echo "usage: status|start|stop|remove"; exit 1 ;;
+  check)
+    docker inspect jellyfin >/dev/null 2>&1 || { echo "Jellyfin is not installed."; exit 0; }
+    echo "== Jellyfin: $(docker inspect -f '{{.State.Status}}' jellyfin), $(docker stats --no-stream --format 'CPU {{.CPUPerc}}  RAM {{.MemUsage}}' jellyfin)"
+    echo "== Graphics chip for transcoding"
+    if [ -e /dev/dri/renderD128 ]; then
+      echo "   /dev/dri/renderD128 present on the server"
+      docker exec jellyfin test -e /dev/dri/renderD128 && echo "   ...and passed into Jellyfin" || echo "   !! NOT passed into Jellyfin: run  sudo bash pi-setup/jellyfin.sh"
+      docker exec jellyfin /usr/lib/jellyfin-ffmpeg/vainfo --display drm --device /dev/dri/renderD128 2>/dev/null | grep -E "Driver version|VAProfileH264High|VAProfileHEVCMain10" | sed 's/^/   /' | head -6
+    else echo "   none found: Jellyfin can only transcode on the CPU"; fi
+    F=$(enc_file); HW=$(grep -o '<HardwareAccelerationType>[^<]*' "$F" 2>/dev/null | cut -d'>' -f2)
+    echo "== Hardware transcoding setting: ${HW:-none}  ($F)"
+    [ "${HW:-none}" = none ] && echo "   !! OFF: every transcode uses the CPU. Fix: sudo picloud-jellyfin fast"
+    echo "== Last transcodes (speed below 1x = the video can not keep up = stutter)"
+    ls -t "$CFG"/log/FFmpeg.Transcode-*.log 2>/dev/null | head -5 | while read -r L; do
+      IN=$(grep -m1 -oE "Stream #0:0[^:]*: Video: [a-z0-9]+[^,]*" "$L" | sed 's/.*Video: //')
+      OUT=$(grep -A3 "Stream mapping" "$L" | grep -m1 -oE "\([a-z0-9_]+ \([a-z0-9_]+\) -> [a-z0-9_]+ \([a-z0-9_]+\)\)" )
+      SP=$(grep -oE "speed=[ ]*[0-9.]+x" "$L" | tail -1 | tr -d ' ')
+      echo "   $(basename "$L" | cut -c1-40): in [$IN] ${OUT:+-> $OUT} last ${SP:-?}"
+    done
+    echo "== Server load: $(cut -d' ' -f1-3 /proc/loadavg) on $(nproc) threads; CPU temp $(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null | awk '{printf "%d C",$1/1000}')"
+    echo "== Busy programs"; top -b -n1 -o %CPU | sed -n '8,13p' | awk '{printf "   %-6s %s\n",$9"%",$12}'
+    echo "== Disks (read test, 200 MB from a video on each)"
+    for d in /mnt/disk1 /mnt/disk2 /mnt/disk3 /srv/picloud/files; do
+      mountpoint -q "$d" 2>/dev/null || [ "$d" = /srv/picloud/files ] || continue
+      V=$(find "$d" -xdev -type f \( -iname '*.mkv' -o -iname '*.mp4' \) -size +300M 2>/dev/null | head -1)
+      [ -n "$V" ] || continue
+      R=$(nice -n 10 dd if="$V" of=/dev/null bs=4M count=50 iflag=direct 2>&1 | grep -oE "[0-9.,]+ [MG]B/s" | tail -1)
+      echo "   $d: ${R:-?}  (a 4K film needs ~10-15 MB/s, 1080p ~3-5 MB/s)"
+    done ;;
+  fast)
+    docker inspect jellyfin >/dev/null 2>&1 || { echo "Jellyfin is not installed."; exit 1; }
+    [ -e /dev/dri/renderD128 ] || { echo "No graphics chip (/dev/dri/renderD128) on this server: hardware transcoding is not possible."; exit 1; }
+    docker exec jellyfin test -e /dev/dri/renderD128 || { echo "The graphics chip is not passed into Jellyfin: run  sudo bash pi-setup/jellyfin.sh  first."; exit 1; }
+    F=$(enc_file); mkdir -p "$(dirname "$F")"
+    docker stop jellyfin >/dev/null
+    [ -f "$F" ] && cp "$F" "$F.bak-$(date +%Y%m%d%H%M)"
+    python3 - "$F" <<'PY'
+import sys, os, xml.etree.ElementTree as ET
+ET.register_namespace('xsi', 'http://www.w3.org/2001/XMLSchema-instance'); ET.register_namespace('xsd', 'http://www.w3.org/2001/XMLSchema')
+f = sys.argv[1]
+if os.path.exists(f):
+    tree = ET.parse(f); r = tree.getroot()
+else:
+    r = ET.Element('EncodingOptions'); tree = ET.ElementTree(r)
+def put(tag, val):
+    e = r.find(tag)
+    if e is None: e = ET.SubElement(r, tag)
+    for c in list(e): e.remove(c)
+    if isinstance(val, list):
+        e.text = None
+        for v in val: ET.SubElement(e, 'string').text = v
+    else: e.text = val
+put('HardwareAccelerationType', 'vaapi')
+put('VaapiDevice', '/dev/dri/renderD128')
+put('EnableHardwareEncoding', 'true')
+put('HardwareDecodingCodecs', ['h264', 'hevc', 'mpeg2video', 'vc1', 'vp8', 'vp9'])   # AMD Vega (Ryzen 5000): no AV1 decode
+put('EnableDecodingColorDepth10Hevc', 'true')
+put('EnableDecodingColorDepth10Vp9', 'true')
+put('AllowHevcEncoding', 'false')        # H.264 out plays on every TV / phone
+put('EnableThrottling', 'true')          # transcode only a little ahead: less CPU
+put('EnableSegmentDeletion', 'true')
+put('EncodingThreadCount', '-1')
+ET.indent(tree) if hasattr(ET, 'indent') else None
+tree.write(f, encoding='utf-8', xml_declaration=True)
+PY
+    chown --reference="$CFG" "$F" 2>/dev/null || true
+    docker start jellyfin >/dev/null && echo "Hardware transcoding (VAAPI on /dev/dri/renderD128) switched on; Jellyfin restarted. Old setting saved as $F.bak-*" ;;
+  *) echo "usage: status|start|stop|remove|check|fast"; exit 1 ;;
 esac
