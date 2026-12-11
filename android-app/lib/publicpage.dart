@@ -87,7 +87,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
     var show = true;
     String? msg;
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, ss) => AlertDialog(
-      title: Text(s == null ? 'Add someone who can send files' : 'Change ${s['name']}'),
+      title: Text(s == null ? 'Add someone who can open the page' : 'Change ${s['name']}'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: name, enabled: s == null, autofocus: s == null,
             decoration: const InputDecoration(labelText: 'Name (they type this)', helperText: 'e.g. ahmed or site-team', border: OutlineInputBorder(), isDense: true)),
@@ -122,7 +122,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
     if (!mounted || p.isEmpty) return;
     // show once so it can be sent to the person (it is never shown again)
     final link = addr.text.trim();
-    final text = 'Pi Cloud: send files${link.isEmpty ? '' : ' at $link'}\nName: $n\nPassword: $p';
+    final text = 'Files${link.isEmpty ? '' : ': $link'}\nName: $n\nPassword: $p';
     await showDialog(context: context, builder: (c) => AlertDialog(
       title: const Text('Saved'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -140,7 +140,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
   Future<void> _removeSender(Map<String, dynamic> s) async {
     final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
       title: Text('Remove ${s['name']}?'),
-      content: const Text('They will no longer be able to send files to the public page. Files they already sent stay.'),
+      content: const Text('They will be signed out and can no longer open the public page. Files they already sent stay.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
         FilledButton(style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error), onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
@@ -294,17 +294,19 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
                 const SizedBox(height: 10),
                 TextField(controller: path, decoration: const InputDecoration(labelText: 'Open folder (drive/folder)', helperText: 'Created if missing, e.g. Main/Public', border: OutlineInputBorder(), isDense: true)),
                 const SizedBox(height: 6),
-                SwitchListTile(value: upload, onChanged: (v) => setState(() => upload = v), title: const Text('Let people send files'),
-                    subtitle: const Text('Into the open folder only · each person signs in with a name + password · 10 wrong tries = 15 min lock')),
-                if (upload) ...[
-                  Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 4), child: Text('Who can send files', style: Theme.of(context).textTheme.titleSmall)),
+                SwitchListTile(value: upload, onChanged: (v) => setState(() => upload = v), title: const Text('Signed-in people can also send files'),
+                    subtitle: const Text('Into the open folder only')),
+                ...[
+                  Padding(padding: const EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text('Who can open the page', style: Theme.of(context).textTheme.titleSmall)),
+                  const Padding(padding: EdgeInsets.fromLTRB(4, 2, 4, 6), child: Text('Nothing opens without a name + password: no list, no preview, no download. 10 wrong tries = 15 min lock.',
+                      style: TextStyle(fontSize: 12.5))),
                   if (senders.isEmpty)
-                    const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Nobody yet. The page asks for a name + password, so add someone to let them send files.')),
+                    const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Nobody yet, so nobody can open the page. Add a person below.')),
                   for (final x in senders)
                     Card(child: ListTile(
                       dense: true, leading: const Icon(Icons.person_outline_rounded),
                       title: Text('${x['name']}'),
-                      subtitle: Text([if ('${x['note'] ?? ''}'.isNotEmpty) '${x['note']}', 'last sent: ${_when((x['last'] ?? 0) as int)}', if (((x['count'] ?? 0) as int) > 0) '${x['count']} files'].join(' · '),
+                      subtitle: Text([if ('${x['note'] ?? ''}'.isNotEmpty) '${x['note']}', 'last signed in: ${_when((x['seen'] ?? 0) as int)}', if (((x['count'] ?? 0) as int) > 0) '${x['count']} files sent'].join(' · '),
                           maxLines: 2, overflow: TextOverflow.ellipsis),
                       onTap: () => _editSender(x),
                       trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => _removeSender(x)),

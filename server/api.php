@@ -307,7 +307,7 @@ try {
         foreach ($c['items'] as $id => $it) $items[] = $it + ['id' => $id, 'mine' => $it['user'] === $u['name']];
         $out = ['on' => !empty($c['on']), 'sharing' => !empty($c['sharing']), 'title' => $c['title'], 'items' => $items, 'url' => $c['url'], 'links' => $c['links'], 'showApp' => !empty($c['showApp'])];
         if (!empty($u['admin'])) $out += ['path' => $c['path'], 'owner' => $c['owner'], 'upload' => !empty($c['upload']),
-            'senders' => array_values(array_map(function ($x) { return ['name' => $x['name'], 'added' => (int)($x['added'] ?? 0), 'last' => (int)($x['last'] ?? 0), 'count' => (int)($x['count'] ?? 0), 'note' => $x['note'] ?? '']; }, $c['senders']))];
+            'senders' => array_values(array_map(function ($x) { return ['name' => $x['name'], 'added' => (int)($x['added'] ?? 0), 'last' => (int)($x['last'] ?? 0), 'seen' => (int)($x['seen'] ?? 0), 'count' => (int)($x['count'] ?? 0), 'note' => $x['note'] ?? '']; }, $c['senders']))];
         json_out($out);
     case 'pub_set':
         $u = require_admin();

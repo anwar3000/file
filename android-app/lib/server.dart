@@ -17,7 +17,7 @@ import 'topapps.dart';
 import 'netsettings.dart';
 import 'jellyfin.dart';
 
-const kAppVersion = '1.10.6';
+const kAppVersion = '1.10.7';
 
 /// Server dashboard: live Pi load, drives with free space, and (for admins)
 /// add / edit / remove drives and users from the phone.

@@ -16,6 +16,55 @@ if (empty($c['on'])) { http_response_code(503); ?><!doctype html><html lang="en"
 <div><img src="logo.png" width="56" height="56" alt="" style="border-radius:14px"><h1 style="font-size:22px;margin:14px 0 4px">This page is not open right now</h1>
 <p style="margin:0;color:#5B6576">Ask the person who sent you the link to open it again.</p></div></body></html><?php exit; }
 
+// ----- sign-in: nothing on the page (list, preview, download, upload) opens without a name + password -----
+if (isset($_GET['logout'])) { pub_session_end(); header('Location: ./'); exit; }
+$loginErr = '';
+if (isset($_GET['login']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    list($loginErr, $k) = pub_login($c, param('user'), param('pass'));
+    if ($loginErr === '') {
+        pub_session_make($c, $k);
+        $c['senders'][$k]['seen'] = time(); pub_save($c);
+        hist_add(['user' => 'public', 'kind' => 'login', 'label' => 'Public page sign-in: ' . $c['senders'][$k]['name'] . ' · ' . client_ip(), 'ok' => 1]);
+        $next = (string)param('next');
+        header('Location: ' . (preg_match('/^\?[^\r\n]*$/', $next) ? './' . $next : './')); exit;
+    }
+}
+$me = pub_session($c);
+if (!$me) {
+    if (isset($_GET['up']) || isset($_GET['th']) || isset($_GET['dl']) || isset($_GET['view']) || isset($_GET['app'])) {
+        if (isset($_GET['up'])) fail('Signed out. Reload the page and sign in again.', 401);
+        http_response_code(401); exit('Sign in first.');
+    }
+    $next = (string)($_SERVER['QUERY_STRING'] ?? ''); $next = $next === '' || strpos($next, 'login') !== false ? '' : '?' . $next;
+    http_response_code($loginErr === '' ? 200 : 403);
+    $title = $c['title'] ?: 'Pi Cloud'; ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title><?= $h($title) ?> · Sign in</title><link rel="icon" href="logo.png"><meta name="theme-color" content="#0C1E3A">
+<style>
+:root{--navy:#0C1E3A;--gold:#D4A72C;--bg:#F4F6F9;--ink:#15202E;--soft:#5D6878;--line:#C9D0DA;--sheet:#fff;--act:#0F5E73;--bad:#B42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0D1520;--ink:#E7ECF3;--soft:#98A3B4;--line:#3A4A61;--sheet:#1A2536;--act:#57BFD2;--bad:#F97066}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px}
+.card{width:100%;max-width:380px;background:var(--sheet);border:1px solid var(--line);border-radius:18px;padding:28px 24px}
+.hd{display:flex;align-items:center;gap:12px;margin-bottom:18px}.hd img{width:48px;height:48px;border-radius:12px;background:var(--navy)}
+h1{font-size:20px;margin:0}.hd span{color:var(--soft);font-size:14px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+input{width:100%;font:inherit;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit}
+input:focus{outline:3px solid var(--gold);outline-offset:1px}
+button{width:100%;margin-top:18px;font:600 16px/1 inherit;padding:14px;border:0;border-radius:10px;background:var(--act);color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#0D1520}}
+.err{color:var(--bad);margin:12px 0 0;font-size:14.5px}.foot{margin-top:16px;color:var(--soft);font-size:13px;text-align:center}
+</style></head><body>
+<form class="card" method="post" action="./?login=1">
+  <div class="hd"><img src="logo.png" alt=""><div><h1><?= $h($title) ?></h1><span>Sign in to see and send files</span></div></div>
+  <input type="hidden" name="next" value="<?= $h($next) ?>">
+  <label for="u">Name</label><input id="u" name="user" autocomplete="username" autocapitalize="off" required value="<?= $h(param('user')) ?>" <?= $loginErr === '' ? 'autofocus' : '' ?>>
+  <label for="p">Password</label><input id="p" name="pass" type="password" autocomplete="current-password" required <?= $loginErr !== '' ? 'autofocus' : '' ?>>
+  <?php if ($loginErr !== ''): ?><p class="err" role="alert"><?= $h($loginErr === 'Wrong name or password' ? 'That name or password is not right.' : $loginErr) ?></p><?php endif; ?>
+  <button type="submit">Sign in</button>
+  <p class="foot">No account? Ask the person who sent you this link.<br><?= $h(APP_NAME) ?> v<?= $h(APP_VERSION) ?></p>
+</form></body></html><?php exit;
+}
+$who = $me['name'];
+
 // an app / installer uploaded in Settings → Public page → Apps & links
 if (isset($_GET['app'])) {
     $l = $c['links'][(int)$_GET['app']] ?? null;
@@ -36,8 +85,7 @@ $q = function ($s) use ($inItem, $id) { return $inItem ? 'i=' . urlencode($id) .
 if (isset($_GET['up'])) {
     if ($inItem || $target === null || !is_dir($target)) fail('This folder is not available', 404);
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Use POST', 405);
-    list($e, $who) = pub_check_login($c, param('user'), param('pass'));
-    if ($e !== '') fail($e, 403);
+    if (empty($c['upload'])) fail('Sending files is switched off', 403);
     if (isset($_GET['check'])) json_out(['ok' => true]);
     $mk = trim(param('mkdir'));
     if ($mk !== '') { $n = pub_free_name($target, $mk); if (!@mkdir("$target/$n", 0775)) fail('Could not create the folder', 500); hist_add(['user' => 'public', 'kind' => 'upload', 'label' => "Public new folder by $who: " . ($sub === '' ? '' : "$sub/") . $n . ' · ' . client_ip(), 'ok' => 1]); json_out(['ok' => true, 'name' => $n]); }
@@ -46,7 +94,7 @@ if (isset($_GET['up'])) {
     if (!move_uploaded_file($_FILES['file']['tmp_name'], "$target/$n")) fail('Could not save the file', 500);
     @chmod("$target/$n", 0664);
     hist_add(['user' => 'public', 'kind' => 'upload', 'label' => "Public upload by $who: " . ($sub === '' ? '' : "$sub/") . $n . ' · ' . client_ip(), 'ok' => 1]);
-    pub_sender_used($who);
+    pub_sender_used($me['key']);
     json_out(['ok' => true, 'name' => $n]);
 }
 
@@ -181,6 +229,7 @@ a{color:inherit}:focus-visible{outline:3px solid var(--gold);outline-offset:2px;
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
 /* top bar */
+.top a.out{color:#fff;opacity:.8;font-size:14px;text-decoration:none;white-space:nowrap}.top a.out:hover{opacity:1;text-decoration:underline}
 .top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-bottom:1px solid rgba(255,255,255,.08)}
 .top .wrap{display:flex;align-items:center;gap:14px;height:64px}
 .top .logo{width:36px;height:36px;border-radius:10px}
@@ -304,6 +353,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
   <a class="brand" href="./"><b><?= $h($title) ?></b><span>File and app downloads</span></a>
   <form action="./" method="get" role="search"><input name="s" value="<?= $h($s) ?>" placeholder="Search files" aria-label="Search files"></form>
   <?php if ($canUp): ?><a class="send" href="#send">Send files</a><?php endif; ?>
+  <a class="out" href="?logout=1" title="Signed in as <?= $h($who) ?>">Sign out</a>
 </div></header>
 
 <div class="hero<?= $home && $found === null ? '' : ' compact' ?>"><div class="wrap">
@@ -402,9 +452,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
     <section id="send">
       <div class="drop" id="drop">
         <h2>Send files to <?= $h($here) ?></h2>
-        <p style="margin:6px 0 0;color:var(--soft)">Sign in with the name and password you were given, then choose files or drag them onto this box. Up to 80 MB per file.</p>
-        <form class="row" id="who" onsubmit="return false"><input id="un" name="username" placeholder="Name" autocomplete="username" autocapitalize="off" aria-label="Name">
-          <input type="password" id="pc" name="password" placeholder="Password" autocomplete="current-password" aria-label="Password"></form>
+        <p style="margin:6px 0 0;color:var(--soft)">Choose files or drag them onto this box. Up to 80 MB per file.</p>
         <div class="row"><button class="btn" id="pick" type="button">Choose files</button><button class="btn alt" id="mk" type="button">New folder</button></div>
         <input type="file" id="files-in" multiple hidden>
         <div id="msg" role="status"></div><ul class="prog" id="prog"></ul>
@@ -415,7 +463,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
   </main>
 </div>
 
-<footer><div class="wrap"><span><b><?= $h($title) ?></b>, a product of Oxygen IoT</span><span><?= $h(APP_NAME) ?> v<?= $h(APP_VERSION) ?></span></div></footer>
+<footer><div class="wrap"><span><b><?= $h($title) ?></b>, a product of Oxygen IoT · signed in as <?= $h($who) ?> (<a href="?logout=1">sign out</a>)</span><span><?= $h(APP_NAME) ?> v<?= $h(APP_VERSION) ?></span></div></footer>
 
 <div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Preview">
   <div class="tb"><b id="lbn"></b><a id="lbd" href="#" download>Download</a><button type="button" id="lbx">Close</button></div>
@@ -454,30 +502,18 @@ document.addEventListener('keydown', e => { if (cur < 0) return; if (e.key === '
 let tx = 0; $('#lb').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
 $('#lb').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 60) show(cur + (d < 0 ? 1 : -1)); });
 <?php if ($canUp): ?>
-const upUrl = '?<?= $h($q($sub)) ?>&up=1', pc = $('#pc'), un = $('#un'), msg = $('#msg');
-try { un.value = sessionStorage.getItem('pun') || ''; pc.value = sessionStorage.getItem('pc') || ''; } catch (e) {}
-function cred(f) { f.append('user', un.value.trim()); f.append('pass', pc.value); return f; }
+const upUrl = '?<?= $h($q($sub)) ?>&up=1', msg = $('#msg');
 function say(t, k) { msg.textContent = t; msg.className = k || ''; }
-async function check() {
-  if (!un.value.trim()) { say('Enter your name first.', 'bad'); un.focus(); return false; }
-  if (!pc.value) { say('Enter your password first.', 'bad'); pc.focus(); return false; }
-  const f = cred(new FormData());
-  let r, j = {};
-  try { r = await fetch(upUrl + '&check=1', { method: 'POST', body: f }); j = await r.json().catch(() => ({})); }
-  catch (e) { say('No connection to the server. Check your internet and try again.', 'bad'); return false; }
-  if (!r.ok) { say(j.error === 'Wrong name or password' ? 'That name or password is not right. Check them and try again.' : (j.error || 'Sending is not allowed right now.'), 'bad'); return false; }
-  say(''); try { sessionStorage.setItem('pun', un.value.trim()); sessionStorage.setItem('pc', pc.value); } catch (e) {} return true;
-}
 async function send(list) {
-  if (!list.length || !(await check())) return; let ok = 0, bad = 0;
+  if (!list.length) return; let ok = 0, bad = 0;
   for (const file of list) {
     const li = document.createElement('li'); li.innerHTML = '<i></i><span></span>'; $('#prog').appendChild(li);
     const lab = li.querySelector('span'), fill = li.querySelector('i'); lab.textContent = file.name;
     await new Promise(res => {
-      const f = cred(new FormData()); f.append('file', file);
+      const f = new FormData(); f.append('file', file);
       const x = new XMLHttpRequest(); x.open('POST', upUrl);
       x.upload.onprogress = ev => { const p = Math.round(ev.loaded / ev.total * 100); fill.style.width = p + '%'; lab.textContent = `${file.name}: ${p}%`; };
-      x.onload = () => { if (x.status === 200) { ok++; li.className = 'ok'; lab.textContent = `Sent: ${file.name}`; } else { bad++; let m = 'not sent'; try { m = JSON.parse(x.responseText).error; } catch (e) {} li.className = 'bad'; lab.textContent = `Not sent: ${file.name} (${m})`; } res(); };
+      x.onload = () => { if (x.status === 401) { setTimeout(() => location.reload(), 1500); } if (x.status === 200) { ok++; li.className = 'ok'; lab.textContent = `Sent: ${file.name}`; } else { bad++; let m = 'not sent'; try { m = JSON.parse(x.responseText).error; } catch (e) {} li.className = 'bad'; lab.textContent = `Not sent: ${file.name} (${m})`; } res(); };
       x.onerror = () => { bad++; li.className = 'bad'; lab.textContent = `Not sent: ${file.name} (connection lost)`; res(); };
       x.send(f);
     });
@@ -485,15 +521,11 @@ async function send(list) {
   say(bad ? `${ok} sent, ${bad} not sent.` : `${ok} ${ok === 1 ? 'file' : 'files'} sent. Updating the list…`, bad ? 'bad' : 'ok');
   if (ok && !bad) setTimeout(() => location.reload(), 1200);
 }
-// open the picker straight away (phones block it after waiting for the server); name + password are checked before sending
-$('#pick').onclick = () => { if (!un.value.trim()) { say('Enter your name first.', 'bad'); un.focus(); return; } if (!pc.value) { say('Enter your password first.', 'bad'); pc.focus(); return; } say(''); $('#files-in').click(); };
+$('#pick').onclick = () => { say(''); $('#files-in').click(); };
 $('#files-in').onchange = e => { const l = [...e.target.files]; e.target.value = ''; send(l); };
-const signIn = async () => { if (un.value.trim() && pc.value && await check()) say(`Signed in as ${un.value.trim()}. Now tap Choose files.`, 'ok'); };
-pc.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); signIn(); } });
-pc.addEventListener('change', signIn);
 $('#mk').onclick = async () => {
-  if (!(await check())) return; const n = prompt('Name for the new folder'); if (!n) return;
-  const f = cred(new FormData()); f.append('mkdir', n);
+  const n = prompt('Name for the new folder'); if (!n) return;
+  const f = new FormData(); f.append('mkdir', n);
   const r = await fetch(upUrl, { method: 'POST', body: f }); const j = await r.json().catch(() => ({}));
   if (r.ok) location.href = '?<?= $h($q($sub === '' ? '' : $sub . '/')) ?>' + encodeURIComponent(j.name) + '#files'; else say(j.error || 'Could not create the folder.', 'bad');
 };

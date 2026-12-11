@@ -216,7 +216,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 () => _go(const MoveDriveScreen())),
           _tile(Icons.link_rounded, const [Color(0xFF6366F1), Color(0xFF0EA5E9)], 'My share links', 'Files and folders shared by link · copy, send or remove',
               () => _go(const ShareLinksScreen())),
-          _tile(Icons.public_rounded, const [Color(0xFF0EA5E9), Color(0xFF2563EB)], 'Public page', 'One open folder for everyone · who can send files · shared items',
+          _tile(Icons.public_rounded, const [Color(0xFF0EA5E9), Color(0xFF2563EB)], 'Public page', 'One folder behind a name + password · who can open it · shared items',
               () => _go(const PublicPageScreen())),
           _tile(Icons.content_copy_rounded, const [Color(0xFF8B5CF6), Color(0xFFEC4899)], 'Find duplicate files', 'Free space by removing extra copies',
               () => _go(const DuplicatesScreen())),

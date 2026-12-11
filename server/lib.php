@@ -2254,18 +2254,38 @@ function pub_item_path($c, $id, $sub = '') {
     if ($sub !== '' && !is_dir($base)) return null;
     return $sub === '' ? $base : $base . '/' . $sub;
 }
-/** sign-in for public uploads: a name + password the admin made (Settings → Public page → Who can send files).
- *  Shares the login lock-out: too many wrong tries = 15 min wait. Returns [error, name]. */
-function pub_check_login($c, $user, $pass) {
+/** sign-in for the public page: a name + password the admin made (Settings → Public page → Who can open the page).
+ *  Nothing on the page opens without it. Shares the login lock-out: too many wrong tries = 15 min wait. Returns [error, key]. */
+function pub_login($c, $user, $pass) {
     $ip = client_ip();
     if (login_fails($ip) >= MAX_LOGIN_FAILS) return ['Too many wrong tries. Try again in 15 minutes.', ''];
-    if (empty($c['upload']) || empty($c['senders'])) return ['Sending files is switched off', ''];
     $key = mb_strtolower(trim((string)$user));
     $s = $key === '' ? null : ($c['senders'][$key] ?? null);
     // same work for unknown names, so a wrong name and a wrong password look the same
     $ok = password_verify((string)$pass, $s['hash'] ?? '$2y$10$UfvzI/WFlQzwzJvnuNIj3O.peN4glOhQsbuz/T.itRKlELr8CkzaS');
     if (!$s || !$ok || !empty($s['off'])) { add_login_fail($ip); return ['Wrong name or password', '']; }
-    return ['', $s['name']];
+    return ['', $key];
+}
+/** the signed-in cookie of the public page; it stops working when the person is removed or gets a new password */
+const PUB_COOKIE = 'pcpub';
+function pub_session_make($c, $key, $days = 7) {
+    $g = substr(hash('sha256', $c['senders'][$key]['hash'] ?? ''), 0, 12);
+    $payload = b64url(json_encode(['k' => $key, 'exp' => time() + $days * 86400, 'g' => $g]));
+    $tok = $payload . '.' . sign('pub:' . $payload);
+    $https = ($_SERVER['HTTPS'] ?? '') === 'on' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https' || !empty($_SERVER['HTTP_CF_VISITOR']) && strpos($_SERVER['HTTP_CF_VISITOR'], 'https') !== false;
+    setcookie(PUB_COOKIE, $tok, ['expires' => time() + $days * 86400, 'path' => '/', 'httponly' => true, 'secure' => $https, 'samesite' => 'Lax']);
+}
+function pub_session_end() { setcookie(PUB_COOKIE, '', ['expires' => time() - 3600, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']); }
+/** the signed-in person's record (with 'key'), or null */
+function pub_session($c) {
+    $tok = (string)($_COOKIE[PUB_COOKIE] ?? '');
+    $parts = explode('.', $tok);
+    if (count($parts) !== 2 || !hash_equals(sign('pub:' . $parts[0]), $parts[1])) return null;
+    $d = json_decode(b64url_dec($parts[0]), true);
+    if (!is_array($d) || ($d['exp'] ?? 0) < time()) return null;
+    $s = $c['senders'][$d['k'] ?? ''] ?? null;
+    if (!$s || !empty($s['off']) || !hash_equals(substr(hash('sha256', $s['hash'] ?? ''), 0, 12), (string)($d['g'] ?? ''))) return null;
+    return $s + ['key' => $d['k']];
 }
 /** mark when a sender last sent something */
 function pub_sender_used($key) {
