@@ -421,6 +421,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
 </div>
 
 <script>
+(() => {   // own scope: names like top / close must not clash with the browser's window.top / window.close
 const $ = s => document.querySelector(s);
 // the small search appears in the top bar once the big one scrolls away
 const top = $('#top'), hero = document.querySelector('form.find');
@@ -495,5 +496,6 @@ const drop = $('#drop');
 ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); }));
 document.addEventListener('drop', e => send([...e.dataTransfer.files]));
 <?php endif; ?>
+})();
 </script>
 </body></html>
