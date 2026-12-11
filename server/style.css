@@ -522,6 +522,13 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .nav.sub.open,.sub2.open{display:flex;flex-direction:column;gap:2px}
 .sub2{padding-left:30px}
 .sub2 .nav-i{font-size:13.5px;padding:7px 12px}
+.cmpsetup{display:flex;align-items:center;gap:10px;margin:12px 0}
+.cmpslot{flex:1;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:16px;border-radius:16px;
+ border:1.5px dashed var(--line2);background:transparent;color:inherit;font:inherit;cursor:pointer;text-align:center;word-break:break-word}
+.cmpslot:hover{border-color:var(--pri)}.cmpslot .ic{font-size:30px;line-height:1.2}.cmpslot b{font-size:16px}
+.cmpslot.set{border-style:solid;border-width:2px;border-color:var(--pri);background:rgba(37,99,235,.07)}.cmpslot .chg{color:var(--pri)}
+.cmpswap{flex:none;font-size:18px;padding:8px 12px}
+@media (max-width:640px){.cmpsetup{flex-direction:column;align-items:stretch}.cmpswap{align-self:center;transform:rotate(90deg)}}
 .cmpbig{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
 .cmpbig div{border-radius:12px;padding:12px;font-size:13px}
 .cmpbig b{display:block;font-size:22px}
@@ -539,3 +546,4 @@ body.share{display:flex;align-items:center;justify-content:center;min-height:100
 .upkinds button span{font-size:26px}
 .hd-up h4 a{font-weight:500;color:var(--muted);cursor:pointer;margin-left:6px}
 .hd-up h4 a:hover{color:var(--gold)}
+.btn:disabled{opacity:.45;cursor:default;pointer-events:none}

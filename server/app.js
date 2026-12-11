@@ -765,10 +765,27 @@ async function sideUpload(dest) {
   if (r && r.startsWith('r:')) return sideUpload(r.slice(2));
 }
 // ---- Drive compare: two folders → counts, what is missing, copy the missing ones
+// two boxes side by side (one above the other on a narrow screen); click a box to choose its drive or folder
 async function toolCompare() {
-  const a = await pickFolder('Compare — first drive or folder'); if (!a) return;
-  const b = await pickFolder('…with which drive or folder?'); if (!b) return;
-  if (a === b) return toast('Pick two different folders');
+  let a = '', b = '';
+  try { a = localStorage.getItem('pc_cmpA') || ''; b = localStorage.getItem('pc_cmpB') || ''; } catch (e) {}
+  for (;;) {
+    const slot = (v, k, label) => `<button type="button" class="cmpslot${v ? ' set' : ''}" data-u="${k}"><span class="muted small">${label}</span>
+      <span class="ic">${v ? (v.includes('/') ? '📁' : '🖴') : '＋'}</span><b>${v ? esc(v.split('/').pop()) : 'Click to choose a drive or folder'}</b>
+      ${v ? `<span class="muted small">/${esc(v)}</span><span class="small chg">Click to change</span>` : ''}</button>`;
+    const same = a && b && a === b;
+    const r = await dialog(`<h3>Drive compare</h3>
+      <div class="cmpsetup">${slot(a, 'a', 'Compare this')}<button type="button" class="btn cmpswap" data-u="swap" title="Swap" ${a || b ? '' : 'disabled'}>⇄</button>${slot(b, 'b', 'With this')}</div>
+      ${same ? '<p class="bad small">Pick two different folders</p>' : ''}
+      <p class="muted small">Shows what each has, which files are already in the second one and which are missing, and lets you copy the missing ones. Nothing is deleted.</p>
+      <div class="acts"><button class="btn" data-v="no">Close</button><button class="btn primary" data-u="go" ${a && b && !same ? '' : 'disabled'}>Compare</button></div>`,
+      { init: close => $('#dlgCard').querySelectorAll('[data-u]').forEach(x => x.onclick = () => close(x.dataset.u)) });
+    if (r === 'a' || r === 'b') { const v = await pickFolder(r === 'a' ? 'Compare — this drive or folder' : '…with this drive or folder', r === 'a' ? a : b); if (v) { if (r === 'a') a = v; else b = v; } }
+    else if (r === 'swap') { const t = a; a = b; b = t; }
+    else if (r === 'go') break;
+    else return;
+    try { localStorage.setItem('pc_cmpA', a); localStorage.setItem('pc_cmpB', b); } catch (e) {}
+  }
   let timer;
   const draw = async () => {
     const box = document.getElementById('cmpBox'); if (!box) return clearInterval(timer);
