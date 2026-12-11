@@ -130,7 +130,7 @@ foreach ($c['links'] as $k => $l) {
     $apps[] = $l;
 }
 $platform = function ($ext) { return $ext === 'APK' ? 'Android' : (in_array($ext, ['EXE', 'MSI'], true) ? 'Windows' : ($ext === 'DMG' || $ext === 'PKG' ? 'Mac' : ($ext === '' ? 'Web link' : $ext))); };
-$canUp = !$inItem && $found === null && $target !== null && !empty($c['upload']) && !empty($c['senders']);
+$canUp = !$inItem && $found === null && $target !== null && !empty($c['upload']);
 $crumbs = []; $acc = '';
 foreach ($sub === '' ? [] : explode('/', $sub) as $part) { $acc = $acc === '' ? $part : "$acc/$part"; $crumbs[] = [$part, $acc]; }
 $rootName = $inItem ? ($c['items'][$id]['name'] ?? 'Shared') : 'Public folder';
@@ -336,7 +336,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;
       <a href="?p=#files" class="<?= !$inItem && $sub === '' && $found === null ? '' : '' ?>"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Public folder</a>
       <div class="sub"><?php foreach (array_slice($subdirs, 0, 14) as $d): ?><a href="?p=<?= $h(urlencode($d)) ?>#files" class="<?= !$inItem && ($sub === $d || strpos($sub, "$d/") === 0) ? 'on' : '' ?>"><?= $h($d) ?></a><?php endforeach; ?></div>
     </div><?php endif; ?>
-    <?php if ($canUp || (!empty($c['upload']) && !empty($c['senders']))): ?><div class="group"><h3>Share with us</h3><a href="<?= $canUp ? '#send' : './#send' ?>"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v4h14v-4"/></svg>Send files</a></div><?php endif; ?>
+    <?php if ($canUp || !empty($c['upload'])): ?><div class="group"><h3>Share with us</h3><a href="<?= $canUp ? '#send' : './#send' ?>"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v4h14v-4"/></svg>Send files</a></div><?php endif; ?>
   </nav></aside>
 
   <main>

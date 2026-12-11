@@ -299,7 +299,7 @@ class _PublicPageScreenState extends State<PublicPageScreen> {
                 if (upload) ...[
                   Padding(padding: const EdgeInsets.fromLTRB(4, 4, 4, 4), child: Text('Who can send files', style: Theme.of(context).textTheme.titleSmall)),
                   if (senders.isEmpty)
-                    const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Nobody yet. Until you add someone, the page shows no Send files box.')),
+                    const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 6), child: Text('Nobody yet. The page asks for a name + password, so add someone to let them send files.')),
                   for (final x in senders)
                     Card(child: ListTile(
                       dense: true, leading: const Icon(Icons.person_outline_rounded),
