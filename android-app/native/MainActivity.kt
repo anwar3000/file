@@ -175,13 +175,34 @@ class MainActivity : FlutterActivity() {
                             val st = v.state
                             if (st != android.os.Environment.MEDIA_MOUNTED && st != android.os.Environment.MEDIA_MOUNTED_READ_ONLY) continue
                             val dir = if (Build.VERSION.SDK_INT >= 30) v.directory else null
-                            val path = dir?.path ?: continue
+                            var path = dir?.path ?: v.uuid?.let { "/storage/$it" } ?: continue
+                            // some phones report a USB drive at its private mount (/mnt/media_rw/ID), which apps can not read;
+                            // the readable copy is /storage/ID when Android makes the drive visible to apps
+                            if (path.startsWith("/mnt/media_rw/")) {
+                                val alt = java.io.File("/storage/" + path.removePrefix("/mnt/media_rw/"))
+                                if (alt.isDirectory) path = alt.path
+                            }
+                            val hidden = path.startsWith("/mnt/media_rw/") || java.io.File(path).list() == null
                             val fs = try { StatFs(path) } catch (_: Exception) { null }
                             out.add(mapOf("name" to (v.getDescription(this) ?: "Storage"), "path" to path, "removable" to v.isRemovable,
                                 "primary" to v.isPrimary, "free" to (fs?.availableBytes ?: 0L), "total" to (fs?.totalBytes ?: 0L),
-                                "readOnly" to (st == android.os.Environment.MEDIA_MOUNTED_READ_ONLY)))
+                                "readOnly" to (st == android.os.Environment.MEDIA_MOUNTED_READ_ONLY),
+                                "hidden" to hidden, "uuid" to (v.uuid ?: "")))
                         }
                         result.success(out)
+                    }
+                    "openInFiles" -> {   // open a USB drive / card in the phone's own Files app (it can always read it; Share → Pi Cloud from there)
+                        val uuid = call.argument<String>("uuid") ?: ""
+                        var ok = false
+                        if (uuid.isNotEmpty()) try {
+                            val root = android.provider.DocumentsContract.buildRootUri("com.android.externalstorage.documents", uuid)
+                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(root, "vnd.android.document/root").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); ok = true
+                        } catch (_: Exception) {}
+                        if (!ok) for (pkg in listOf("com.sec.android.app.myfiles", "com.google.android.apps.nbu.files", "com.google.android.documentsui", "com.android.documentsui", "com.mi.android.globalFileexplorer")) {
+                            val i = packageManager.getLaunchIntentForPackage(pkg) ?: continue
+                            try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); ok = true; break } catch (_: Exception) {}
+                        }
+                        result.success(ok)
                     }
                     "taken" -> {   // when each photo / video was taken (EXIF DateTimeOriginal / video date), 0 if unknown
                         val paths = call.argument<List<String>>("paths") ?: emptyList()

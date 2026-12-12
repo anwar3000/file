@@ -525,6 +525,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
   }
 
   Future<void> _load({bool full = false}) async {
+    if (widget.root.startsWith('/mnt/media_rw/')) return;   // the phone keeps this drive private (HiddenDriveCard)
     await DocsBackup.I.checkAccess();
     if (!DocsBackup.I.access) { if (mounted) setState(() => access = false); return; }
     PhoneVol.list().then((v) { if (mounted) setState(() => vol = v.where((x) => x.path == widget.root).firstOrNull); });
@@ -720,7 +721,9 @@ class _DriveBrowserState extends State<DriveBrowser> {
             IconButton(tooltip: 'Eject', icon: const Icon(Icons.eject_rounded, color: Color(0xFFF97316)), onPressed: () => ejectDrive(context, widget.name)),
           ],
         ),
-        body: !access
+        body: widget.root.startsWith('/mnt/media_rw/')
+            ? HiddenDriveCard(root: widget.root)
+            : !access
             ? Center(
                 child: Padding(
                   padding: const EdgeInsets.all(28),

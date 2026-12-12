@@ -15,7 +15,15 @@ class PhoneVol {
   final String name, path;
   final bool removable, primary, readOnly;
   final int free, total;
-  PhoneVol(this.name, this.path, this.removable, this.primary, this.readOnly, this.free, this.total);
+  /// the phone shows this drive only to its own Files app (apps can not read the folder)
+  final bool hidden;
+  final String uuid;
+  PhoneVol(this.name, this.path, this.removable, this.primary, this.readOnly, this.free, this.total, {this.hidden = false, this.uuid = ''});
+
+  /// open it in the phone's own Files app (from there: select → Share → Pi Cloud)
+  static Future<bool> openInFiles(String uuid) async {
+    try { return await _ch.invokeMethod<bool>('openInFiles', {'uuid': uuid}) ?? false; } catch (_) { return false; }
+  }
 
   static const _ch = MethodChannel('picloud/bg');
   static Future<List<PhoneVol>> list() async {
@@ -25,7 +33,7 @@ class PhoneVol {
       return [
         for (final m in r)
           PhoneVol('${m['name']}', '${m['path']}', m['removable'] == true, m['primary'] == true, m['readOnly'] == true,
-              (m['free'] as num).toInt(), (m['total'] as num).toInt())
+              (m['free'] as num).toInt(), (m['total'] as num).toInt(), hidden: m['hidden'] == true, uuid: '${m['uuid'] ?? ''}')
       ];
     } catch (_) {
       return [];
@@ -96,7 +104,7 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
       setState(() {
         loading = false;
         items = [];
-        error = !DocsBackup.I.access ? 'access' : !Directory(widget.root).existsSync() ? 'gone' : '$e';
+        error = !DocsBackup.I.access ? 'access' : widget.root.startsWith('/mnt/media_rw/') ? 'hidden' : !Directory(widget.root).existsSync() ? 'gone' : '$e';
       });
     }
   }
@@ -287,6 +295,8 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
             : error == 'access'
                 ? _msg(Icons.folder_off_rounded, 'Pi Cloud needs “All files access” to show this drive.',
                     FilledButton.icon(onPressed: DocsBackup.I.askAccess, icon: const Icon(Icons.lock_open_rounded), label: const Text('Allow file access')))
+                : error == 'hidden'
+                    ? HiddenDriveCard(root: widget.root)
                 : error == 'gone'
                     ? _msg(Icons.usb_off_rounded, '${widget.name} is not plugged in any more.', null)
                     : error != null
@@ -416,5 +426,36 @@ class _LocalFolderPickerState extends State<LocalFolderPicker> {
         FilledButton(onPressed: at == null ? null : () => Navigator.pop(context, at), child: const Text('Here')),
       ],
     );
+  }
+}
+
+
+/// shown when the phone keeps a USB drive private to its own Files app (Android reports it at /mnt/media_rw/…, unreadable for apps)
+class HiddenDriveCard extends StatelessWidget {
+  final String root;
+  const HiddenDriveCard({super.key, required this.root});
+  @override
+  Widget build(BuildContext context) {
+    final uuid = root.split('/').where((x) => x.isNotEmpty).last;
+    final cs = Theme.of(context).colorScheme;
+    return ListView(padding: const EdgeInsets.all(20), children: [
+      Icon(Icons.lock_outline_rounded, size: 48, color: cs.primary),
+      const SizedBox(height: 10),
+      const Text('This phone keeps the USB drive private', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 8),
+      Text('Android on this phone shows plugged-in USB drives only to its own Files app, so Pi Cloud sees it as empty. Your files are fine.',
+          textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
+      const SizedBox(height: 18),
+      const Text('To send them to Pi Cloud now:', style: TextStyle(fontWeight: FontWeight.w600)),
+      const SizedBox(height: 6),
+      const Text('1. Tap “Open in Files app” below\n2. Open the folder, long-press to select (or Select all)\n3. Share → Pi Cloud → choose the folder → Upload them here'),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        onPressed: () async {
+          final ok = await PhoneVol.openInFiles(uuid);
+          if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Open the Files app yourself and pick the USB drive')));
+        },
+        icon: const Icon(Icons.folder_open_rounded), label: const Text('Open in Files app')),
+    ]);
   }
 }
