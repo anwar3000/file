@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'safdrive.dart';
 import 'api.dart';
 import 'drivebrowser.dart';
 import 'localdrive.dart';
@@ -730,7 +731,7 @@ class _ImportScreenState extends State<ImportScreen> {
             if (await dst.exists()) { failed++; continue; }
             await dst.parent.create(recursive: true);
             final part = File('${dst.parent.path}/.${dst.path.split('/').last}.picloud-part');
-            await e.copy(part.path);
+            await copyAnyFile(e.path, part.path);
             await part.rename(dst.path);
             try { await dst.setLastModified(await e.lastModified()); } catch (_) {}
             Transfer.I.addBytes(size);
@@ -833,7 +834,7 @@ class _ImportScreenState extends State<ImportScreen> {
               do { dst = File('${dir.path}/${dot > 0 ? '${name.substring(0, dot)} ($k)${name.substring(dot)}' : '$name ($k)'}'); k++; } while (await dst.exists());
             }
             final part = File('${dir.path}/.${dst.path.split('/').last}.picloud-part');
-            await srcF.copy(part.path);
+            await copyAnyFile(srcF.path, part.path);
             await part.rename(dst.path);
             try { await dst.setLastModified(date); } catch (_) {}
             Transfer.I.addBytes(size);

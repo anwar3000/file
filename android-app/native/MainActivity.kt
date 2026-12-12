@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.storage.StorageManager
@@ -89,8 +90,20 @@ class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val thumbs = Executors.newFixedThreadPool(3) // previews for files on a USB drive / the phone
     private val main = Handler(Looper.getMainLooper())
+    private val saf = Executors.newFixedThreadPool(4)   // reads of a private USB drive (SafFs)
+    private var safResult: MethodChannel.Result? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 9102) {
+            val r = safResult; safResult = null
+            val uri = data?.data
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) {}
+                val id = SafFs.save(this, uri)
+                r?.success(id ?: "sub")   // "sub": a folder inside was picked, not the whole drive
+            } else r?.success(null)
+            return
+        }
         if (requestCode == 9101) {
             val uri = data?.data
             val r = pickResult
@@ -137,7 +150,8 @@ class MainActivity : FlutterActivity() {
                         val sz = call.argument<Int>("size") ?: 256
                         thumbs.execute {
                             val bytes: ByteArray? = try {
-                                if (Build.VERSION.SDK_INT < 29) null else {
+                                if (path.startsWith("/saf/")) SafFs.thumb(this, path, sz)
+                                else if (Build.VERSION.SDK_INT < 29) null else {
                                     val f = File(path)
                                     val size = android.util.Size(sz, sz)
                                     val video = Regex("\\.(mp4|mov|mkv|m4v|avi|3gp|mts|m2ts|webm|insv)$", RegexOption.IGNORE_CASE).containsMatchIn(path)
@@ -182,14 +196,50 @@ class MainActivity : FlutterActivity() {
                                 val alt = java.io.File("/storage/" + path.removePrefix("/mnt/media_rw/"))
                                 if (alt.isDirectory) path = alt.path
                             }
-                            val hidden = path.startsWith("/mnt/media_rw/") || java.io.File(path).list() == null
-                            val fs = try { StatFs(path) } catch (_: Exception) { null }
+                            var hidden = path.startsWith("/mnt/media_rw/") || java.io.File(path).list() == null
+                            var free = 0L; var total = 0L
+                            // allowed once through Android's document access → readable as /saf/ID (see SafFs / safdrive.dart)
+                            if (hidden && v.uuid != null && SafFs.tree(this, v.uuid!!) != null) {
+                                path = "/saf/" + v.uuid; hidden = false
+                                try {
+                                    contentResolver.query(DocumentsContract.buildRootsUri("com.android.externalstorage.documents"),
+                                        arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_AVAILABLE_BYTES, DocumentsContract.Root.COLUMN_CAPACITY_BYTES), null, null, null)?.use { cu ->
+                                        while (cu.moveToNext()) if (cu.getString(0) == v.uuid) { free = cu.getLong(1); total = if (cu.isNull(2)) 0L else cu.getLong(2) }
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            val fs = if (path.startsWith("/saf/")) null else try { StatFs(path) } catch (_: Exception) { null }
                             out.add(mapOf("name" to (v.getDescription(this) ?: "Storage"), "path" to path, "removable" to v.isRemovable,
-                                "primary" to v.isPrimary, "free" to (fs?.availableBytes ?: 0L), "total" to (fs?.totalBytes ?: 0L),
+                                "primary" to v.isPrimary, "free" to (fs?.availableBytes ?: free), "total" to (fs?.totalBytes ?: total),
                                 "readOnly" to (st == android.os.Environment.MEDIA_MOUNTED_READ_ONLY),
                                 "hidden" to hidden, "uuid" to (v.uuid ?: "")))
                         }
                         result.success(out)
+                    }
+                    // ---- a USB drive the phone keeps private: allowed once, then read / written through Android's document access ----
+                    "safAsk" -> {
+                        safResult = result
+                        startActivityForResult(SafFs.askIntent(this, call.argument<String>("uuid") ?: "").addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 9102)
+                    }
+                    "safStat", "safList", "safRead", "safMkdirs", "safWrite", "safDelete", "safRename", "safCopyOut" -> {
+                        val p = call.argument<String>("path") ?: ""
+                        saf.execute {
+                            val r: Any? = try {
+                                when (call.method) {
+                                    "safStat" -> SafFs.stat(this, p)
+                                    "safList" -> SafFs.list(this, p)
+                                    "safRead" -> SafFs.read(this, p, (call.argument<Number>("offset") ?: 0).toLong(), call.argument<Int>("len") ?: 0)
+                                    "safMkdirs" -> SafFs.mkdirs(this, p)
+                                    "safWrite" -> SafFs.write(this, p, call.argument<ByteArray>("bytes") ?: ByteArray(0), call.argument<Boolean>("append") ?: false)
+                                    "safDelete" -> SafFs.delete(this, p)
+                                    "safRename" -> SafFs.rename(this, p, call.argument<String>("name") ?: "")
+                                    else -> SafFs.copyOut(this, p, call.argument<String>("dest") ?: "")
+                                }
+                            } catch (_: Throwable) { null }
+                            main.post { result.success(r) }
+                        }
                     }
                     "openInFiles" -> {   // open a USB drive / card in the phone's own Files app (it can always read it; Share → Pi Cloud from there)
                         val uuid = call.argument<String>("uuid") ?: ""
@@ -208,6 +258,7 @@ class MainActivity : FlutterActivity() {
                         val paths = call.argument<List<String>>("paths") ?: emptyList()
                         Thread {
                             val out = paths.parallelStream().map { p ->
+                                if (p.startsWith("/saf/")) SafFs.taken(this, p) else
                                 try {
                                     val ext = p.substringAfterLast('.', "").lowercase()
                                     if (ext in setOf("mp4", "mov", "m4v", "3gp", "mkv", "insv", "mts", "m2ts", "avi", "webm")) {

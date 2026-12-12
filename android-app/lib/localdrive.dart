@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 
+import 'safdrive.dart';
 import 'api.dart';
 import 'docs.dart';
+import 'drivebrowser.dart' show DriveBrowser;
 import 'main.dart' show FolderPicker;
 import 'theme.dart';
 import 'uploads.dart';
@@ -112,7 +114,7 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
   void _open(FileSystemEntity e) {
     if (sel.isNotEmpty) { setState(() => sel.contains(e.path) ? sel.remove(e.path) : sel.add(e.path)); return; }
     if (e is Directory) { dir = e.path; _load(); return; }
-    OpenFilex.open(e.path);
+    Saf.realPath(e.path).then(OpenFilex.open).catchError((x) => _toast('$x'));
   }
 
   bool get _atRoot => dir == widget.root;
@@ -194,7 +196,7 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
           final f = File(src);
           final len = await f.length();
           Transfer.I.label = '${move ? 'Moving' : 'Copying'} ${_base(src)}';
-          await f.copy(dst);
+          await copyAnyFile(src, dst);
           Transfer.I.addBytes(len);
           try { await File(dst).setLastModified(await f.lastModified()); } catch (_) {}
         }
@@ -324,8 +326,10 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
                                                 : _imgExt.contains(ext)
                                                     ? ClipRRect(
                                                         borderRadius: BorderRadius.circular(8),
-                                                        child: Image.file(File(e.path), fit: BoxFit.cover, cacheWidth: 120,
-                                                            errorBuilder: (_, __, ___) => const Icon(Icons.image_rounded)))
+                                                        child: isSaf(e.path)
+                                                            ? SizedBox(width: 48, height: 48, child: SafThumb(e.path, size: 48))
+                                                            : Image.file(File(e.path), fit: BoxFit.cover, cacheWidth: 120,
+                                                                errorBuilder: (_, __, ___) => const Icon(Icons.image_rounded)))
                                                     : FileTypeIcon(name: _base(e.path), type: 'file', size: 40),
                                       ),
                                       title: Text(_base(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -430,10 +434,34 @@ class _LocalFolderPickerState extends State<LocalFolderPicker> {
 }
 
 
-/// shown when the phone keeps a USB drive private to its own Files app (Android reports it at /mnt/media_rw/…, unreadable for apps)
+/// shown when the phone keeps a USB drive private to its own Files app (Android reports it at /mnt/media_rw/…, unreadable for apps).
+/// "Allow Pi Cloud to open this drive" (once per drive) makes it work like any other drive (/saf/<ID>, see safdrive.dart).
 class HiddenDriveCard extends StatelessWidget {
   final String root;
   const HiddenDriveCard({super.key, required this.root});
+
+  Future<void> _allow(BuildContext context, String uuid) async {
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Allow Pi Cloud to open this drive'),
+      content: const Text('Android now shows the drive. Do not open any folder: just tap “Use this folder” at the bottom, then “Allow”.\n\n'
+          'You only do this once for this drive.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Continue')),
+      ],
+    ));
+    if (ok != true) return;
+    final r = await Saf.ask(uuid);
+    if (!context.mounted || r == null) return;
+    if (r == 'sub') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please allow the whole drive: go back to its top level, then “Use this folder”.')));
+      return;
+    }
+    final v = (await PhoneVol.list()).where((x) => x.path == '/saf/$uuid').firstOrNull;
+    if (!context.mounted) return;
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => DriveBrowser(name: v?.name ?? 'USB drive', root: '/saf/$uuid')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final uuid = root.split('/').where((x) => x.isNotEmpty).last;
@@ -441,21 +469,22 @@ class HiddenDriveCard extends StatelessWidget {
     return ListView(padding: const EdgeInsets.all(20), children: [
       Icon(Icons.lock_outline_rounded, size: 48, color: cs.primary),
       const SizedBox(height: 10),
-      const Text('This phone keeps the USB drive private', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+      const Text('Allow Pi Cloud to open this drive', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
       const SizedBox(height: 8),
-      Text('Android on this phone shows plugged-in USB drives only to its own Files app, so Pi Cloud sees it as empty. Your files are fine.',
+      Text('This phone shows USB drives only to apps you allow. Your files are fine. Allow it once and the drive opens here with all its photos, videos and files.',
           textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
       const SizedBox(height: 18),
-      const Text('To send them to Pi Cloud now:', style: TextStyle(fontWeight: FontWeight.w600)),
-      const SizedBox(height: 6),
-      const Text('1. Tap “Open in Files app” below\n2. Open the folder, long-press to select (or Select all)\n3. Share → Pi Cloud → choose the folder → Upload them here'),
-      const SizedBox(height: 16),
       FilledButton.icon(
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+        onPressed: () => _allow(context, uuid),
+        icon: const Icon(Icons.lock_open_rounded), label: const Text('Allow Pi Cloud to open this drive')),
+      const SizedBox(height: 10),
+      TextButton.icon(
         onPressed: () async {
           final ok = await PhoneVol.openInFiles(uuid);
           if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Open the Files app yourself and pick the USB drive')));
         },
-        icon: const Icon(Icons.folder_open_rounded), label: const Text('Open in Files app')),
+        icon: const Icon(Icons.folder_open_rounded), label: const Text('Or open it in the Files app')),
     ]);
   }
 }

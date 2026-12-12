@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'safdrive.dart';
 import 'api.dart';
 import 'videoplayer.dart';
 import 'albums.dart';
@@ -42,9 +43,10 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.10.11';
+const appVersion = '1.10.12';
 
 void main() async {
+  IOOverrides.global = SafOverrides();   // private USB drives (/saf/…) read through Android's document access
   WidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = LimitedHttp(); // max 6 connections to the server
   // keep plenty of decoded previews in memory: scrolling back up is instant

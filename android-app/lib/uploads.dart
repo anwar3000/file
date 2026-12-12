@@ -411,7 +411,7 @@ class UploadCenter extends ChangeNotifier {
   static const unplugged = 'Drive unplugged — plug it in again: it carries on by itself';
   /// "/mnt/media_rw/285D-BEDE" or "/storage/285D-BEDE" for a file on a USB drive / card, else null
   static String? driveRootOf(String path) {
-    final m = RegExp(r'^(/mnt/media_rw/[^/]+|/storage/(?!emulated|self)[^/]+)').firstMatch(path);
+    final m = RegExp(r'^(/mnt/media_rw/[^/]+|/saf/[^/]+|/storage/(?!emulated|self)[^/]+)').firstMatch(path);
     return m?.group(1);
   }
   Future<bool> _goneDrive(UpItem it) async {

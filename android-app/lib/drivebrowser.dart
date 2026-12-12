@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'safdrive.dart';
 import 'api.dart';
 import 'docs.dart';
 import 'localdrive.dart';
@@ -840,7 +841,7 @@ class _MediaGridState extends State<MediaGrid> {
       final dst = File('$to/${p.split('/').last}');
       try {
         if (await dst.exists() && await dst.length() == await File(p).length()) { skipped++; continue; }
-        await File(p).copy(dst.path);
+        await copyAnyFile(p, dst.path);
         ok++;
       } catch (_) { bad++; }
     }
@@ -939,7 +940,7 @@ class _MediaGridState extends State<MediaGrid> {
                 IconButton(tooltip: 'Upload to Pi Cloud', icon: const Icon(Icons.cloud_upload_rounded), onPressed: _uploadSel),
                 IconButton(tooltip: 'Copy to a folder on the phone', icon: const Icon(Icons.copy_rounded), onPressed: _copySel),
                 IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
-                    onPressed: () => Share.shareXFiles(sel.take(100).map((p) => XFile(p)).toList())),
+                    onPressed: () async => Share.shareXFiles([for (final p in sel.take(100)) XFile(await Saf.realPath(p))])),
                 IconButton(tooltip: 'Delete from the drive', icon: const Icon(Icons.delete_outline_rounded, color: Colors.red), onPressed: _deleteSel),
               ]),
             ),
@@ -1162,8 +1163,8 @@ class _LocalViewerState extends State<LocalViewer> {
               style: const TextStyle(fontSize: 11, color: Colors.white70)),
         ]),
         actions: [
-          IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () => Share.shareXFiles([XFile(m.path)])),
-          IconButton(tooltip: 'Open with…', icon: const Icon(Icons.open_in_new_rounded), onPressed: () => OpenFilex.open(m.path)),
+          IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () async => Share.shareXFiles([XFile(await Saf.realPath(m.path))])),
+          IconButton(tooltip: 'Open with…', icon: const Icon(Icons.open_in_new_rounded), onPressed: () async => OpenFilex.open(await Saf.realPath(m.path))),
           if (widget.onDelete != null)
             IconButton(tooltip: 'Delete from the drive', icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent), onPressed: _deleteThis),
         ],
@@ -1175,7 +1176,7 @@ class _LocalViewerState extends State<LocalViewer> {
                   Positioned.fill(child: LocalThumb(m)),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: Brand.gold, foregroundColor: Brand.navy, padding: const EdgeInsets.all(18)),
-                    onPressed: () => VideoScreen.openFile(context, File(m.path)),
+                    onPressed: () async { final p = await Saf.realPath(m.path); if (context.mounted) VideoScreen.openFile(context, File(p)); },
                     icon: const Icon(Icons.play_arrow_rounded, size: 30),
                     label: const Text('Play'),
                   ),
@@ -1191,12 +1192,12 @@ class _LocalViewerState extends State<LocalViewer> {
                     transformationController: tc,
                     maxScale: 8,
                     child: Center(
-                      child: Image.file(File(m.path), fit: BoxFit.contain, cacheWidth: (w * 1.5).round().clamp(800, 4000),
+                      child: Image(image: ResizeImage.resizeIfNeeded((w * 1.5).round().clamp(800, 4000), null, anyFileImage(m.path)), fit: BoxFit.contain,
                           gaplessPlayback: true,
                           frameBuilder: (_, child, frame, sync) => frame == null && !sync ? Stack(fit: StackFit.passthrough, children: [LocalThumb(m), child]) : child,
                           errorBuilder: (_, __, ___) => Column(mainAxisSize: MainAxisSize.min, children: [
                                 const Icon(Icons.broken_image_rounded, color: Colors.white54, size: 48),
-                                TextButton(onPressed: () => OpenFilex.open(m.path), child: const Text('Open with another app')),
+                                TextButton(onPressed: () async => OpenFilex.open(await Saf.realPath(m.path)), child: const Text('Open with another app')),
                               ])),
                     ),
                   ),
@@ -1304,7 +1305,7 @@ class _DrivesScreenState extends State<DrivesScreen> {
             do { dst = File('${dir.path}/${dot > 0 ? '${name.substring(0, dot)} ($k)${name.substring(dot)}' : '$name ($k)'}'); k++; } while (await dst.exists());
           }
           final part = File('${dir.path}/.${dst.path.split('/').last}.picloud-part');
-          await src.copy(part.path);
+          await copyAnyFile(src.path, part.path);
           await part.rename(dst.path);
           try { await dst.setLastModified(date); } catch (_) {}
           Transfer.I.addBytes(size);
