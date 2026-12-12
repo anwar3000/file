@@ -300,8 +300,10 @@ async function del(paths) {
 }
 async function pickFolder(title, start) {
   let at = start !== undefined && start !== null ? start : cwd;
-  return dialog(`<h3>${esc(title)}</h3><div id="pkPath" class="muted"></div><div class="picker" id="pk"></div>
-    <div class="acts"><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Here</button></div>`,
+  return dialog(`<h3>${esc(title)}</h3><div id="pkPath" class="muted"></div>
+    <div id="pkNewRow" hidden style="display:flex;gap:8px;margin:8px 0"><input id="pkNewName" placeholder="New folder name" style="flex:1"><button class="btn primary" id="pkNewGo" type="button">Create</button></div>
+    <div class="picker" id="pk"></div>
+    <div class="acts"><button class="btn" id="pkNew" type="button" style="margin-right:auto">📁 New folder</button><button class="btn" data-v="no">Cancel</button><button class="btn primary" data-v="ok">Here</button></div>`,
     { value: () => (at ? at : null), init: async function initPk() {
       const fill = async () => {
         $('#pkPath').textContent = '/' + at;
@@ -309,7 +311,18 @@ async function pickFolder(title, start) {
         const dirs = j.items.filter(i => i.type !== 'file');
         $('#pk').innerHTML = (at ? '<div data-p="..">⬆ Up</div>' : '') + (dirs.map(d => `<div data-p="${esc(d.path)}">${d.type === 'drive' ? '💽' : '📁'} ${esc(d.name)}</div>`).join('') || '<div class="muted">No sub-folders</div>');
         $('#pk').querySelectorAll('[data-p]').forEach(d => d.onclick = () => { at = d.dataset.p === '..' ? at.split('/').slice(0, -1).join('/') : d.dataset.p; fill(); });
+        $('#pkNew').disabled = !at;
       };
+      // a new folder here, then go into it
+      const row = $('#pkNewRow'), nm = $('#pkNewName');
+      row.hidden = true; row.style.display = 'none';
+      $('#pkNew').onclick = () => { row.hidden = false; row.style.display = 'flex'; nm.value = ''; nm.focus(); };
+      const make = async () => {
+        const n = nm.value.trim(); if (!n || !at) return;
+        try { await api('mkdir', { path: at, name: n }); at = at + '/' + n; row.style.display = 'none'; fill(); } catch (e) { toast(e.message); }
+      };
+      $('#pkNewGo').onclick = make;
+      nm.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); make(); } if (e.key === 'Escape') { e.stopPropagation(); row.style.display = 'none'; } };
       fill();
     } });
 }

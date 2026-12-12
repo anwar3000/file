@@ -42,7 +42,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.10.10';
+const appVersion = '1.10.11';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1091,6 +1091,29 @@ class _FolderPickerState extends State<FolderPicker> {
     if (mounted) setState(() => loading = false);
   }
 
+  /// make a folder here and go into it
+  Future<void> _newFolder() async {
+    final c = TextEditingController();
+    final n = await showDialog<String>(context: context, builder: (d) => AlertDialog(
+      title: const Text('New folder'),
+      content: TextField(controller: c, autofocus: true, textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(labelText: 'Name', helperText: 'Inside /$at', border: const OutlineInputBorder(), isDense: true),
+          onSubmitted: (v) => Navigator.pop(d, v.trim())),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: const Text('Create')),
+      ],
+    ));
+    if (n == null || n.isEmpty || !mounted) return;
+    try {
+      await Api.I.mkdir(at, n);
+      at = '$at/$n';
+      _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -1115,9 +1138,14 @@ class _FolderPickerState extends State<FolderPicker> {
           ),
         ]),
       ),
+      actionsAlignment: MainAxisAlignment.spaceBetween,
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: at.isEmpty ? null : () => Navigator.pop(context, at), child: const Text('Here')),
+        TextButton.icon(onPressed: at.isEmpty ? null : _newFolder, icon: const Icon(Icons.create_new_folder_rounded), label: const Text('New folder')),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          const SizedBox(width: 4),
+          FilledButton(onPressed: at.isEmpty ? null : () => Navigator.pop(context, at), child: const Text('Here')),
+        ]),
       ],
     );
   }
