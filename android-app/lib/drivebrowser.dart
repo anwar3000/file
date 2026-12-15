@@ -1347,7 +1347,7 @@ class _DrivesScreenState extends State<DrivesScreen> {
       final rel = e.path.substring(f.path.length + 1);
       if (rel.split('/').any((x) => x.startsWith('.') || _skip.contains(x.toLowerCase()))) continue;
       final ext = rel.contains('.') ? rel.split('.').last.toLowerCase() : '';
-      if (mediaOnly && !_photoExt.contains(ext) && !_videoExt.contains(ext)) continue;
+      if (mediaOnly && !_photoExt.contains(ext) && !_videoExt.contains(ext) && !mediaSideExt.contains(ext)) continue;
       try { final st = await e.stat(); files.add((e, st.size, st.modified)); } catch (_) {}
     }
     total = files.length;
@@ -1356,7 +1356,7 @@ class _DrivesScreenState extends State<DrivesScreen> {
         if (stop) break;
         final name = src.path.split('/').last;
         final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-        final kind = _videoExt.contains(ext) ? 'Videos' : _photoExt.contains(ext) ? 'Photos' : 'Other files';
+        final kind = _videoExt.contains(ext) || mediaSideExt.contains(ext) ? 'Videos' : _photoExt.contains(ext) ? 'Photos' : 'Other files';
         final dir = Directory('${t.path}/Camera Import/$device/$kind/${date.year}-${date.month.toString().padLeft(2, '0')}');
         if (mounted) setState(() => status = name);
         try {
@@ -1522,4 +1522,6 @@ class _DrivesScreenState extends State<DrivesScreen> {
 // shared with the Import page
 const mediaPhotoExt = _photoExt;
 const mediaVideoExt = _videoExt;
+/// files that belong with a video: a DJI drone's .SRT flight log (GPS, height, exposure) — copied next to it
+const mediaSideExt = {'srt'};
 const mediaSkipDirs = _skip;

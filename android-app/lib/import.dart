@@ -790,13 +790,13 @@ class _ImportScreenState extends State<ImportScreen> {
       final rel = e.path.substring(from.length + 1);
       if (rel.split('/').any((x) => x.startsWith('.') || mediaSkipDirs.contains(x.toLowerCase()))) continue;
       final ext = rel.contains('.') ? rel.split('.').last.toLowerCase() : '';
-      if (mediaOnly && !mediaPhotoExt.contains(ext) && !mediaVideoExt.contains(ext)) continue;
+      if (mediaOnly && !mediaPhotoExt.contains(ext) && !mediaVideoExt.contains(ext) && !mediaSideExt.contains(ext)) continue;
       try { final st = await e.stat(); files.add((e, st.size, st.modified)); } catch (_) {}
       if (files.length % 200 == 0 && mounted) setState(() => status = 'Finding files on the card… ${files.length}');
     }
     String kindOf(String name) {
       final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-      return mediaVideoExt.contains(ext) ? 'Videos' : mediaPhotoExt.contains(ext) ? 'Photos' : 'Other files';
+      return mediaVideoExt.contains(ext) || mediaSideExt.contains(ext) ? 'Videos' : mediaPhotoExt.contains(ext) ? 'Photos' : 'Other files';
     }
     String month(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
     // Pi Cloud: queue the uploads (they skip what Pi Cloud already has) — runs alongside the drive copy

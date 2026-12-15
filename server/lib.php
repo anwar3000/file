@@ -1468,6 +1468,7 @@ function imp_kind($name) {
     $e = strtolower(pathinfo($name, PATHINFO_EXTENSION));
     if (in_array($e, ['jpg','jpeg','png','heic','heif','webp','gif','dng','arw','cr2','cr3','nef','raf','rw2','orf','insp'])) return 'image';
     if (in_array($e, ['mp4','mov','mkv','m4v','avi','mts','m2ts','3gp','insv','360','webm'])) return 'video';
+    if ($e === 'srt') return 'side';   // a drone's flight log (GPS, height, camera): copied next to its video
     return ''; // .lrv / .thm (camera previews) and other files
 }
 function imp_status() {

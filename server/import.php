@@ -131,7 +131,7 @@ foreach ($list as $li => $p) {
     if ($have) { $job['skipped']++; $job['done']++; $job['doneBytes'] += $size; $log($relHere, $size, 'already on Pi Cloud'); continue; }
     if ($layout === 'camera') {
         $k = imp_kind($p);
-        $sub = $k === 'video' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
+        $sub = $k === 'video' || $k === 'side' ? 'Videos' : ($k === 'image' ? 'Photos' : 'Other files');
         $dir = "$destRoot/$sub/" . date('Y-m', $mt ?: time());
         $dst = "$dir/" . basename($p);
     }

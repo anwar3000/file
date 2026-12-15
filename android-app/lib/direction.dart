@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'deviceart.dart';
 import 'safdrive.dart';
+import 'api.dart';
 import 'backup.dart';
 import 'import.dart';
 import 'localdrive.dart' show PhoneVol;
@@ -24,7 +25,7 @@ const _ch = MethodChannel('picloud/bg');
 
 bool _isMedia(String name) {
   final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-  return _photoExt.contains(ext) || _videoExt.contains(ext);
+  return _photoExt.contains(ext) || _videoExt.contains(ext) || ext == 'srt';   // .SRT: a drone's flight log, kept next to its video
 }
 
 class _Ends {
@@ -110,6 +111,7 @@ class DirectionChooser extends StatefulWidget {
 class _DirectionChooserState extends State<DirectionChooser> {
   Way? usual;
   Dev dev = Dev.externalDisk;
+  int? driveFree, phoneFree, cloudFree;
 
   @override
   void initState() {
@@ -124,40 +126,64 @@ class _DirectionChooserState extends State<DirectionChooser> {
     final vols = await PhoneVol.list();
     final v = vols.where((x) => x.path == widget.root).firstOrNull;
     final small = v != null && v.total > 0 && v.total <= 300 * 1000 * 1000 * 1000;
-    if (mounted) setState(() => dev = guessDev(widget.name, total: v?.total ?? 0, hasDcim: camera));
-    if (mounted) setState(() => usual = camera || (small && RegExp(r'sd|card|dji|gopro|insta|camera|canon|nikon|sony', caseSensitive: false).hasMatch(widget.name)) ? Way.driveToPhone : Way.phoneToDrive);
+    if (!mounted) return;
+    setState(() {
+      dev = guessDev(widget.name, total: v?.total ?? 0, hasDcim: camera);
+      usual = camera || (small && RegExp(r'sd|card|dji|gopro|insta|camera|canon|nikon|sony', caseSensitive: false).hasMatch(widget.name)) ? Way.driveToPhone : Way.phoneToDrive;
+      driveFree = v?.free;
+      phoneFree = vols.where((x) => x.primary).firstOrNull?.free;
+    });
+    try {
+      final d = await Api.I.list('');
+      final b = d.where((x) => x.backup).firstOrNull ?? d.firstOrNull;
+      if (mounted && b != null && b.total > 0) setState(() => cloudFree = b.free);
+    } catch (_) {}
   }
 
-  void _open(Way w) => Navigator.push(context, MaterialPageRoute(
-      builder: (_) => w == Way.driveToCloud ? ImportScreen(from: 'p:${widget.root}') : CopyWayScreen(way: w, driveName: widget.name, driveRoot: widget.root)));
+  void _open(Way? w) => Navigator.push(context, MaterialPageRoute(
+      builder: (_) => w == null ? const BackupScreen() : w == Way.driveToCloud ? ImportScreen(from: 'p:${widget.root}') : CopyWayScreen(way: w, driveName: widget.name, driveRoot: widget.root)));
 
-  /// compact: three tiles side by side (small pictures + a short title), so the card stays short
-  Widget _tile(Way w, _Ends from, _Ends to, String title, String sub) {
-    final on = usual == w;
-    return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Material(
-          color: Colors.white.withOpacity(on ? .22 : .1),
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => _open(w),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: on ? Border.all(color: Colors.white, width: 2) : null),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(children: [
-                  DeviceArt(from.dev, size: 34),
-                  Expanded(child: Icon(Icons.arrow_forward_rounded, color: to.color, size: 22)),
-                  DeviceArt(to.dev, size: 34),
-                ]),
-                const SizedBox(height: 4),
-                Text(title, textAlign: TextAlign.center, maxLines: 2,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5, height: 1.15)),
-                if (on) const Text('usual', style: TextStyle(color: Colors.white70, fontSize: 10.5)),
-              ]),
+  String _free(int? b) {
+    if (b == null) return '…';
+    if (b >= 1e12) return '${(b / 1e12).toStringAsFixed(1)} TB free';
+    if (b >= 1e9) return '${(b / 1e9).toStringAsFixed(b >= 1e11 ? 0 : 1)} GB free';
+    return '${(b / 1e6).toStringAsFixed(0)} MB free';
+  }
+
+  /// one small pill: [from] › [to], the words, and how much room the destination has
+  Widget _chip(Way? w, Dev from, Dev to, Color toColor, String label, int? free) {
+    final on = w != null && usual == w;
+    final full = free != null && free < 2e9;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _open(w),
+          child: Ink(
+            width: 118,
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(colors: [Colors.white.withOpacity(on ? .28 : .14), toColor.withOpacity(on ? .45 : .22)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+              border: Border.all(color: on ? Colors.white : Colors.white24, width: on ? 1.8 : 1),
             ),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                DeviceArt(from, size: 30),
+                Expanded(child: Icon(Icons.double_arrow_rounded, color: toColor, size: 18)),
+                DeviceArt(to, size: 30),
+              ]),
+              const SizedBox(height: 3),
+              Row(children: [
+                Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12))),
+                if (on) const Icon(Icons.star_rounded, color: Color(0xFFFDE047), size: 14),
+              ]),
+              Text(_free(free), maxLines: 1,
+                  style: TextStyle(color: full ? const Color(0xFFFECACA) : Colors.white70, fontSize: 10.5, fontWeight: full ? FontWeight.w700 : FontWeight.w400)),
+            ]),
           ),
         ),
       ),
@@ -166,18 +192,22 @@ class _DirectionChooserState extends State<DirectionChooser> {
 
   @override
   Widget build(BuildContext context) {
-    const phone = _Ends(Dev.phone, 'Phone', _phoneColor);
-    final drive = _Ends(dev, widget.name.length > 14 ? 'This drive' : widget.name, _driveColor);
-    const cloud = _Ends(Dev.cloud, 'Pi Cloud', _cloudColor);
-    final tiles = {
-      Way.phoneToDrive: _tile(Way.phoneToDrive, phone, drive, 'Phone\nto drive', ''),
-      Way.driveToPhone: _tile(Way.driveToPhone, drive, phone, 'Drive\nto phone', ''),
-      Way.driveToCloud: _tile(Way.driveToCloud, drive, cloud, 'Drive to\nPi Cloud', ''),
+    final chips = <Way?, Widget>{
+      Way.phoneToDrive: _chip(Way.phoneToDrive, Dev.phone, dev, _driveColor, 'Phone → drive', driveFree),
+      Way.driveToPhone: _chip(Way.driveToPhone, dev, Dev.phone, _phoneColor, 'Drive → phone', phoneFree),
+      Way.driveToCloud: _chip(Way.driveToCloud, dev, Dev.cloud, _cloudColor, 'Drive → Pi Cloud', cloudFree),
+      null: _chip(null, Dev.phone, Dev.cloud, _cloudColor, 'Phone → Pi Cloud', cloudFree),
     };
-    final order = usual == Way.driveToPhone ? [Way.driveToPhone, Way.phoneToDrive, Way.driveToCloud] : [Way.phoneToDrive, Way.driveToPhone, Way.driveToCloud];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Copy which way?  (copies only, nothing is deleted)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5))),
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final w in order) tiles[w]!]),
+    final order = usual == Way.driveToPhone
+        ? [Way.driveToPhone, Way.phoneToDrive, Way.driveToCloud, null]
+        : [Way.phoneToDrive, Way.driveToPhone, Way.driveToCloud, null];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Copy which way?  ★ usual · copies only, nothing is deleted',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [for (final w in order) chips[w]!]),
+      ),
     ]);
   }
 }
@@ -341,6 +371,8 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
                 ]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
                 const SizedBox(height: 4),
                 Text('Into: $where', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+                if (freeTo != null && freeTo! > 0)
+                  Text('${_sz(freeTo!)} free on ${to.name}', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: noRoom ? cs.error : cs.onSurfaceVariant)),
                 Text('Nothing on ${from.name} is deleted or changed.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
               ]),
             ),
