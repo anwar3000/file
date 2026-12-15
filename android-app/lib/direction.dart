@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'deviceart.dart';
 import 'drivebrowser.dart' show DriveIndex;
@@ -22,6 +23,25 @@ const _photoExt = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', '
 const _videoExt = {'mp4', 'mov', 'mkv', 'm4v', 'avi', '3gp', 'mts', 'm2ts', 'webm', 'insv', 'lrv'};
 const _skip = {'android', 'lost.dir', 'system volume information', r'$recycle.bin', '.thumbnails', 'lost+found'};
 const _phoneRoot = '/storage/emulated/0';
+
+/// what can be copied from the phone: its photos, and (when ticked) the other kinds of files
+class _Cat {
+  final String key, label;
+  final IconData icon;
+  final List<String> roots;
+  const _Cat(this.key, this.label, this.icon, this.roots);
+}
+const _cats = [
+  _Cat('media', 'Photos & videos', Icons.photo_library_rounded, ['DCIM', 'Pictures', 'Movies']),
+  _Cat('docs', 'Documents & Downloads', Icons.description_rounded, ['Documents', 'Download']),
+  _Cat('chats', 'WhatsApp & Telegram media', Icons.chat_rounded, [
+    'Android/media/com.whatsapp/WhatsApp/Media', 'Android/media/com.whatsapp.w4b/WhatsApp Business/Media',
+    'Android/media/org.telegram.messenger/Telegram', 'Telegram']),
+  _Cat('audio', 'Music & recordings', Icons.music_note_rounded, ['Music', 'Recordings', 'Podcasts', 'Audiobooks']),
+  _Cat('rest', 'Everything else', Icons.folder_copy_rounded, []),
+];
+/// top folders the other kinds already cover (and Android/data, which no app may read)
+const _covered = {'dcim', 'pictures', 'movies', 'documents', 'download', 'music', 'recordings', 'podcasts', 'audiobooks', 'telegram', 'android'};
 const _ch = MethodChannel('picloud/bg');
 
 bool _isMedia(String name) {
@@ -246,6 +266,20 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
   final folders = <String, List<int>>{};
   _Job? cur;
   int curDone = 0;
+  int _gen = 0;
+  /// what to copy from the phone (remembered)
+  Set<String> cats = {'media'};
+  final catBytes = <String, List<int>>{};
+
+  Future<void> _setCats(Set<String> c) async {
+    if (c.isEmpty || running) return;
+    (await SharedPreferences.getInstance()).setStringList('cw_cats', c.toList());
+    setState(() {
+      cats = c; scanning = true; found = 0; foundBytes = 0; already = 0;
+      jobs.clear(); folders.clear(); catBytes.clear(); finished = false; copied = 0; failed = 0;
+    });
+    _scan();
+  }
   bool showFolders = false;
 
   Dev devKind = Dev.externalDisk;
@@ -264,6 +298,10 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
   String _ym(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
 
   Future<void> _scan() async {
+    if (toDrive) {
+      final saved = (await SharedPreferences.getInstance()).getStringList('cw_cats');
+      if (saved != null && saved.isNotEmpty && _gen == 0) cats = saved.toSet();
+    }
     await BackupService.I.load();
     phoneName = BackupService.I.phoneName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
     final vols = await PhoneVol.list();
@@ -273,10 +311,29 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     var dcim = false;
     try { dcim = await Directory('${widget.driveRoot}/DCIM').exists(); } catch (_) {}
     if (mounted) setState(() => devKind = guessDev(widget.driveName, total: dv?.total ?? 0, hasDcim: dcim));
-    final roots = toDrive ? ['$_phoneRoot/DCIM', '$_phoneRoot/Pictures', '$_phoneRoot/Movies'] : [widget.driveRoot];
+    final gen = ++_gen;
+    // what to read: (folder, photos & videos only?, keep in Camera Backup?)
+    final sources = <(String, bool, bool, String)>[];
+    if (toDrive) {
+      for (final c in _cats) {
+        if (!cats.contains(c.key)) continue;
+        for (final r in c.roots) { sources.add(('$_phoneRoot/$r', c.key == 'media', c.key == 'media', c.key)); }
+      }
+      if (cats.contains('rest')) {
+        try {
+          await for (final e in Directory(_phoneRoot).list(followLinks: false)) {
+            final n = e.path.split('/').last;
+            if (n.startsWith('.') || _covered.contains(n.toLowerCase())) continue;
+            sources.add((e.path, false, false, 'rest'));
+          }
+        } catch (_) {}
+      }
+    } else {
+      sources.add((widget.driveRoot, true, false, 'media'));
+    }
     // what the drive already has, anywhere on it (name + size): copied before by any backup, in any folder
     final have = <String>{};
-    if (toDrive) {
+    if (toDrive && cats.contains('media')) {
       if (mounted) setState(() => now = 'Checking what ${widget.driveName} already has…');
       try {
         final idx = DriveIndex.cached(widget.driveRoot) ?? await DriveIndex.load(widget.driveRoot);
@@ -284,28 +341,36 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
       } catch (_) {}
       if (mounted) setState(() => now = '');
     }
-    for (final r in roots) {
-      if (!mounted) return;
+    for (final (root, mediaOnly, camera, cat) in sources) {
+      if (!mounted || gen != _gen) return;
+      final isFile = await FileSystemEntity.isFile(root);
+      final stream = isFile ? Stream<FileSystemEntity>.value(File(root)) : Directory(root).list(recursive: true, followLinks: false).handleError((_) {});
       try {
-        await for (final e in Directory(r).list(recursive: true, followLinks: false).handleError((_) {})) {
+        await for (final e in stream) {
+          if (gen != _gen) return;
           if (e is! File) continue;
           final name = e.path.split('/').last;
-          if (!_isMedia(name) || name.startsWith('.')) continue;
+          if (name.startsWith('.') || name.endsWith('.picloud-part')) continue;
+          if (mediaOnly && !_isMedia(name)) continue;
           final rel = e.path.substring((toDrive ? _phoneRoot : widget.driveRoot).length + 1);
           final parts = rel.split('/');
-          if (parts.any((x) => x.startsWith('.') || _skip.contains(x.toLowerCase()))) continue;
+          if (parts.any((x) => x.startsWith('.') || (_skip.contains(x.toLowerCase()) && !(cat == 'chats' && x == 'Android')))) continue;
           if (toDrive && rel.startsWith('Pictures/From ')) continue;          // what was copied off drives before
           if (!toDrive && rel.startsWith('Phone Backup/')) continue;
           try {
             final st = await e.stat();
             found++; foundBytes += st.size;
+            final cb = catBytes.putIfAbsent(cat, () => [0, 0]);
+            cb[0]++; cb[1] += st.size;
             final album = parts.length >= 2 ? parts[parts.length - 2] : 'Photos';
             final fk = parts.length >= 2 ? parts.sublist(0, parts.length - 1).join('/') : '(top)';
             final fo = folders.putIfAbsent(fk, () => [0, 0, 0, 0]);
             fo[0]++; fo[1] += st.size;
             final before = jobs.length;
-            final dst = toDrive ? '$_phoneBase/$album/${_ym(st.modified)}/$name' : '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name';
-            if (toDrive && have.contains('${name.toLowerCase()}|${st.size}')) { already++; }
+            final dst = !toDrive ? '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name'
+                : camera ? '$_phoneBase/$album/${_ym(st.modified)}/$name'
+                : '${widget.driveRoot}/Phone Backup/$phoneName/$rel';     // other files: the phone's own folders, as they are
+            if (toDrive && camera && have.contains('${name.toLowerCase()}|${st.size}')) { already++; }
             else {
               final d = File(dst);
               if (await d.exists() && await d.length() == st.size) { already++; } else { jobs.add(_Job(e, dst, st.size, st.modified)); }
@@ -316,6 +381,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
         }
       } catch (_) {}
     }
+    if (gen != _gen) return;
     if (mounted) setState(() => scanning = false);
   }
 
@@ -417,9 +483,30 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
               ]),
             ),
           ),
+          if (toDrive) ...[
+            const SizedBox(height: 10),
+            Text('What to copy', style: TextStyle(fontWeight: FontWeight.w700, color: cs.onSurfaceVariant)),
+            const SizedBox(height: 4),
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final c in _cats)
+                FilterChip(
+                  avatar: Icon(c.icon, size: 18),
+                  label: Text(catBytes[c.key] == null || !cats.contains(c.key) ? c.label : '${c.label} · ${_sz(catBytes[c.key]![1])}'),
+                  selected: cats.contains(c.key),
+                  onSelected: running ? null : (v) => _setCats(v ? ({...cats, c.key}) : (cats.toSet()..remove(c.key))),
+                ),
+            ]),
+            if (cats.any((c) => c != 'media'))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('Other files go to ${widget.driveName} / Phone Backup / $phoneName, in the same folders as on the phone. '
+                    'Apps\' private data (settings, chats inside apps) can not be copied by any app on Android: use each app\'s own backup for that, e.g. WhatsApp → Chats → Chat backup.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+              ),
+          ],
           const SizedBox(height: 10),
           Row(children: [
-            _stat('$found', 'photos & videos\non ${from.name.length > 12 ? 'source' : from.name}', _phoneColor),
+            _stat('$found', '${cats.length == 1 && cats.contains('media') || !toDrive ? 'photos & videos' : 'files'}\non ${from.name.length > 12 ? 'source' : from.name}', _phoneColor),
             const SizedBox(width: 8),
             _stat('$already', 'already\ncopied', Colors.grey),
             const SizedBox(width: 8),
