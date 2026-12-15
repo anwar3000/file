@@ -131,40 +131,33 @@ class _DirectionChooserState extends State<DirectionChooser> {
   void _open(Way w) => Navigator.push(context, MaterialPageRoute(
       builder: (_) => w == Way.driveToCloud ? ImportScreen(from: 'p:${widget.root}') : CopyWayScreen(way: w, driveName: widget.name, driveRoot: widget.root)));
 
+  /// compact: three tiles side by side (small pictures + a short title), so the card stays short
   Widget _tile(Way w, _Ends from, _Ends to, String title, String sub) {
     final on = usual == w;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: Colors.white.withOpacity(on ? .2 : .1),
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => _open(w),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: on ? Border.all(color: Colors.white, width: 2) : null),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: DirectionPicture(from: from, to: to, size: 70)),
-              ),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (on)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 3),
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                      child: const Text('Usual for this drive', style: TextStyle(color: Color(0xFF9A3412), fontSize: 11, fontWeight: FontWeight.w700)),
-                    ),
-                  Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15.5)),
-                  Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                ])),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: Colors.white.withOpacity(on ? .22 : .1),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _open(w),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: on ? Border.all(color: Colors.white, width: 2) : null),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  DeviceArt(from.dev, size: 34),
+                  Expanded(child: Icon(Icons.arrow_forward_rounded, color: to.color, size: 22)),
+                  DeviceArt(to.dev, size: 34),
+                ]),
+                const SizedBox(height: 4),
+                Text(title, textAlign: TextAlign.center, maxLines: 2,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5, height: 1.15)),
+                if (on) const Text('usual', style: TextStyle(color: Colors.white70, fontSize: 10.5)),
               ]),
-            ]),
+            ),
           ),
         ),
       ),
@@ -177,15 +170,14 @@ class _DirectionChooserState extends State<DirectionChooser> {
     final drive = _Ends(dev, widget.name.length > 14 ? 'This drive' : widget.name, _driveColor);
     const cloud = _Ends(Dev.cloud, 'Pi Cloud', _cloudColor);
     final tiles = {
-      Way.phoneToDrive: _tile(Way.phoneToDrive, phone, drive, 'Back up phone → this drive', 'Copies the phone\'s new photos & videos onto it'),
-      Way.driveToPhone: _tile(Way.driveToPhone, drive, phone, 'This drive → phone', 'Copies its photos & videos onto the phone'),
-      Way.driveToCloud: _tile(Way.driveToCloud, drive, cloud, 'This drive → Pi Cloud', 'Uploads its photos & videos to the server'),
+      Way.phoneToDrive: _tile(Way.phoneToDrive, phone, drive, 'Phone\nto drive', ''),
+      Way.driveToPhone: _tile(Way.driveToPhone, drive, phone, 'Drive\nto phone', ''),
+      Way.driveToCloud: _tile(Way.driveToCloud, drive, cloud, 'Drive to\nPi Cloud', ''),
     };
     final order = usual == Way.driveToPhone ? [Way.driveToPhone, Way.phoneToDrive, Way.driveToCloud] : [Way.phoneToDrive, Way.driveToPhone, Way.driveToCloud];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Which way?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
-      for (final w in order) tiles[w]!,
-      const Text('Copies only. Nothing is deleted or changed on the side it copies from.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+      const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Copy which way?  (copies only, nothing is deleted)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12.5))),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final w in order) tiles[w]!]),
     ]);
   }
 }

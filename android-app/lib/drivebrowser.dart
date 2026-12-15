@@ -629,6 +629,15 @@ class _DriveBrowserState extends State<DriveBrowser> {
         ),
       );
     }
+    // open: never more than about half the screen (scrolls inside), so the photos stay in view
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .5),
+      child: SingleChildScrollView(child: _openCard(i, seg, key, act, cp, cv, co, grad, p, vd, total, free, other)),
+    );
+  }
+
+  Widget _openCard(DriveIndex? i, Widget Function(int, Color) seg, Widget Function(Color, String) key, Widget Function(IconData, String, VoidCallback) act,
+      Color cp, Color cv, Color co, LinearGradient grad, int p, int vd, int total, int free, int other) {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       padding: const EdgeInsets.all(14),
