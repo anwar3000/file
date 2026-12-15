@@ -68,8 +68,23 @@ class Saf {
 }
 
 /// copy that also works when one side is on a private USB drive
-Future<void> copyAnyFile(String src, String dst) async {
-  if (!isSaf(src) && !isSaf(dst)) { await File(src).copy(dst); return; }
+Future<void> copyAnyFile(String src, String dst, {void Function(int done)? onProgress}) async {
+  if (!isSaf(src) && !isSaf(dst)) {
+    if (onProgress == null) { await File(src).copy(dst); return; }
+    // in 8 MB pieces, telling how far it is (big videos)
+    final i = await File(src).open(), o = await File(dst).open(mode: FileMode.write);
+    try {
+      var done = 0;
+      while (true) {
+        final b = await i.read(8 << 20);
+        if (b.isEmpty) break;
+        await o.writeFrom(b);
+        done += b.length;
+        onProgress(done);
+      }
+    } finally { await i.close(); await o.close(); }
+    return;
+  }
   if (isSaf(src) && !isSaf(dst)) {
     final ok = (await _ch.invokeMethod<bool>('safCopyOut', {'path': src, 'dest': dst})) ?? false;
     if (!ok) throw FileSystemException('Copy failed', src);
@@ -78,12 +93,14 @@ Future<void> copyAnyFile(String src, String dst) async {
   // into the drive: in pieces
   final raf = await File(src).open();
   try {
-    var first = true;
+    var first = true, done = 0;
     while (true) {
       final b = await raf.read(4 << 20);
       if (b.isEmpty && !first) break;
       if (!await Saf.write(dst, b, !first)) throw FileSystemException('Could not write to the USB drive', dst);
       first = false;
+      done += b.length;
+      onProgress?.call(done);
       if (b.length < (4 << 20)) break;
     }
   } finally { await raf.close(); }

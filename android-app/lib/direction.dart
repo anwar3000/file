@@ -242,6 +242,11 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
   String now = '';
   final jobs = <_Job>[];
   DateTime? started;
+  /// per source folder: [files, bytes, to copy, bytes to copy]
+  final folders = <String, List<int>>{};
+  _Job? cur;
+  int curDone = 0;
+  bool showFolders = false;
 
   Dev devKind = Dev.externalDisk;
   bool get toDrive => widget.way == Way.phoneToDrive;
@@ -295,12 +300,17 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
             final st = await e.stat();
             found++; foundBytes += st.size;
             final album = parts.length >= 2 ? parts[parts.length - 2] : 'Photos';
+            final fk = parts.length >= 2 ? parts.sublist(0, parts.length - 1).join('/') : '(top)';
+            final fo = folders.putIfAbsent(fk, () => [0, 0, 0, 0]);
+            fo[0]++; fo[1] += st.size;
+            final before = jobs.length;
             final dst = toDrive ? '$_phoneBase/$album/${_ym(st.modified)}/$name' : '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name';
             if (toDrive && have.contains('${name.toLowerCase()}|${st.size}')) { already++; }
             else {
               final d = File(dst);
               if (await d.exists() && await d.length() == st.size) { already++; } else { jobs.add(_Job(e, dst, st.size, st.modified)); }
             }
+            if (jobs.length > before) { fo[2]++; fo[3] += st.size; }
           } catch (_) {}
           if (found % 50 == 0 && mounted) setState(() {});
         }
@@ -309,13 +319,15 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     if (mounted) setState(() => scanning = false);
   }
 
+  int startBytes = 0, startFiles = 0;
   Future<void> _start() async {
-    setState(() { running = true; stop = false; started = DateTime.now(); });
+    setState(() { running = true; stop = false; started = DateTime.now(); startBytes = toCopyBytes; startFiles = jobs.length; doneBytes = 0; });
     final scanned = <String>[];
     await Transfer.track(toDrive ? 'Phone → ${widget.driveName}' : '${widget.driveName} → phone', () async {
       for (final j in List.of(jobs)) {
         if (stop || !mounted) break;
-        setState(() => now = j.src.path.split('/').last);
+        setState(() { now = j.src.path.split('/').last; cur = j; curDone = 0; });
+        var lastUi = DateTime.now();
         try {
           var dst = File(j.dst);
           await dst.parent.create(recursive: true);
@@ -325,10 +337,13 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
             do { dst = File('${dst.parent.path}/${dot > 0 ? '${n.substring(0, dot)} ($k)${n.substring(dot)}' : '$n ($k)'}'); k++; } while (await dst.exists());
           }
           final part = '${dst.parent.path}/.${dst.path.split('/').last}.picloud-part';
-          await copyAnyFile(j.src.path, part);
+          await copyAnyFile(j.src.path, part, onProgress: (d) {
+            curDone = d;
+            if (mounted && DateTime.now().difference(lastUi).inMilliseconds > 300) { lastUi = DateTime.now(); setState(() {}); }
+          });
           await File(part).rename(dst.path);
           try { await dst.setLastModified(j.date); } catch (_) {}
-          copied++; doneBytes += j.size;
+          copied++; doneBytes += j.size; curDone = 0;
           Transfer.I.addBytes(j.size);
           jobs.remove(j);
           if (!toDrive) { scanned.add(dst.path); if (scanned.length >= 50) { _mediaScan(List.of(scanned)); scanned.clear(); } }
@@ -337,7 +352,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
       }
     }, onStop: () async { stop = true; });
     if (scanned.isNotEmpty) _mediaScan(scanned);
-    if (mounted) setState(() { running = false; finished = true; now = ''; });
+    if (mounted) setState(() { running = false; finished = true; now = ''; cur = null; });
   }
 
   /// so the gallery shows the new photos straight away
@@ -370,7 +385,12 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     final noRoom = freeTo != null && freeTo! > 0 && toCopyBytes > freeTo!;
     final where = toDrive ? '${widget.driveName} / Camera Backup / $phoneName / album / month' : 'Phone / Pictures / From $_driveFolder / month';
     final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
-    final speed = secs > 2 ? doneBytes / secs : 0;
+    final moved = doneBytes + (running ? curDone : 0);
+    final speed = secs > 2 ? moved / secs : 0;
+    final eta = speed > 0 && startBytes > moved ? ((startBytes - moved) / speed).round() : 0;
+    String dur(int t) => t >= 3600 ? '${t ~/ 3600} h ${(t % 3600) ~/ 60} min' : t >= 60 ? '${t ~/ 60} min' : '$t s';
+    String nice(String p) => p.replaceFirst(RegExp(r'^/storage/emulated/0'), 'Phone').replaceFirst(widget.driveRoot, widget.driveName);
+    String dirOf(String p) => nice(p.substring(0, p.lastIndexOf('/'))).replaceAll('/', ' / ');
     return PopScope(
       canPop: !running,
       onPopInvokedWithResult: (did, _) {
@@ -419,11 +439,41 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
                   style: TextStyle(color: cs.onErrorContainer))),
             ),
           if (running || (finished && copied + failed > 0)) ...[
-            LinearProgressIndicator(value: (copied + left) == 0 ? 1 : copied / (copied + left), minHeight: 10, borderRadius: BorderRadius.circular(6)),
+            // all of it: by size, so big videos count for what they are
+            LinearProgressIndicator(value: startBytes <= 0 ? 1 : (moved / startBytes).clamp(0.0, 1.0), minHeight: 12, borderRadius: BorderRadius.circular(6)),
             const SizedBox(height: 6),
-            Text('${finished ? 'Done' : 'Copying'}: $copied of ${copied + left}  ·  ${_sz(doneBytes)}${speed > 0 ? '  ·  ${_sz(speed)}/s' : ''}${failed > 0 ? '  ·  $failed failed' : ''}'),
-            if (now.isNotEmpty) Text(now, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-            const SizedBox(height: 12),
+            Text('${finished ? 'Done' : 'Copying'}: ${copied + (running && cur != null ? 1 : 0)} of $startFiles  ·  ${_sz(moved)} of ${_sz(startBytes)}'
+                '${speed > 0 ? '  ·  ${_sz(speed)}/s' : ''}${running && eta > 0 ? '  ·  about ${dur(eta)} left' : ''}${failed > 0 ? '  ·  $failed failed' : ''}',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            // the file being copied now: name, from → to, its own progress
+            if (running && cur != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(_videoExt.contains(cur!.src.path.split('.').last.toLowerCase()) ? Icons.movie_rounded : Icons.photo_rounded, color: cs.primary),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(now, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
+                      Text(_sz(cur!.size), style: TextStyle(color: cs.onSurfaceVariant)),
+                    ]),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(value: cur!.size <= 0 ? null : (curDone / cur!.size).clamp(0.0, 1.0), minHeight: 6, borderRadius: BorderRadius.circular(4)),
+                    const SizedBox(height: 8),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      SizedBox(width: 46, child: Text('From', style: TextStyle(color: from.color, fontWeight: FontWeight.w700, fontSize: 12.5))),
+                      Expanded(child: Text(dirOf(cur!.src.path), style: const TextStyle(fontSize: 12.5))),
+                    ]),
+                    const SizedBox(height: 3),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      SizedBox(width: 46, child: Text('To', style: TextStyle(color: to.color, fontWeight: FontWeight.w700, fontSize: 12.5))),
+                      Expanded(child: Text(dirOf(cur!.dst), style: const TextStyle(fontSize: 12.5))),
+                    ]),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 8),
           ],
           if (!scanning && !running)
             left == 0
@@ -441,6 +491,30 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
               onPressed: () => setState(() => stop = true),
               icon: const Icon(Icons.stop_rounded), label: const Text('Stop (what is copied stays)')),
+          if (!scanning && folders.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ExpansionTile(
+                initiallyExpanded: showFolders,
+                onExpansionChanged: (v) => showFolders = v,
+                leading: const Icon(Icons.folder_rounded),
+                title: Text('Folders on ${from.name} (${folders.length})', style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text('$found files · ${_sz(foundBytes)}'),
+                children: [
+                  for (final e in (folders.entries.toList()..sort((a, b) => b.value[1].compareTo(a.value[1]))))
+                    ListTile(
+                      dense: true,
+                      leading: Icon(Icons.folder_outlined, color: e.value[2] > 0 ? _cloudColor : cs.onSurfaceVariant),
+                      title: Text(e.key.replaceAll('/', ' / '), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${e.value[0]} files · ${_sz(e.value[1])}'),
+                      trailing: Text(e.value[2] > 0 ? '${e.value[2]} new\n${_sz(e.value[3])}' : 'all copied', textAlign: TextAlign.right,
+                          style: TextStyle(fontSize: 12, color: e.value[2] > 0 ? _cloudColor : cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Text(toDrive
               ? 'Copies the phone\'s Camera, Pictures and Movies folders into Camera Backup, the same place as the Pi Cloud phone backup. A photo already anywhere on the drive (same name and size) is not copied again.'
