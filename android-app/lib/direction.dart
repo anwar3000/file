@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'deviceart.dart';
 import 'safdrive.dart';
 import 'backup.dart';
 import 'import.dart';
@@ -27,10 +28,10 @@ bool _isMedia(String name) {
 }
 
 class _Ends {
-  final IconData icon;
+  final Dev dev;
   final String name;
   final Color color;
-  const _Ends(this.icon, this.name, this.color);
+  const _Ends(this.dev, this.name, this.color);
 }
 
 const _phoneColor = Color(0xFF38BDF8), _driveColor = Color(0xFFF97316), _cloudColor = Color(0xFF34D399);
@@ -60,13 +61,9 @@ class _DirectionPictureState extends State<DirectionPicture> with SingleTickerPr
   void dispose() { a.dispose(); super.dispose(); }
 
   Widget _end(_Ends e) => SizedBox(
-        width: widget.size * 1.55,
+        width: widget.size * 1.3,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: widget.size, height: widget.size,
-            decoration: BoxDecoration(color: e.color.withOpacity(.16), shape: BoxShape.circle, border: Border.all(color: e.color, width: 2.5)),
-            child: Icon(e.icon, color: e.color, size: widget.size * .52),
-          ),
+          DeviceArt(e.dev, size: widget.size),
           const SizedBox(height: 6),
           Text(e.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: widget.size * .2)),
@@ -86,7 +83,7 @@ class _DirectionPictureState extends State<DirectionPicture> with SingleTickerPr
                 builder: (_, __) => Stack(alignment: Alignment.centerLeft, children: [
                   Container(height: widget.size * .12, margin: EdgeInsets.only(right: widget.size * .25),
                       decoration: BoxDecoration(borderRadius: BorderRadius.circular(9), gradient: LinearGradient(colors: [from, to]))),
-                  Positioned(right: 0, child: Icon(Icons.play_arrow_rounded, color: to, size: widget.size * .62)),
+                  Positioned(right: 0, child: Icon(Icons.play_arrow_rounded, color: to, size: widget.size * .5)),
                   if (widget.moving)
                     for (final k in [0.0, .33, .66])
                       Positioned(
@@ -112,6 +109,7 @@ class DirectionChooser extends StatefulWidget {
 
 class _DirectionChooserState extends State<DirectionChooser> {
   Way? usual;
+  Dev dev = Dev.externalDisk;
 
   @override
   void initState() {
@@ -126,6 +124,7 @@ class _DirectionChooserState extends State<DirectionChooser> {
     final vols = await PhoneVol.list();
     final v = vols.where((x) => x.path == widget.root).firstOrNull;
     final small = v != null && v.total > 0 && v.total <= 300 * 1000 * 1000 * 1000;
+    if (mounted) setState(() => dev = guessDev(widget.name, total: v?.total ?? 0, hasDcim: camera));
     if (mounted) setState(() => usual = camera || (small && RegExp(r'sd|card|dji|gopro|insta|camera|canon|nikon|sony', caseSensitive: false).hasMatch(widget.name)) ? Way.driveToPhone : Way.phoneToDrive);
   }
 
@@ -143,23 +142,28 @@ class _DirectionChooserState extends State<DirectionChooser> {
           borderRadius: BorderRadius.circular(16),
           onTap: () => _open(w),
           child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: on ? Border.all(color: Colors.white, width: 2) : null),
-            child: Row(children: [
-              SizedBox(width: 150, child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: DirectionPicture(from: from, to: to, size: 34))),
-              const SizedBox(width: 10),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (on)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 3),
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                    child: const Text('Usual for this drive', style: TextStyle(color: Color(0xFF9A3412), fontSize: 11, fontWeight: FontWeight.w700)),
-                  ),
-                Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
-                Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              ])),
-              const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: DirectionPicture(from: from, to: to, size: 70)),
+              ),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (on)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                      child: const Text('Usual for this drive', style: TextStyle(color: Color(0xFF9A3412), fontSize: 11, fontWeight: FontWeight.w700)),
+                    ),
+                  Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15.5)),
+                  Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                ])),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+              ]),
             ]),
           ),
         ),
@@ -169,9 +173,9 @@ class _DirectionChooserState extends State<DirectionChooser> {
 
   @override
   Widget build(BuildContext context) {
-    final phone = _Ends(Icons.smartphone_rounded, 'Phone', _phoneColor);
-    final drive = _Ends(Icons.usb_rounded, widget.name.length > 14 ? 'This drive' : widget.name, _driveColor);
-    const cloud = _Ends(Icons.cloud_rounded, 'Pi Cloud', _cloudColor);
+    const phone = _Ends(Dev.phone, 'Phone', _phoneColor);
+    final drive = _Ends(dev, widget.name.length > 14 ? 'This drive' : widget.name, _driveColor);
+    const cloud = _Ends(Dev.cloud, 'Pi Cloud', _cloudColor);
     final tiles = {
       Way.phoneToDrive: _tile(Way.phoneToDrive, phone, drive, 'Back up phone → this drive', 'Copies the phone\'s new photos & videos onto it'),
       Way.driveToPhone: _tile(Way.driveToPhone, drive, phone, 'This drive → phone', 'Copies its photos & videos onto the phone'),
@@ -212,6 +216,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
   final jobs = <_Job>[];
   DateTime? started;
 
+  Dev devKind = Dev.externalDisk;
   bool get toDrive => widget.way == Way.phoneToDrive;
   String get _phoneBase => '${widget.driveRoot}/Phone Backup/$phoneName';
   String get _driveFolder => widget.driveName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
@@ -231,6 +236,10 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     final vols = await PhoneVol.list();
     final target = toDrive ? vols.where((v) => v.path == widget.driveRoot).firstOrNull : vols.where((v) => v.primary).firstOrNull;
     freeTo = target?.free;
+    final dv = vols.where((v) => v.path == widget.driveRoot).firstOrNull;
+    var dcim = false;
+    try { dcim = await Directory('${widget.driveRoot}/DCIM').exists(); } catch (_) {}
+    if (mounted) setState(() => devKind = guessDev(widget.driveName, total: dv?.total ?? 0, hasDcim: dcim));
     final roots = toDrive ? ['$_phoneRoot/DCIM', '$_phoneRoot/Pictures', '$_phoneRoot/Movies'] : [widget.driveRoot];
     for (final r in roots) {
       if (!mounted) return;
@@ -312,8 +321,8 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final phone = _Ends(Icons.smartphone_rounded, 'This phone', _phoneColor);
-    final drive = _Ends(Icons.usb_rounded, widget.driveName, _driveColor);
+    const phone = _Ends(Dev.phone, 'This phone', _phoneColor);
+    final drive = _Ends(devKind, widget.driveName, _driveColor);
     final from = toDrive ? phone : drive, to = toDrive ? drive : phone;
     final left = jobs.length;
     final noRoom = freeTo != null && freeTo! > 0 && toCopyBytes > freeTo!;
@@ -332,7 +341,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 18, 12, 14),
               child: Column(children: [
-                DirectionPicture(from: from, to: to, moving: running, size: 72),
+                DirectionPicture(from: from, to: to, moving: running, size: 104),
                 const SizedBox(height: 12),
                 Text.rich(TextSpan(children: [
                   const TextSpan(text: 'From '), TextSpan(text: from.name, style: TextStyle(fontWeight: FontWeight.w800, color: from.color)),

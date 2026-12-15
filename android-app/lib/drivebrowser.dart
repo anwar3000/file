@@ -24,6 +24,7 @@ import 'uploads.dart';
 import 'usb.dart' show UsbBackup;
 import 'import.dart';
 import 'direction.dart';
+import 'deviceart.dart';
 import 'fileinfo.dart' show showLocalInfo;
 import 'videoplayer.dart';
 
@@ -603,8 +604,8 @@ class _DriveBrowserState extends State<DriveBrowser> {
               decoration: const BoxDecoration(gradient: grad),
               padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
               child: Row(children: [
-                const Icon(Icons.usb_rounded, color: Colors.white, size: 22),
-                const SizedBox(width: 10),
+                DeviceArt(guessDev(widget.name, total: total), size: 40),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${srv?['alias'] ?? widget.name}', maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -638,9 +639,9 @@ class _DriveBrowserState extends State<DriveBrowser> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(
-            width: 44, height: 44,
+            width: 56, height: 56,
             decoration: BoxDecoration(color: Colors.white.withOpacity(.16), borderRadius: BorderRadius.circular(14)),
-            child: const Icon(Icons.usb_rounded, color: Colors.white),
+            child: DeviceArt(guessDev(widget.name, total: total), size: 56),
           ),
           const SizedBox(width: 12),
           Expanded(
