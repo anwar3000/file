@@ -24,6 +24,7 @@ import 'uploads.dart';
 import 'usb.dart' show UsbBackup;
 import 'import.dart';
 import 'direction.dart';
+import 'fileinfo.dart' show showLocalInfo;
 import 'videoplayer.dart';
 
 // ======================= what is on the drive =======================
@@ -497,6 +498,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((p) { if (mounted && (p.getBool('drv_head_open') ?? false)) setState(() => headOpen = true); });
     _load();
     _remember();
   }
@@ -558,6 +560,13 @@ class _DriveBrowserState extends State<DriveBrowser> {
     }
   }
 
+  /// the drive card is folded to a banner unless opened (remembered)
+  bool headOpen = false;
+  void _setHead(bool v) {
+    setState(() => headOpen = v);
+    SharedPreferences.getInstance().then((p) => p.setBool('drv_head_open', v));
+  }
+
   /// The drive card on top: size, what is on it, quick actions
   Widget _header(DriveIndex? i) {
     final v = vol;
@@ -580,6 +589,45 @@ class _DriveBrowserState extends State<DriveBrowser> {
           ),
         );
     const cp = Color(0xFF60A5FA), cv = Color(0xFFC084FC), co = Color(0xFFFCD34D);
+    const grad = LinearGradient(colors: [Color(0xFFEA580C), Color(0xFF9A3412), Color(0xFF431407)], begin: Alignment.topLeft, end: Alignment.bottomRight);
+    // folded: one slim banner (tap to open the details and the copy choices)
+    if (!headOpen) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+        child: Material(
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _setHead(true),
+            child: Ink(
+              decoration: const BoxDecoration(gradient: grad),
+              padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+              child: Row(children: [
+                const Icon(Icons.usb_rounded, color: Colors.white, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${srv?['alias'] ?? widget.name}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w800)),
+                    Text(
+                      checking ? 'Checking the drive… ${found > 0 ? '$found found' : ''}'
+                          : '${i == null ? '…' : '${i.photos.length} photos · ${i.videos.length} videos'}${total > 0 ? ' · ${fmtSize(free)} free' : ''}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ]),
+                ),
+                if (checking || dating) const Padding(padding: EdgeInsets.only(right: 6), child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70))),
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.white.withOpacity(.14), visualDensity: VisualDensity.compact),
+                  onPressed: () => _setHead(true),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18), label: const Text('Copy…'),
+                ),
+                const Icon(Icons.expand_more_rounded, color: Colors.white),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       padding: const EdgeInsets.all(14),
@@ -612,6 +660,7 @@ class _DriveBrowserState extends State<DriveBrowser> {
             ]),
           ),
           if (checking || dating) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
+          IconButton(tooltip: 'Fold', onPressed: () => _setHead(false), icon: const Icon(Icons.expand_less_rounded, color: Colors.white)),
         ]),
         const SizedBox(height: 12),
         if (total > 0)
@@ -940,6 +989,7 @@ class _MediaGridState extends State<MediaGrid> {
                 IconButton(tooltip: 'Cancel', icon: const Icon(Icons.close_rounded), onPressed: () => setState(sel.clear)),
                 Expanded(child: Text('${sel.length} selected', style: const TextStyle(fontWeight: FontWeight.w700))),
                 TextButton(onPressed: () => setState(() => sel.addAll(items.map((m) => m.path))), child: const Text('All')),
+                if (sel.length == 1) IconButton(tooltip: 'Info: camera, lens, mode, place', icon: const Icon(Icons.info_outline_rounded), onPressed: () => showLocalInfo(context, sel.first)),
                 IconButton(tooltip: 'Upload to Pi Cloud', icon: const Icon(Icons.cloud_upload_rounded), onPressed: _uploadSel),
                 IconButton(tooltip: 'Copy to a folder on the phone', icon: const Icon(Icons.copy_rounded), onPressed: _copySel),
                 IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded),
@@ -1166,6 +1216,7 @@ class _LocalViewerState extends State<LocalViewer> {
               style: const TextStyle(fontSize: 11, color: Colors.white70)),
         ]),
         actions: [
+          IconButton(tooltip: 'Info: camera, lens, mode, place', icon: const Icon(Icons.info_outline_rounded), onPressed: () => showLocalInfo(context, m.path)),
           IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () async => Share.shareXFiles([XFile(await Saf.realPath(m.path))])),
           IconButton(tooltip: 'Open with…', icon: const Icon(Icons.open_in_new_rounded), onPressed: () async => OpenFilex.open(await Saf.realPath(m.path))),
           if (widget.onDelete != null)

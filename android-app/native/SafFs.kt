@@ -72,6 +72,8 @@ object SafFs {
         "name" to (cu.getString(0) ?: ""), "dir" to (cu.getString(1) == Document.MIME_TYPE_DIR),
         "size" to (if (cu.isNull(2)) 0L else cu.getLong(2)), "mtime" to (if (cu.isNull(3)) 0L else cu.getLong(3)))
 
+    fun openPfd(c: Context, path: String): android.os.ParcelFileDescriptor? = docUri(c, path)?.let { c.contentResolver.openFileDescriptor(it, "r") }
+
     fun stat(c: Context, path: String): Map<String, Any>? {
         val u = docUri(c, path) ?: return null
         return try {

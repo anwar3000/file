@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'safdrive.dart';
 import 'api.dart';
 import 'docs.dart';
+import 'fileinfo.dart' show showLocalInfo;
 import 'drivebrowser.dart' show DriveBrowser;
 import 'main.dart' show FolderPicker;
 import 'theme.dart';
@@ -272,6 +273,8 @@ class _LocalDriveScreenState extends State<LocalDriveScreen> with WidgetsBinding
                   IconButton(tooltip: 'Upload to Pi Cloud', icon: const Icon(Icons.cloud_upload_rounded), onPressed: _upload),
                   IconButton(tooltip: 'Copy to…', icon: const Icon(Icons.copy_rounded), onPressed: () => _copyMove(false)),
                   IconButton(tooltip: 'Move to…', icon: const Icon(Icons.drive_file_move_rounded), onPressed: () => _copyMove(true)),
+                  if (sel.length == 1 && !FileSystemEntity.isDirectorySync(sel.first))
+                    IconButton(tooltip: 'Info', icon: const Icon(Icons.info_outline_rounded), onPressed: () => showLocalInfo(context, sel.first)),
                   if (sel.length == 1) IconButton(tooltip: 'Rename', icon: const Icon(Icons.edit_rounded), onPressed: _rename),
                   IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded, color: Colors.red), onPressed: _delete),
                 ],

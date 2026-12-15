@@ -241,6 +241,45 @@ class MainActivity : FlutterActivity() {
                             main.post { result.success(r) }
                         }
                     }
+                    "meta" -> {   // camera details of a photo / video on the phone or a USB drive (Info sheet)
+                        val path = call.argument<String>("path") ?: ""
+                        saf.execute {
+                            val out = HashMap<String, Any?>()
+                            try {
+                                val pfd = if (path.startsWith("/saf/")) SafFs.openPfd(this, path) else android.os.ParcelFileDescriptor.open(File(path), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                                pfd?.use { fd ->
+                                    val ext = path.substringAfterLast('.', "").lowercase()
+                                    val video = ext in setOf("mp4", "mov", "m4v", "3gp", "mkv", "insv", "mts", "m2ts", "avi", "webm", "lrf")
+                                    if (video) {
+                                        val mr = android.media.MediaMetadataRetriever()
+                                        try {
+                                            mr.setDataSource(fd.fileDescriptor)
+                                            fun k(key: Int) = try { mr.extractMetadata(key) } catch (_: Exception) { null }
+                                            out["duration"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                            out["width"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                                            out["height"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                                            out["rotation"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                                            out["fps"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
+                                            out["bitrate"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                                            out["location"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                                            out["date"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_DATE)
+                                            out["mime"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                                            if (Build.VERSION.SDK_INT >= 28) out["frames"] = k(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                                        } finally { try { mr.release() } catch (_: Exception) {} }
+                                    } else {
+                                        val ex = android.media.ExifInterface(fd.fileDescriptor)
+                                        for (t in listOf("Make", "Model", "LensMake", "LensModel", "FNumber", "ExposureTime", "ISOSpeedRatings", "PhotographicSensitivity", "FocalLength",
+                                                "FocalLengthIn35mmFilm", "ExposureProgram", "ExposureMode", "SceneCaptureType", "WhiteBalance", "Flash", "DateTimeOriginal", "DateTime",
+                                                "ImageWidth", "ImageLength", "PixelXDimension", "PixelYDimension", "Software", "DigitalZoomRatio", "ExposureBiasValue", "MeteringMode", "GPSAltitude", "GPSAltitudeRef"))
+                                            ex.getAttribute(t)?.let { out[t] = it }
+                                        val ll = FloatArray(2)
+                                        if (ex.getLatLong(ll)) { out["lat"] = ll[0].toDouble(); out["lon"] = ll[1].toDouble() }
+                                    }
+                                }
+                            } catch (e: Throwable) { out["error"] = e.message }
+                            main.post { result.success(out) }
+                        }
+                    }
                     "mediaScan" -> {   // new photos copied onto the phone: tell the Gallery
                         val paths = call.argument<List<String>>("paths") ?: emptyList()
                         android.media.MediaScannerConnection.scanFile(this, paths.toTypedArray(), null, null)

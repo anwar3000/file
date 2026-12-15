@@ -1024,8 +1024,43 @@ function gps_of($abs) {
             $lat = (float)$m[1]; $lon = (float)$m[2];
             return abs($lat) < 0.0001 && abs($lon) < 0.0001 ? null : [round($lat, 5), round($lon, 5)];
         }
+        // a DJI drone writes the position into a .SRT file next to the video
+        $srt = dji_srt($abs);
+        if (isset($srt['latitude'], $srt['longitude']) && abs((float)$srt['latitude']) > 0.0001) return [round((float)$srt['latitude'], 5), round((float)$srt['longitude'], 5)];
+    }
+    if (in_array($e, ['heic', 'heif', 'png', 'webp', 'mov', 'mp4'], true) && trim((string)@shell_exec('command -v exiftool'))) {
+        $o = (string)@shell_exec('nice exiftool -n -s3 -fast2 -GPSLatitude -GPSLongitude ' . escapeshellarg($abs) . ' 2>/dev/null');
+        $l = preg_split('/\s+/', trim($o));
+        if (count($l) >= 2 && is_numeric($l[0]) && is_numeric($l[1]) && (abs((float)$l[0]) > 0.0001 || abs((float)$l[1]) > 0.0001)) return [round((float)$l[0], 5), round((float)$l[1], 5)];
     }
     return null;
+}
+/** the first reading of a DJI .SRT next to a video: iso, shutter, fnum, ev, focal_len, latitude, longitude, rel_alt, abs_alt, color_md */
+function dji_srt($abs) {
+    $base = preg_replace('/\.[^.\/]+$/', '', $abs);
+    foreach (['.SRT', '.srt'] as $x) {
+        if (!is_file($base . $x)) continue;
+        $t = (string)@file_get_contents($base . $x, false, null, 0, 4000);
+        $o = [];
+        if (preg_match_all('/\[\s*([a-z_]+)\s*:\s*([^\]]+?)\s*\]/i', $t, $m, PREG_SET_ORDER)) foreach ($m as $k) { $o[strtolower($k[1])] = $k[2]; }
+        if (preg_match('/rel_alt:\s*([-\d.]+)\s*abs_alt:\s*([-\d.]+)/', $t, $q)) { $o['rel_alt'] = $q[1]; $o['abs_alt'] = $q[2]; }
+        if (preg_match('/GPS\s*\(([-\d.]+),\s*([-\d.]+)/', $t, $q) && !isset($o['latitude'])) { $o['longitude'] = $q[1]; $o['latitude'] = $q[2]; }
+        return $o;
+    }
+    return [];
+}
+/** how it was shot (drone / camera mode): from the folder DJI saves it in, the file name, XMP and the frame rate */
+function shot_mode($rel, $x, $fps = 0) {
+    $p = strtolower($rel);
+    foreach (['hyperlapse' => 'Hyperlapse', 'panorama' => 'Panorama', 'pano' => 'Panorama', 'quickshot' => 'QuickShots', 'mastershot' => 'MasterShots',
+              'timelapse' => 'Timelapse', 'slow' => 'Slow motion', 'night' => 'Night', 'burst' => 'Burst', 'aeb' => 'AEB (bracketing)', 'hdr' => 'HDR',
+              'dronie' => 'QuickShots: Dronie', 'rocket' => 'QuickShots: Rocket', 'circle' => 'QuickShots: Circle', 'helix' => 'QuickShots: Helix',
+              'boomerang' => 'QuickShots: Boomerang', 'asteroid' => 'QuickShots: Asteroid', 'lrf' => 'Low-res proxy'] as $k => $v)
+        if (preg_match('/(^|[\/_ -])' . $k . '/', $p)) return $v;
+    foreach ($x as $k => $v) if (stripos($k, 'mode') !== false && is_scalar($v) && $v !== '' && stripos($k, 'flash') === false && stripos($k, 'metering') === false && stripos($k, 'white') === false && stripos($k, 'exposure') === false) return "$v";
+    if (($x['ProjectionType'] ?? '') === 'equirectangular') return '360° / Panorama';
+    if ($fps >= 100) return 'Slow motion (' . round($fps) . ' fps)';
+    return '';
 }
 /** nearest town (GeoNames, population ≥ 1000) within ~40 km: [town, state, country] */
 function geo_name($lat, $lon) {
@@ -2454,6 +2489,47 @@ function file_meta($abs, $rel) {
         $add('Camera', $dev !== '' ? $dev : ($tags['encoder'] ?? null));
         $add('Title', $tags['title'] ?? null); $add('Artist', $tags['artist'] ?? null); $add('Album', $tags['album'] ?? null);
     }
+    // more detail when exiftool is there: lens, shooting mode, drone height / gimbal / heading
+    $fps = 0; foreach ($m as $r) if ($r[0] === 'Video' && preg_match('/(\d+) fps/', $r[1], $q)) $fps = (int)$q[1];
+    $x = [];
+    if (($kind === 'image' || $kind === 'video') && trim((string)@shell_exec('command -v exiftool'))) {
+        $x = (json_decode((string)@shell_exec('nice -n 10 exiftool -j -fast2 -Make -Model -LensModel -LensInfo -ExposureProgram -ExposureMode -SceneCaptureType -MeteringMode -WhiteBalance'
+            . ' -ExposureCompensation -DigitalZoomRatio -FocalLengthIn35mmFormat -ImageWidth -ImageHeight -ProjectionType -XMP-drone-dji:all -XMP-crs:all -Encoder -CompressorName '
+            . escapeshellarg($abs) . ' 2>/dev/null'), true) ?: [[]])[0];
+        unset($x['SourceFile']);
+        $has = array_column($m, 0);
+        if (!in_array('Camera', $has, true) || in_array(($m[array_search('Camera', $has)][1] ?? ''), ['', 'Lavf'], true)) {
+            $cam = trim(($x['Make'] ?? '') . ' ' . ($x['Model'] ?? ''));
+            if ($cam === '' && !empty($x['Encoder']) && stripos($x['Encoder'], 'dji') !== false) $cam = $x['Encoder'];
+            if ($cam !== '') $add('Camera', $cam);
+        }
+        if (!in_array('Lens', $has, true)) $add('Lens', $x['LensModel'] ?? ($x['LensInfo'] ?? null));
+        if (!empty($x['FocalLengthIn35mmFormat'])) $add('35 mm equiv.', $x['FocalLengthIn35mmFormat']);
+        $add('Program', $x['ExposureProgram'] ?? null);
+        if (($x['ExposureMode'] ?? '') !== '' && $x['ExposureMode'] !== 'Auto') $add('Exposure mode', $x['ExposureMode']);
+        if (($x['SceneCaptureType'] ?? '') !== '' && $x['SceneCaptureType'] !== 'Standard') $add('Scene', $x['SceneCaptureType']);
+        if (!empty($x['ExposureCompensation']) && (float)$x['ExposureCompensation'] != 0) $add('EV', $x['ExposureCompensation']);
+        if (!empty($x['DigitalZoomRatio']) && (float)$x['DigitalZoomRatio'] > 1) $add('Zoom', $x['DigitalZoomRatio'] . '×');
+        $add('White balance', $x['WhiteBalance'] ?? null);
+        if (isset($x['RelativeAltitude'])) $add('Height', round((float)$x['RelativeAltitude'], 1) . ' m above take-off' . (isset($x['AbsoluteAltitude']) ? ' · ' . round((float)$x['AbsoluteAltitude']) . ' m above sea' : ''));
+        if (isset($x['GimbalPitchDegree'])) $add('Gimbal', 'pitch ' . round((float)$x['GimbalPitchDegree'], 1) . '°' . (isset($x['FlightYawDegree']) ? ' · heading ' . round(((float)$x['FlightYawDegree'] + 360) % 360) . '°' : ''));
+        if (isset($x['FlightXSpeed'])) { $sp = sqrt((float)$x['FlightXSpeed'] ** 2 + (float)($x['FlightYSpeed'] ?? 0) ** 2 + (float)($x['FlightZSpeed'] ?? 0) ** 2); if ($sp > 0.2) $add('Speed', round($sp * 3.6, 1) . ' km/h'); }
+    }
+    if ($kind === 'video') {
+        $srt = dji_srt($abs);
+        if ($srt) {
+            $exp = [];
+            if (!empty($srt['fnum'])) $exp[] = 'f/' . ((float)$srt['fnum'] > 20 ? (float)$srt['fnum'] / 100 : $srt['fnum']);
+            if (!empty($srt['shutter'])) $exp[] = preg_replace('/\.0+$/', '', $srt['shutter']) . ' s';
+            if (!empty($srt['iso'])) $exp[] = 'ISO ' . $srt['iso'];
+            if (!empty($srt['focal_len'])) $exp[] = ((float)$srt['focal_len'] > 100 ? (float)$srt['focal_len'] / 10 : $srt['focal_len']) . ' mm';
+            $add('Exposure', implode(', ', $exp));
+            if (!empty($srt['color_md'])) $add('Colour', $srt['color_md']);
+            if (isset($srt['rel_alt'])) $add('Height', round((float)$srt['rel_alt'], 1) . ' m above take-off' . (isset($srt['abs_alt']) ? ' · ' . round((float)$srt['abs_alt']) . ' m above sea' : ''));
+            $add('Drone log', 'from ' . basename(preg_replace('/\.[^.\/]+$/', '', $abs)) . '.SRT');
+        }
+    }
+    $add('Mode', shot_mode($rel, $x, $fps));
     if ($kind === 'image' || $kind === 'video' || in_array($e, ['insp', 'insv', 'dng'], true)) $gps = gps_of($abs);
     $out['meta'] = $m;
     if ($bt > 0) $out['created'] = $bt;
