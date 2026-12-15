@@ -43,7 +43,7 @@ import 'theme.dart';
 import 'tv.dart';
 import 'uploads.dart';
 
-const appVersion = '1.10.16';
+const appVersion = '1.10.17';
 
 void main() async {
   IOOverrides.global = SafOverrides();   // private USB drives (/saf/…) read through Android's document access

@@ -221,6 +221,87 @@ class _MapCard extends StatelessWidget {
 // ======================= Info for a photo / video / file on the phone or a USB drive =======================
 const _bg = MethodChannel('picloud/bg');
 
+/// The text a video carries in its header (MP4 / MOV "moov" box): make, model (e.g. DJI Neo), location,
+/// software, and any XMP (drone-dji …). Works on USB drives too (reads through File / RandomAccessFile).
+Future<Map<String, String>> mp4Tags(String path) async {
+  final out = <String, String>{};
+  RandomAccessFile? f;
+  try {
+    f = await File(path).open();
+    final len = await f.length();
+    // find moov among the top-level boxes
+    var pos = 0, moovAt = -1, moovLen = 0;
+    while (pos + 8 <= len) {
+      await f.setPosition(pos);
+      final h = await f.read(16);
+      if (h.length < 8) break;
+      var size = (h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
+      final type = String.fromCharCodes(h.sublist(4, 8));
+      var hdr = 8;
+      if (size == 1 && h.length >= 16) { size = 0; for (var i = 8; i < 16; i++) { size = size * 256 + h[i]; } hdr = 16; }
+      if (size == 0) size = len - pos;
+      if (size < hdr) break;
+      if (type == 'moov') { moovAt = pos + hdr; moovLen = size - hdr; break; }
+      pos += size;
+    }
+    if (moovAt < 0) return out;
+    await f.setPosition(moovAt);
+    final b = await f.read(math.min(moovLen, 8 << 20));
+    String txt(List<int> x) => utf8.decode(x, allowMalformed: true).replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f]'), '').trim();
+    int u32(int i) => (b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3];
+    final keys = <String>[];
+    void walk(int a, int z, String parent) {
+      var i = a;
+      while (i + 8 <= z) {
+        final size = u32(i);
+        if (size < 8 || i + size > z) break;
+        final type = String.fromCharCodes(b.sublist(i + 4, i + 8));
+        final body = i + 8, end = i + size;
+        if (const {'udta', 'trak', 'mdia', 'minf', 'ilst'}.contains(type)) {
+          walk(body, end, type);
+        } else if (type == 'meta') {
+          // ISO meta has 4 bytes version/flags first; QuickTime meta does not
+          final iso = end - body >= 12 && String.fromCharCodes(b.sublist(body + 8, body + 12)) != 'hdlr' && String.fromCharCodes(b.sublist(body + 4, body + 8)) != 'hdlr';
+          walk(iso ? body + 4 : body, end, 'meta');
+        } else if (type == 'keys' && end - body > 8) {
+          var k = body + 8;
+          while (k + 8 <= end) { final ks = u32(k); if (ks < 8) break; keys.add(String.fromCharCodes(b.sublist(k + 8, math.min(k + ks, end)))); k += ks; }
+        } else if (parent == 'ilst') {
+          // item: index into keys (or a 4-char tag), with a 'data' child
+          var k = body;
+          while (k + 16 <= end) {
+            final ds = u32(k);
+            if (ds < 16) break;
+            if (String.fromCharCodes(b.sublist(k + 4, k + 8)) == 'data') {
+              final idx = u32(i + 4);
+              final name = idx >= 1 && idx <= keys.length ? keys[idx - 1] : type;
+              final v = txt(b.sublist(k + 16, math.min(k + ds, end)));
+              if (v.isNotEmpty) out[name] = v;
+            }
+            k += ds;
+          }
+        } else if (parent == 'udta' && end - body > 0) {
+          // QuickTime text atoms: ©mak ©mdl ©xyz ©swr … ([len][lang] text), and other short text boxes
+          var v = '';
+          if (type.codeUnitAt(0) == 0xA9 && end - body > 4) { v = txt(b.sublist(body + 4, end)); } else if (end - body < 300) { v = txt(b.sublist(body, end)); }
+          if (v.isNotEmpty && RegExp(r'^[\x20-\x7e]+$').hasMatch(v)) out[type.replaceFirst(String.fromCharCode(0xA9), '©')] = v;
+        }
+        i = end;
+      }
+    }
+    walk(0, b.length, 'moov');
+    final t = latin1.decode(b, allowInvalid: true);
+    final xa = t.indexOf('<x:xmpmeta'), xz = t.indexOf('</x:xmpmeta>');
+    if (xa >= 0 && xz > xa) {
+      for (final m in RegExp(r'(?:drone-dji|GPano|tiff|exif|xmp|aux):(\w+)\s*=\s*"([^"]*)"').allMatches(t.substring(xa, xz))) { out['xmp:${m[1]}'] = m[2]!; }
+    }
+  } catch (_) {
+  } finally {
+    await f?.close();
+  }
+  return out;
+}
+
 /// how it was shot (drone / camera mode): the folder DJI saves it in, the file name, XMP, the frame rate
 String shotMode(String path, Map<String, String> xmp, double fps) {
   final p = path.toLowerCase();
@@ -281,6 +362,11 @@ class _LocalInfo extends StatelessWidget {
         }
       } catch (_) {}
     }
+    if (out['video']) {
+      final tags = await mp4Tags(path);
+      out['tags'] = tags;
+      tags.forEach((k, v) { if (k.startsWith('xmp:')) xmp[k.substring(4)] = v; });
+    }
     out['xmp'] = xmp;
     // a DJI drone video: its .SRT log next to it
     if (out['video']) {
@@ -339,6 +425,8 @@ class _LocalInfo extends StatelessWidget {
         final m = (j['m'] as Map<String, dynamic>?) ?? const {};
         final xmp = (j['xmp'] as Map<String, String>?) ?? const {};
         final srt = (j['srt'] as Map<String, String>?) ?? const {};
+        final tags = (j['tags'] as Map<String, String>?) ?? const {};
+        String? tg(List<String> ks) { for (final k in ks) { for (final e in tags.entries) { if (e.key.toLowerCase() == k.toLowerCase() && e.value.isNotEmpty) return e.value; } } return null; }
         final video = j['video'] == true;
         String? g(String k) { final v = m[k]; return v == null || '$v'.trim().isEmpty ? null : '$v'.trim(); }
         final cam = <List<String>>[];
@@ -346,7 +434,7 @@ class _LocalInfo extends StatelessWidget {
 
         // where
         double? lat = (m['lat'] as num?)?.toDouble(), lon = (m['lon'] as num?)?.toDouble();
-        final loc = g('location');
+        final loc = g('location') ?? tg(['©xyz', 'com.apple.quicktime.location.ISO6709', 'location']);
         if (lat == null && loc != null) {
           final q = RegExp(r'([+-]\d+\.\d+)([+-]\d+\.\d+)').firstMatch(loc);
           if (q != null) { lat = double.parse(q[1]!); lon = double.parse(q[2]!); }
@@ -355,8 +443,14 @@ class _LocalInfo extends StatelessWidget {
         if (lat != null && lon != null && lat.abs() < 0.0001 && lon.abs() < 0.0001) { lat = null; lon = null; }
 
         // camera
-        final make = g('Make') ?? '', model = g('Model') ?? '';
-        add('Camera', model.toLowerCase().startsWith(make.toLowerCase()) ? model : '$make $model');
+        final make = g('Make') ?? tg(['©mak', 'com.apple.quicktime.make', 'com.android.manufacturer', 'make']) ?? '';
+        var model = g('Model') ?? tg(['©mdl', 'com.apple.quicktime.model', 'com.android.model', 'model']) ?? '';
+        final enc = tg(['©enc', '©too', 'encoder', 'com.apple.quicktime.software', '©swr']) ?? '';
+        // DJI writes its model into the encoder / tool name ("DJI Neo", "DJIMini4Pro", "DJI NEO 1.0.0")
+        if (model.isEmpty && enc.toLowerCase().contains('dji')) model = enc;
+        if (model.isEmpty && make.isEmpty && name.toLowerCase().startsWith('dji')) model = 'DJI (drone, model not saved in this copy)';
+        add('Camera', make.isEmpty || model.toLowerCase().startsWith(make.toLowerCase()) ? model : '$make $model');
+        if (enc.isNotEmpty && enc != model) add('Software', enc);
         add('Lens', g('LensModel') ?? g('LensMake'));
         double fps = double.tryParse(g('fps') ?? '') ?? 0;
         if (video) {
@@ -471,6 +565,11 @@ class _LocalInfo extends StatelessWidget {
           ]),
           group(video ? 'Video' : 'Camera', [for (final r in cam) row(r[0], r[1], icon: iconFor[r[0]])]),
           group('Drone', [for (final r in drone) row(r[0], r[1], icon: iconFor[r[0]])]),
+          group('More from the file', [
+            for (final e in tags.entries)
+              if (!e.key.startsWith('xmp:') && !const {'©mak', '©mdl', '©xyz', '©enc', '©too', '©swr'}.contains(e.key) && e.value.length < 200)
+                row(e.key.replaceFirst('com.apple.quicktime.', '').replaceFirst('com.android.', ''), e.value),
+          ]),
           group('File', [
             row('Size', '${fmtSize(size)}${size >= 1024 ? '  ($size bytes)' : ''}', icon: Icons.save_rounded),
             row('Folder', path.substring(0, path.lastIndexOf('/')).replaceFirst(RegExp(r'^/storage/emulated/0'), 'Phone').replaceFirst(RegExp(r'^/(saf|storage)/[^/]+'), 'USB drive'),
