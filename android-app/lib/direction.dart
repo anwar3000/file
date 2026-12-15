@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'deviceart.dart';
+import 'drivebrowser.dart' show DriveIndex;
 import 'safdrive.dart';
 import 'api.dart';
 import 'backup.dart';
@@ -244,7 +245,8 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
 
   Dev devKind = Dev.externalDisk;
   bool get toDrive => widget.way == Way.phoneToDrive;
-  String get _phoneBase => '${widget.driveRoot}/Phone Backup/$phoneName';
+  /// the same layout Pi Cloud's phone backup uses (server and USB drive): Camera Backup/<phone>/<album>/<YYYY-MM>/<file>
+  String get _phoneBase => '${widget.driveRoot}/Camera Backup/$phoneName';
   String get _driveFolder => widget.driveName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
   int get toCopyBytes => jobs.fold(0, (n, j) => n + j.size);
 
@@ -267,6 +269,16 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     try { dcim = await Directory('${widget.driveRoot}/DCIM').exists(); } catch (_) {}
     if (mounted) setState(() => devKind = guessDev(widget.driveName, total: dv?.total ?? 0, hasDcim: dcim));
     final roots = toDrive ? ['$_phoneRoot/DCIM', '$_phoneRoot/Pictures', '$_phoneRoot/Movies'] : [widget.driveRoot];
+    // what the drive already has, anywhere on it (name + size): copied before by any backup, in any folder
+    final have = <String>{};
+    if (toDrive) {
+      if (mounted) setState(() => now = 'Checking what ${widget.driveName} already has…');
+      try {
+        final idx = DriveIndex.cached(widget.driveRoot) ?? await DriveIndex.load(widget.driveRoot);
+        for (final m in idx.all) { have.add('${m.name.toLowerCase()}|${m.size}'); }
+      } catch (_) {}
+      if (mounted) setState(() => now = '');
+    }
     for (final r in roots) {
       if (!mounted) return;
       try {
@@ -278,13 +290,17 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
           final parts = rel.split('/');
           if (parts.any((x) => x.startsWith('.') || _skip.contains(x.toLowerCase()))) continue;
           if (toDrive && rel.startsWith('Pictures/From ')) continue;          // what was copied off drives before
-          if (!toDrive && rel.startsWith('Phone Backup/')) continue;         // the phone's own backup on this drive
+          if (!toDrive && rel.startsWith('Phone Backup/')) continue;
           try {
             final st = await e.stat();
             found++; foundBytes += st.size;
-            final dst = toDrive ? '$_phoneBase/$rel' : '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name';
-            final d = File(dst);
-            if (await d.exists() && await d.length() == st.size) { already++; } else { jobs.add(_Job(e, dst, st.size, st.modified)); }
+            final album = parts.length >= 2 ? parts[parts.length - 2] : 'Photos';
+            final dst = toDrive ? '$_phoneBase/$album/${_ym(st.modified)}/$name' : '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name';
+            if (toDrive && have.contains('${name.toLowerCase()}|${st.size}')) { already++; }
+            else {
+              final d = File(dst);
+              if (await d.exists() && await d.length() == st.size) { already++; } else { jobs.add(_Job(e, dst, st.size, st.modified)); }
+            }
           } catch (_) {}
           if (found % 50 == 0 && mounted) setState(() {});
         }
@@ -352,7 +368,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
     final from = toDrive ? phone : drive, to = toDrive ? drive : phone;
     final left = jobs.length;
     final noRoom = freeTo != null && freeTo! > 0 && toCopyBytes > freeTo!;
-    final where = toDrive ? '${widget.driveName} / Phone Backup / $phoneName /…' : 'Phone / Pictures / From $_driveFolder / month';
+    final where = toDrive ? '${widget.driveName} / Camera Backup / $phoneName / album / month' : 'Phone / Pictures / From $_driveFolder / month';
     final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
     final speed = secs > 2 ? doneBytes / secs : 0;
     return PopScope(
@@ -394,7 +410,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
             Row(children: [
               const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
               const SizedBox(width: 10),
-              Expanded(child: Text('Looking at ${from.name}… $found found (${_sz(foundBytes)})')),
+              Expanded(child: Text(now.isNotEmpty ? now : 'Looking at ${from.name}… $found found (${_sz(foundBytes)})')),
             ]),
           if (noRoom && !running && !finished)
             Card(
@@ -427,7 +443,7 @@ class _CopyWayScreenState extends State<CopyWayScreen> {
               icon: const Icon(Icons.stop_rounded), label: const Text('Stop (what is copied stays)')),
           const SizedBox(height: 12),
           Text(toDrive
-              ? 'Copies the phone\'s Camera, Pictures and Movies folders, keeping their folders. Next time only new photos are copied.'
+              ? 'Copies the phone\'s Camera, Pictures and Movies folders into Camera Backup, the same place as the Pi Cloud phone backup. A photo already anywhere on the drive (same name and size) is not copied again.'
               : 'Photos and videos go into Pictures › From $_driveFolder › month, so the Gallery shows them as an album. Next time only new ones are copied.',
               style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
         ]),
