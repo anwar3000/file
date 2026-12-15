@@ -151,9 +151,10 @@ class _DirectionChooserState extends State<DirectionChooser> {
   }
 
   /// one small pill: [from] › [to], the words, and how much room the destination has
+  double chipW = 150;
   Widget _chip(Way? w, Dev from, Dev to, Color toColor, String label, int? free) {
     final on = w != null && usual == w;
-    final full = free != null && free < 2e9;
+    final full = free != null && free > 0 && free < 2e9;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Material(
@@ -162,8 +163,8 @@ class _DirectionChooserState extends State<DirectionChooser> {
           borderRadius: BorderRadius.circular(18),
           onTap: () => _open(w),
           child: Ink(
-            width: 118,
-            padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+            width: chipW,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
               gradient: LinearGradient(colors: [Colors.white.withOpacity(on ? .28 : .14), toColor.withOpacity(on ? .45 : .22)], begin: Alignment.topLeft, end: Alignment.bottomRight),
@@ -171,17 +172,17 @@ class _DirectionChooserState extends State<DirectionChooser> {
             ),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                DeviceArt(from, size: 30),
-                Expanded(child: Icon(Icons.double_arrow_rounded, color: toColor, size: 18)),
-                DeviceArt(to, size: 30),
+                DeviceArt(from, size: 40),
+                Expanded(child: Icon(Icons.double_arrow_rounded, color: toColor, size: 24)),
+                DeviceArt(to, size: 40),
               ]),
               const SizedBox(height: 3),
               Row(children: [
                 Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12))),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5))),
                 if (on) const Icon(Icons.star_rounded, color: Color(0xFFFDE047), size: 14),
               ]),
-              Text(_free(free), maxLines: 1,
+              Text(free == null || free <= 0 ? ' ' : _free(free), maxLines: 1,
                   style: TextStyle(color: full ? const Color(0xFFFECACA) : Colors.white70, fontSize: 10.5, fontWeight: full ? FontWeight.w700 : FontWeight.w400)),
             ]),
           ),
@@ -192,7 +193,7 @@ class _DirectionChooserState extends State<DirectionChooser> {
 
   @override
   Widget build(BuildContext context) {
-    final chips = <Way?, Widget>{
+    Map<Way?, Widget> chipsNow() => <Way?, Widget>{
       Way.phoneToDrive: _chip(Way.phoneToDrive, Dev.phone, dev, _driveColor, 'Phone → drive', driveFree),
       Way.driveToPhone: _chip(Way.driveToPhone, dev, Dev.phone, _phoneColor, 'Drive → phone', phoneFree),
       Way.driveToCloud: _chip(Way.driveToCloud, dev, Dev.cloud, _cloudColor, 'Drive → Pi Cloud', cloudFree),
@@ -204,10 +205,13 @@ class _DirectionChooserState extends State<DirectionChooser> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Copy which way?  ★ usual · copies only, nothing is deleted',
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12))),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [for (final w in order) chips[w]!]),
-      ),
+      // the four share the full width (each at least 150 wide; on a narrow phone the row scrolls)
+      LayoutBuilder(builder: (c, box) {
+        chipW = ((box.maxWidth - 8 * 4) / 4).clamp(150.0, 400.0);
+        final chips = chipsNow();
+        final row = [for (final w in order) chips[w]!];
+        return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: row));
+      }),
     ]);
   }
 }
