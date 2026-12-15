@@ -23,6 +23,7 @@ import 'theme.dart';
 import 'uploads.dart';
 import 'usb.dart' show UsbBackup;
 import 'import.dart';
+import 'direction.dart';
 import 'videoplayer.dart';
 
 // ======================= what is on the drive =======================
@@ -71,7 +72,7 @@ class DriveIndex {
   Map<String, (int, List<List>, List<String>)> dirs = {};
 
   static Future<File> _file(String root) async =>
-      File('${(await getApplicationSupportDirectory()).path}/drive2_${sha1.convert(utf8.encode(root))}.json');
+      File('${(await getApplicationSupportDirectory()).path}/drive3_${sha1.convert(utf8.encode(root))}.json');
 
   static DriveIndex _fromDirs(String root, Map<String, (int, List<List>, List<String>)> dirs) {
     final out = <LocalMedia>[];
@@ -199,18 +200,22 @@ class DriveIndex {
 
   /// Read the drive. Folders whose date did not change since last time are taken from the saved list
   /// (no reading at all); [full] reads everything again.
+  /// the drive's top folder could not be read last time (shown instead of "No photos")
+  static bool rootFailed = false;
   static Future<DriveIndex> load(String root, {bool full = false, void Function(int)? progress, void Function(DriveIndex)? partial}) async {
+    rootFailed = false;
     final old = full ? const <String, (int, List<List>, List<String>)>{} : ((await saved(root))?.dirs ?? const {});
     final dirs = <String, (int, List<List>, List<String>)>{};
     var n = 0;
     var shown = DateTime.now();
     Future<void> walk(String path) async {
       int mt;
-      try { mt = (await Directory(path).stat()).modified.millisecondsSinceEpoch; } catch (_) { return; }
+      try { mt = (await Directory(path).stat()).modified.millisecondsSinceEpoch; } catch (_) { if (path == root) rootFailed = true; return; }
       var e = old[path];
-      if (e == null || e.$1 != mt) {
+      if (e == null || e.$1 != mt || mt <= 0) {
         final files = <List>[];
         final subs = <String>[];
+        var ok = true;
         try {
           await for (final x in Directory(path).list(followLinks: false)) {
             final name = x.path.split('/').last;
@@ -227,9 +232,9 @@ class DriveIndex {
               } catch (_) {}
             }
           }
-        } catch (_) {}
+        } catch (_) { ok = false; if (path == root) rootFailed = true; }
         _nameDates(path, files);
-        e = (mt, files, subs);
+        e = (ok ? mt : -1, files, subs);   // -1: read again next time
       }
       dirs[path] = e;
       n += e.$2.length;
@@ -667,16 +672,14 @@ class _DriveBrowserState extends State<DriveBrowser> {
               ),
             ]),
           ),
-        // a drone / camera / card: copy its photos and videos off it · a USB disk: copy the phone onto it
+        // which way the photos go, as pictures: phone → drive (backup disk), drive → phone (card / camera), drive → Pi Cloud
+        DirectionChooser(name: widget.name, root: widget.root),
+        const SizedBox(height: 4),
         Row(children: [
-          act(Icons.cloud_upload_rounded, 'Back up to Pi Cloud', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ImportScreen(from: 'p:${widget.root}')))),
-          const SizedBox(width: 8),
-          act(Icons.phone_android_rounded, 'Copy phone here', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen()))),
-          const SizedBox(width: 8),
           act(Icons.create_new_folder_rounded, 'New folder', _newFolder),
+          const SizedBox(width: 8),
+          const Expanded(flex: 2, child: Text('Tip: long-press photos below to pick some, then Upload or Copy.', style: TextStyle(color: Colors.white70, fontSize: 11.5))),
         ]),
-        const SizedBox(height: 6),
-        const Text('Tip: long-press photos below to pick some, then Upload or Copy.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
       ]),
     );
   }
@@ -765,8 +768,8 @@ class _DriveBrowserState extends State<DriveBrowser> {
                   ),
                 ),
                 Expanded(child: TabBarView(children: [
-                _wait((i) => MediaGrid(items: i.photos, empty: 'No photos on this drive', onDelete: _delete, source: widget.name)),
-                _wait((i) => MediaGrid(items: i.videos, empty: 'No videos on this drive', onDelete: _delete, source: widget.name)),
+                _wait((i) => MediaGrid(items: i.photos, empty: DriveIndex.rootFailed ? 'Could not read this drive. Tap ↻ at the top to try again.' : 'No photos on this drive', onDelete: _delete, source: widget.name)),
+                _wait((i) => MediaGrid(items: i.videos, empty: DriveIndex.rootFailed ? 'Could not read this drive. Tap ↻ at the top to try again.' : 'No videos on this drive', onDelete: _delete, source: widget.name)),
                 _wait((i) => MediaGrid(source: widget.name, items: i.v360, empty: 'No 360° photos or videos on this drive\n(Insta360 .insv / .insp, or a folder named 360)', onDelete: _delete)),
                 _wait((i) => _Albums(i, root: widget.root, onDelete: _delete)),
                 LocalDriveScreen(key: ValueKey(_filesGen), name: widget.name, root: widget.root, embedded: true),

@@ -241,6 +241,11 @@ class MainActivity : FlutterActivity() {
                             main.post { result.success(r) }
                         }
                     }
+                    "mediaScan" -> {   // new photos copied onto the phone: tell the Gallery
+                        val paths = call.argument<List<String>>("paths") ?: emptyList()
+                        android.media.MediaScannerConnection.scanFile(this, paths.toTypedArray(), null, null)
+                        result.success(true)
+                    }
                     "openInFiles" -> {   // open a USB drive / card in the phone's own Files app (it can always read it; Share → Pi Cloud from there)
                         val uuid = call.argument<String>("uuid") ?: ""
                         var ok = false

@@ -1,0 +1,400 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'safdrive.dart';
+import 'backup.dart';
+import 'import.dart';
+import 'localdrive.dart' show PhoneVol;
+import 'uploads.dart';
+
+/// Which way do the photos go? Pictures of the two (or three) things with a big arrow between them, so a copy
+/// never runs the wrong way. A big USB / NVMe disk: the phone is backed up ONTO it. An SD card / camera / drone:
+/// its photos come OFF it onto the phone. Pi Cloud: the drive's photos go up to the server.
+enum Way { phoneToDrive, driveToPhone, driveToCloud }
+
+const _photoExt = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'dng', 'insp', 'raw', 'arw', 'cr2', 'nef'};
+const _videoExt = {'mp4', 'mov', 'mkv', 'm4v', 'avi', '3gp', 'mts', 'm2ts', 'webm', 'insv', 'lrv'};
+const _skip = {'android', 'lost.dir', 'system volume information', r'$recycle.bin', '.thumbnails', 'lost+found'};
+const _phoneRoot = '/storage/emulated/0';
+const _ch = MethodChannel('picloud/bg');
+
+bool _isMedia(String name) {
+  final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+  return _photoExt.contains(ext) || _videoExt.contains(ext);
+}
+
+class _Ends {
+  final IconData icon;
+  final String name;
+  final Color color;
+  const _Ends(this.icon, this.name, this.color);
+}
+
+const _phoneColor = Color(0xFF38BDF8), _driveColor = Color(0xFFF97316), _cloudColor = Color(0xFF34D399);
+
+/// [FROM picture] ━━➜ [TO picture]; the arrow moves while copying
+class DirectionPicture extends StatefulWidget {
+  final _Ends from, to;
+  final bool moving;
+  final double size;
+  const DirectionPicture({super.key, required this.from, required this.to, this.moving = false, this.size = 64});
+  @override
+  State<DirectionPicture> createState() => _DirectionPictureState();
+}
+
+class _DirectionPictureState extends State<DirectionPicture> with SingleTickerProviderStateMixin {
+  late final AnimationController a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+
+  @override
+  void initState() { super.initState(); _sync(); }
+  @override
+  void didUpdateWidget(covariant DirectionPicture old) { super.didUpdateWidget(old); _sync(); }
+  void _sync() {
+    final reduce = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+    if (widget.moving && !reduce) { if (!a.isAnimating) a.repeat(); } else { a.stop(); a.value = 0; }
+  }
+  @override
+  void dispose() { a.dispose(); super.dispose(); }
+
+  Widget _end(_Ends e) => SizedBox(
+        width: widget.size * 1.55,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: widget.size, height: widget.size,
+            decoration: BoxDecoration(color: e.color.withOpacity(.16), shape: BoxShape.circle, border: Border.all(color: e.color, width: 2.5)),
+            child: Icon(e.icon, color: e.color, size: widget.size * .52),
+          ),
+          const SizedBox(height: 6),
+          Text(e.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: widget.size * .2)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final from = widget.from.color, to = widget.to.color;
+    return Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _end(widget.from),
+      Expanded(
+        child: SizedBox(
+          height: widget.size,
+          child: LayoutBuilder(builder: (c, box) => AnimatedBuilder(
+                animation: a,
+                builder: (_, __) => Stack(alignment: Alignment.centerLeft, children: [
+                  Container(height: widget.size * .12, margin: EdgeInsets.only(right: widget.size * .25),
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(9), gradient: LinearGradient(colors: [from, to]))),
+                  Positioned(right: 0, child: Icon(Icons.play_arrow_rounded, color: to, size: widget.size * .62)),
+                  if (widget.moving)
+                    for (final k in [0.0, .33, .66])
+                      Positioned(
+                        left: ((a.value + k) % 1.0) * (box.maxWidth - widget.size * .5),
+                        child: Icon(Icons.photo_rounded, size: widget.size * .3, color: Colors.white),
+                      ),
+                ]),
+              )),
+        ),
+      ),
+      _end(widget.to),
+    ]);
+  }
+}
+
+/// the three ways, as big tiles. The usual one for this kind of drive is marked "Usual for this drive".
+class DirectionChooser extends StatefulWidget {
+  final String name, root;
+  const DirectionChooser({super.key, required this.name, required this.root});
+  @override
+  State<DirectionChooser> createState() => _DirectionChooserState();
+}
+
+class _DirectionChooserState extends State<DirectionChooser> {
+  Way? usual;
+
+  @override
+  void initState() {
+    super.initState();
+    _guess();
+  }
+
+  /// camera cards have DCIM and are small; backup disks are big and have no camera folders at the top
+  Future<void> _guess() async {
+    var camera = false;
+    try { camera = await Directory('${widget.root}/DCIM').exists() || await Directory('${widget.root}/PRIVATE').exists(); } catch (_) {}
+    final vols = await PhoneVol.list();
+    final v = vols.where((x) => x.path == widget.root).firstOrNull;
+    final small = v != null && v.total > 0 && v.total <= 300 * 1000 * 1000 * 1000;
+    if (mounted) setState(() => usual = camera || (small && RegExp(r'sd|card|dji|gopro|insta|camera|canon|nikon|sony', caseSensitive: false).hasMatch(widget.name)) ? Way.driveToPhone : Way.phoneToDrive);
+  }
+
+  void _open(Way w) => Navigator.push(context, MaterialPageRoute(
+      builder: (_) => w == Way.driveToCloud ? ImportScreen(from: 'p:${widget.root}') : CopyWayScreen(way: w, driveName: widget.name, driveRoot: widget.root)));
+
+  Widget _tile(Way w, _Ends from, _Ends to, String title, String sub) {
+    final on = usual == w;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.white.withOpacity(on ? .2 : .1),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _open(w),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: on ? Border.all(color: Colors.white, width: 2) : null),
+            child: Row(children: [
+              SizedBox(width: 150, child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: DirectionPicture(from: from, to: to, size: 34))),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (on)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                    child: const Text('Usual for this drive', style: TextStyle(color: Color(0xFF9A3412), fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              ])),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phone = _Ends(Icons.smartphone_rounded, 'Phone', _phoneColor);
+    final drive = _Ends(Icons.usb_rounded, widget.name.length > 14 ? 'This drive' : widget.name, _driveColor);
+    const cloud = _Ends(Icons.cloud_rounded, 'Pi Cloud', _cloudColor);
+    final tiles = {
+      Way.phoneToDrive: _tile(Way.phoneToDrive, phone, drive, 'Back up phone → this drive', 'Copies the phone\'s new photos & videos onto it'),
+      Way.driveToPhone: _tile(Way.driveToPhone, drive, phone, 'This drive → phone', 'Copies its photos & videos onto the phone'),
+      Way.driveToCloud: _tile(Way.driveToCloud, drive, cloud, 'This drive → Pi Cloud', 'Uploads its photos & videos to the server'),
+    };
+    final order = usual == Way.driveToPhone ? [Way.driveToPhone, Way.phoneToDrive, Way.driveToCloud] : [Way.phoneToDrive, Way.driveToPhone, Way.driveToCloud];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Which way?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+      for (final w in order) tiles[w]!,
+      const Text('Copies only. Nothing is deleted or changed on the side it copies from.', style: TextStyle(color: Colors.white70, fontSize: 11.5)),
+    ]);
+  }
+}
+
+/// One direction, step by step: the picture, what was found, what is already there, then Start.
+class CopyWayScreen extends StatefulWidget {
+  final Way way;
+  final String driveName, driveRoot;
+  const CopyWayScreen({super.key, required this.way, required this.driveName, required this.driveRoot});
+  @override
+  State<CopyWayScreen> createState() => _CopyWayScreenState();
+}
+
+class _Job {
+  final File src;
+  final String dst;
+  final int size;
+  final DateTime date;
+  _Job(this.src, this.dst, this.size, this.date);
+}
+
+class _CopyWayScreenState extends State<CopyWayScreen> {
+  String phoneName = 'My Phone';
+  bool scanning = true, running = false, stop = false, finished = false;
+  int found = 0, foundBytes = 0, already = 0, copied = 0, failed = 0, doneBytes = 0;
+  int? freeTo;
+  String now = '';
+  final jobs = <_Job>[];
+  DateTime? started;
+
+  bool get toDrive => widget.way == Way.phoneToDrive;
+  String get _phoneBase => '${widget.driveRoot}/Phone Backup/$phoneName';
+  String get _driveFolder => widget.driveName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
+  int get toCopyBytes => jobs.fold(0, (n, j) => n + j.size);
+
+  @override
+  void initState() {
+    super.initState();
+    _scan();
+  }
+
+  String _ym(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+  Future<void> _scan() async {
+    await BackupService.I.load();
+    phoneName = BackupService.I.phoneName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-');
+    final vols = await PhoneVol.list();
+    final target = toDrive ? vols.where((v) => v.path == widget.driveRoot).firstOrNull : vols.where((v) => v.primary).firstOrNull;
+    freeTo = target?.free;
+    final roots = toDrive ? ['$_phoneRoot/DCIM', '$_phoneRoot/Pictures', '$_phoneRoot/Movies'] : [widget.driveRoot];
+    for (final r in roots) {
+      if (!mounted) return;
+      try {
+        await for (final e in Directory(r).list(recursive: true, followLinks: false).handleError((_) {})) {
+          if (e is! File) continue;
+          final name = e.path.split('/').last;
+          if (!_isMedia(name) || name.startsWith('.')) continue;
+          final rel = e.path.substring((toDrive ? _phoneRoot : widget.driveRoot).length + 1);
+          final parts = rel.split('/');
+          if (parts.any((x) => x.startsWith('.') || _skip.contains(x.toLowerCase()))) continue;
+          if (toDrive && rel.startsWith('Pictures/From ')) continue;          // what was copied off drives before
+          if (!toDrive && rel.startsWith('Phone Backup/')) continue;         // the phone's own backup on this drive
+          try {
+            final st = await e.stat();
+            found++; foundBytes += st.size;
+            final dst = toDrive ? '$_phoneBase/$rel' : '$_phoneRoot/Pictures/From $_driveFolder/${_ym(st.modified)}/$name';
+            final d = File(dst);
+            if (await d.exists() && await d.length() == st.size) { already++; } else { jobs.add(_Job(e, dst, st.size, st.modified)); }
+          } catch (_) {}
+          if (found % 50 == 0 && mounted) setState(() {});
+        }
+      } catch (_) {}
+    }
+    if (mounted) setState(() => scanning = false);
+  }
+
+  Future<void> _start() async {
+    setState(() { running = true; stop = false; started = DateTime.now(); });
+    final scanned = <String>[];
+    await Transfer.track(toDrive ? 'Phone → ${widget.driveName}' : '${widget.driveName} → phone', () async {
+      for (final j in List.of(jobs)) {
+        if (stop || !mounted) break;
+        setState(() => now = j.src.path.split('/').last);
+        try {
+          var dst = File(j.dst);
+          await dst.parent.create(recursive: true);
+          if (await dst.exists()) {        // same name, different file: keep both
+            final n = j.dst.split('/').last, dot = n.lastIndexOf('.');
+            var k = 1;
+            do { dst = File('${dst.parent.path}/${dot > 0 ? '${n.substring(0, dot)} ($k)${n.substring(dot)}' : '$n ($k)'}'); k++; } while (await dst.exists());
+          }
+          final part = '${dst.parent.path}/.${dst.path.split('/').last}.picloud-part';
+          await copyAnyFile(j.src.path, part);
+          await File(part).rename(dst.path);
+          try { await dst.setLastModified(j.date); } catch (_) {}
+          copied++; doneBytes += j.size;
+          Transfer.I.addBytes(j.size);
+          jobs.remove(j);
+          if (!toDrive) { scanned.add(dst.path); if (scanned.length >= 50) { _mediaScan(List.of(scanned)); scanned.clear(); } }
+        } catch (_) { failed++; }
+        if (mounted) setState(() {});
+      }
+    }, onStop: () async { stop = true; });
+    if (scanned.isNotEmpty) _mediaScan(scanned);
+    if (mounted) setState(() { running = false; finished = true; now = ''; });
+  }
+
+  /// so the gallery shows the new photos straight away
+  void _mediaScan(List<String> paths) { _ch.invokeMethod('mediaScan', {'paths': paths}).catchError((_) => null); }
+
+  String _sz(num b) {
+    if (b >= 1e9) return '${(b / 1e9).toStringAsFixed(1)} GB';
+    if (b >= 1e6) return '${(b / 1e6).toStringAsFixed(0)} MB';
+    return '${(b / 1e3).toStringAsFixed(0)} KB';
+  }
+
+  Widget _stat(String n, String label, Color c) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(color: c.withOpacity(.12), borderRadius: BorderRadius.circular(12)),
+          child: Column(children: [
+            Text(n, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c)),
+            Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final phone = _Ends(Icons.smartphone_rounded, 'This phone', _phoneColor);
+    final drive = _Ends(Icons.usb_rounded, widget.driveName, _driveColor);
+    final from = toDrive ? phone : drive, to = toDrive ? drive : phone;
+    final left = jobs.length;
+    final noRoom = freeTo != null && freeTo! > 0 && toCopyBytes > freeTo!;
+    final where = toDrive ? '${widget.driveName} / Phone Backup / $phoneName /…' : 'Phone / Pictures / From $_driveFolder / month';
+    final secs = started == null ? 0 : DateTime.now().difference(started!).inSeconds;
+    final speed = secs > 2 ? doneBytes / secs : 0;
+    return PopScope(
+      canPop: !running,
+      onPopInvokedWithResult: (did, _) {
+        if (!did) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copying… tap Stop first')));
+      },
+      child: Scaffold(
+        appBar: AppBar(title: Text(toDrive ? 'Back up phone → drive' : 'Drive → phone')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 18, 12, 14),
+              child: Column(children: [
+                DirectionPicture(from: from, to: to, moving: running, size: 72),
+                const SizedBox(height: 12),
+                Text.rich(TextSpan(children: [
+                  const TextSpan(text: 'From '), TextSpan(text: from.name, style: TextStyle(fontWeight: FontWeight.w800, color: from.color)),
+                  const TextSpan(text: '  to  '), TextSpan(text: to.name, style: TextStyle(fontWeight: FontWeight.w800, color: to.color)),
+                ]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
+                const SizedBox(height: 4),
+                Text('Into: $where', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+                Text('Nothing on ${from.name} is deleted or changed.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            _stat('$found', 'photos & videos\non ${from.name.length > 12 ? 'source' : from.name}', _phoneColor),
+            const SizedBox(width: 8),
+            _stat('$already', 'already\ncopied', Colors.grey),
+            const SizedBox(width: 8),
+            _stat(scanning ? '…' : '$left', 'to copy\n${_sz(toCopyBytes)}', _cloudColor),
+          ]),
+          const SizedBox(height: 12),
+          if (scanning)
+            Row(children: [
+              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Looking at ${from.name}… $found found (${_sz(foundBytes)})')),
+            ]),
+          if (noRoom && !running && !finished)
+            Card(
+              color: cs.errorContainer,
+              child: Padding(padding: const EdgeInsets.all(12), child: Text('Not enough space on ${to.name}: needs ${_sz(toCopyBytes)}, only ${_sz(freeTo!)} free. It will copy until it is full.',
+                  style: TextStyle(color: cs.onErrorContainer))),
+            ),
+          if (running || (finished && copied + failed > 0)) ...[
+            LinearProgressIndicator(value: (copied + left) == 0 ? 1 : copied / (copied + left), minHeight: 10, borderRadius: BorderRadius.circular(6)),
+            const SizedBox(height: 6),
+            Text('${finished ? 'Done' : 'Copying'}: $copied of ${copied + left}  ·  ${_sz(doneBytes)}${speed > 0 ? '  ·  ${_sz(speed)}/s' : ''}${failed > 0 ? '  ·  $failed failed' : ''}'),
+            if (now.isNotEmpty) Text(now, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+            const SizedBox(height: 12),
+          ],
+          if (!scanning && !running)
+            left == 0
+                ? Card(child: ListTile(leading: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 32),
+                    title: Text(finished ? 'All copied' : 'Everything is already on ${to.name}'),
+                    subtitle: Text('$found photos & videos checked')))
+                : FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56), backgroundColor: to.color, foregroundColor: Colors.black),
+                    onPressed: _start,
+                    icon: Icon(toDrive ? Icons.arrow_forward_rounded : Icons.arrow_forward_rounded),
+                    label: Text('Copy $left to ${to.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  ),
+          if (running)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              onPressed: () => setState(() => stop = true),
+              icon: const Icon(Icons.stop_rounded), label: const Text('Stop (what is copied stays)')),
+          const SizedBox(height: 12),
+          Text(toDrive
+              ? 'Copies the phone\'s Camera, Pictures and Movies folders, keeping their folders. Next time only new photos are copied.'
+              : 'Photos and videos go into Pictures › From $_driveFolder › month, so the Gallery shows them as an album. Next time only new ones are copied.',
+              style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+        ]),
+      ),
+    );
+  }
+}
